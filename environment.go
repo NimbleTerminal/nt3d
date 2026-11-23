@@ -121,9 +121,21 @@ func (e *Environment) sample(d nt3dmath.Vec3) [4]float32 {
 // Perspective skies follow the projection and camera roll. Orthographic
 // skies use a fixed 45 degree field of view; translation leaves them fixed.
 func (f Frame) skyBasis() (right, up, forward nt3dmath.Vec3) {
+	if f.eyeRays != (nt3dmath.Mat4{}) {
+		return f.eyeRays.Direction(nt3dmath.Vec3{X: 1}), f.eyeRays.Direction(nt3dmath.Vec3{Y: 1}), f.eyeRays.Direction(nt3dmath.Vec3{Z: 1})
+	}
 	forward = f.Forward.Normalize()
 	if forward == (nt3dmath.Vec3{}) {
 		forward = nt3dmath.Vec3{Y: 1}
+	}
+	if f.frustumOffset != ([2]float32{}) {
+		// In an off-axis projection the first two rows include a multiple
+		// of the view's backward axis. Remove it to recover the lens axes.
+		sx, sy := f.frustumOffset[0], f.frustumOffset[1]
+		r := (nt3dmath.Vec3{X: f.Matrix[0], Y: f.Matrix[4], Z: f.Matrix[8]}).Add(forward.Scale(sx))
+		u := (nt3dmath.Vec3{X: f.Matrix[1], Y: f.Matrix[5], Z: f.Matrix[9]}).Add(forward.Scale(sy))
+		right, up = r.Scale(1/r.Dot(r)), u.Scale(1/u.Dot(u))
+		return right, up, forward.Add(right.Scale(sx)).Add(up.Scale(sy))
 	}
 	right = nt3dmath.Vec3{X: f.Matrix[0], Y: f.Matrix[4], Z: f.Matrix[8]}.Normalize()
 	up = nt3dmath.Vec3{X: f.Matrix[1], Y: f.Matrix[5], Z: f.Matrix[9]}.Normalize()

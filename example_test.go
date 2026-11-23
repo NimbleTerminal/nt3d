@@ -521,3 +521,18 @@ func ExampleFrame_PointsReach() {
 	// left skipped
 	// right tested: 100 points
 }
+
+// A WebXR view carries the eye's pose relative to the tracking space and
+// its own projection, even when both eyes share one scene and drone pose.
+func ExampleCamera_WebXREye() {
+	eye := nt3dmath.Identity()
+	eye[12] = -.032
+	projection := nt3dmath.Mat4{0: 1, 5: 1, 8: .1, 10: -1, 11: -1, 14: -.2}
+	anchor := nt3d.Camera{Projection: nt3d.Perspective, Pose: nt3dmath.Identity()}
+	left, err := anchor.WebXREye(eye, projection)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("eye at %.3f m, near plane %.2f m\n", left.Eye().X, left.Near)
+	// Output: eye at -0.032 m, near plane 0.10 m
+}

@@ -263,6 +263,7 @@ tasks:
       - python3 -m http.server 8768 --bind 127.0.0.1 -d dist/web
   ci:
     cmds:
+      - GOOS=js GOARCH=wasm go build -mod=readonly ./webxr
       - task: fmt-check
       - task: test-race
       - task: vet

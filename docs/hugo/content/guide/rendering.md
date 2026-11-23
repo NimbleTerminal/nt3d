@@ -573,3 +573,11 @@ jacket, and press `h` to compare its captured full-SH appearance with DC-only.
 For snapshots, `--sh-dc` selects the DC-only version. The two uses share the
 basis math but evaluate different quantities: viewing direction for splats,
 surface normal for diffuse illumination.
+
+## Immersive WebXR
+
+Call `webxr.Open` from a WASM goroutine and keep the display for the lifetime of the page. Serve `webxr/session.js` as an ES module. From a user gesture call its `enterVR({step, eye, depthNear, depthFar, ended})` function over trusted HTTPS or localhost. It requires an immersive WebXR session and WebGL 2.
+
+`step(dt, selecting)` advances the simulation once per tracked frame. In `eye(name, pose, projection, w, h)`, use the anchor camera's `WebXREye` with the two column-major matrices, ask the display for its render `Size`, take a scene frame, and return the canvas from `Display.Render`. Pass all 16 projection coefficients from the view. The eye camera preserves calibration terms, including shear, and converts WebGL depth to the renderer's depth convention. The presenter stretches each canvas across its original compositor viewport. The display scales both render dimensions together to fit the engine's pixel budget and the GPU's maximum texture dimension. A temporarily empty viewport is skipped. Tracking uses metres, +Y up, and local −Z forward. The anchor maps that space into the scene. Keep the anchor's heading independent of head rotation for vehicle controls.
+
+WebGPU renders into two canvas surfaces that share geometry and pipelines. The presenter samples the canvases through WebGL into the XR layer. Without a WebGPU adapter the display draws smaller software images and the compositor scales them to fit. Call `Close` when the page releases the display.

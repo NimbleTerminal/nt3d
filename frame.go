@@ -125,9 +125,11 @@ type Frame struct {
 	// frame space (relative to Origin), and Perspective whether its view
 	// converges at Eye. Origin is the float64 world offset subtracted by
 	// Scene.Frame when Camera.Origin is nonzero.
-	Eye, Forward nt3dmath.Vec3
-	Origin       [3]float64
-	Perspective  bool
+	Eye, Forward  nt3dmath.Vec3
+	frustumOffset [2]float32
+	eyeRays       nt3dmath.Mat4
+	Origin        [3]float64
+	Perspective   bool
 	// Linear lights, interpolates, blends, and averages colors in linear
 	// light, decoding sRGB colors and textures and encoding the result, as
 	// light adds physically: lit surfaces turn from the light more gradually,
@@ -240,6 +242,10 @@ func (s *Scene) frame(camera Camera, width, height int, still bool) (Frame, erro
 	f.Matrix = relCam.Matrix(float32(width) / float32(height))
 	f.Eye, _, _, f.Forward = relCam.basis()
 	f.Perspective = relCam.Projection == Perspective
+	f.frustumOffset = relCam.FrustumOffset
+	if f.Perspective && relCam.eyeRays != (nt3dmath.Mat4{}) {
+		f.eyeRays = relCam.eyeToWorld().Mul(relCam.eyeRays)
+	}
 	lodBias, lodBand, lodEpoch := s.lodBiasValue(), s.lodHysteresis, s.lodEpochValue()
 	// The nodes that draw are counted first, so the frame's draws are
 	// allocated once at their final size instead of growing node by node.

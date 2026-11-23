@@ -41,6 +41,11 @@ func (p Projection) String() string {
 // what it says is an error, which Validate reports and a scene returns when
 // it is given the camera.
 type Camera struct {
+	// FrustumOffset holds the perspective matrix coefficients at indices 8 and 9.
+	// Zero centers the lens. WebXREye sets both from the headset projection.
+	FrustumOffset [2]float32
+	// Calibrated WebXR projection and its screen-ray transform, in eye space.
+	eyeClip, eyeRays nt3dmath.Mat4
 	// Origin is an optional float64 world-space reference offset (e.g. ENU/UTM
 	// meters) added to the local Pose or Target/orbit camera position. Scene.Frame
 	// and Scene.Pick subtract Origin in float64 from node Origins and light
@@ -183,6 +188,17 @@ func finite3(name string, x, y, z float64) string {
 // they are checked: each field by itself first, then what the fields make
 // together. Validate reports the first one broken; valid resets it.
 var cameraRules = []cameraRule{
+	{func(c *Camera) string {
+		if c.FrustumOffset != ([2]float32{}) && c.Projection != Perspective {
+			return "FrustumOffset requires a perspective camera"
+		}
+		for _, shift := range c.FrustumOffset {
+			if !(shift >= -cameraLimit && shift <= cameraLimit) {
+				return "FrustumOffset is outside the usable projection range"
+			}
+		}
+		return ""
+	}, func(c *Camera) { c.FrustumOffset = [2]float32{} }},
 	{func(c *Camera) string { return finite3("Elevation", c.Elevation, 0, 0) }, func(c *Camera) { c.Elevation = 25 }},
 	{func(c *Camera) string { return finite3("Azimuth", c.Azimuth, 0, 0) }, func(c *Camera) { c.Azimuth = 40 }},
 	{func(c *Camera) string { return sized("Distance", c.Distance) }, func(c *Camera) { c.Distance = 0 }},
@@ -383,6 +399,9 @@ func (c Camera) view() nt3dmath.Mat4 {
 // projection is the eye-to-clip matrix of a camera already corrected, for a
 // viewport of the given aspect.
 func (c Camera) projection(aspect float32) nt3dmath.Mat4 {
+	if c.Projection == Perspective && c.eyeClip != (nt3dmath.Mat4{}) {
+		return c.eyeClip
+	}
 	if aspect <= 0 {
 		aspect = 1
 	}
@@ -412,6 +431,7 @@ func (c Camera) projection(aspect float32) nt3dmath.Mat4 {
 	var p nt3dmath.Mat4
 	if c.Projection == Perspective {
 		q := float32(1 / math.Tan(c.halfFOV()))
+		p[8], p[9] = c.FrustumOffset[0], c.FrustumOffset[1]
 		p[0] = q / aspect
 		p[5] = q
 		p[10] = far / (near - far)
@@ -443,11 +463,16 @@ func (c Camera) ray(x, y float32, cols, rows, cw, ch int) nt3dmath.Ray {
 		return nt3dmath.Ray{Origin: e, Direction: f}
 	}
 	nx, ny := 2*x/float32(cols)-1, 1-2*y/float32(rows)
+	if c.Projection == Perspective && c.eyeRays != (nt3dmath.Mat4{}) {
+		rays := c.eyeToWorld().Mul(c.eyeRays)
+		return nt3dmath.Ray{Origin: rays.Point(nt3dmath.Vec3{}), Direction: rays.Direction(nt3dmath.Vec3{X: nx, Y: ny, Z: 1}).Normalize()}
+	}
 	aspect := float32(cols*cw) / float32(rows*ch)
 	if c.AspectRatio > 0 {
 		aspect = float32(c.AspectRatio)
 	}
 	if c.Projection == Perspective {
+		nx, ny = nx+c.FrustumOffset[0], ny+c.FrustumOffset[1]
 		h := float32(math.Tan(c.halfFOV()))
 		return nt3dmath.Ray{Origin: e, Direction: f.Add(r.Scale(nx * aspect * h).Add(u.Scale(ny * h))).Normalize()}
 	}
