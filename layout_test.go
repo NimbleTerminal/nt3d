@@ -205,3 +205,30 @@ func TestSplatResolveLayoutsMatchTheShader(t *testing.T) {
 		t.Errorf("a resolved splat is %d bytes, and the shaders read eight words", resolvedSplatBytes)
 	}
 }
+
+// GPU boxes are drawn from records a caller's shader writes and arguments
+// nt3d's clamp pass writes: the record GPUBoxRecordWGSL declares is the
+// GPUBoxRecordBytes the scene binds a box by, and the scene shader's own
+// box record; the clamp pass's Params is the buffer Go writes the capacity
+// into; and its arguments are four words for the scene and for each pick
+// column, the bytes Go makes the buffer with.
+func TestGPUBoxLayoutsMatchTheShaders(t *testing.T) {
+	record := parseWGSLLayout(GPUBoxRecordWGSL)
+	item, _, err := parseWGSLLayout(sceneShaderSource()).sizeAlign("Item")
+	check(t, err)
+	if size, _, err := record.sizeAlign("GPUBoxRecord"); err != nil || size != GPUBoxRecordBytes || size != item {
+		t.Errorf("GPUBoxRecord is %d bytes (%v), GPUBoxRecordBytes is %d, and the scene shader's Item is %d", size, err, GPUBoxRecordBytes, item)
+	}
+	clamp := parseWGSLLayout(gpuBoxClampShader)
+	if size, _, err := clamp.sizeAlign("Params"); err != nil || size != gpuBoxParamsBytes {
+		t.Errorf("the clamp shader's Params is %d bytes (%v), and Go writes %d", size, err, gpuBoxParamsBytes)
+	}
+	if GPUBoxIndirectBytes != 4*4 {
+		t.Errorf("GPUBoxIndirectBytes is %d, and the clamp shader writes four words a draw", GPUBoxIndirectBytes)
+	}
+	// The loop writes draws 0..maxPicks, the scene's and each column's.
+	loop := fmt.Sprintf("k <= %du;", maxPicks)
+	if !strings.Contains(gpuBoxClampShader, loop) || gpuBoxArgsBytes != GPUBoxIndirectBytes*(1+maxPicks) {
+		t.Errorf("the clamp shader does not loop %q, or gpuBoxArgsBytes (%d) is not %d draws of %d bytes", loop, gpuBoxArgsBytes, 1+maxPicks, GPUBoxIndirectBytes)
+	}
+}

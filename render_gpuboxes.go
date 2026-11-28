@@ -59,6 +59,10 @@ func (d *gpuBoxDraw) release() {
 // column in its high bits (see pick.wgsl).
 const gpuBoxArgsBytes = GPUBoxIndirectBytes * (1 + maxPicks)
 
+// gpuBoxParamsBytes is the clamp pass's uniform, the shader's Params: the
+// capacity, padded to a uniform's sixteen bytes.
+const gpuBoxParamsBytes = 16
+
 // gpuBoxClampShader writes a GPU box draw's arguments from the caller's:
 // its instance count clamped to the capacity, and nothing else of the
 // caller's, so the draw is 36 vertices of records 0..count-1 whatever the
@@ -128,7 +132,7 @@ func (g *gpuRenderer) bindGPUBoxes(dev *wgpu.Device, s *instanceSet, b *GPUBoxes
 		if d.args, err = dev.CreateBuffer(&wgpu.BufferDescriptor{Label: "nt3d GPU box args", Size: gpuBoxArgsBytes, Usage: wgpu.BufferUsageIndirect | wgpu.BufferUsageStorage | wgpu.BufferUsageCopySrc}); err != nil {
 			return err
 		}
-		if d.params, err = dev.CreateBuffer(&wgpu.BufferDescriptor{Label: "nt3d GPU box capacity", Size: 16, Usage: wgpu.BufferUsageUniform | wgpu.BufferUsageCopyDst}); err != nil {
+		if d.params, err = dev.CreateBuffer(&wgpu.BufferDescriptor{Label: "nt3d GPU box capacity", Size: gpuBoxParamsBytes, Usage: wgpu.BufferUsageUniform | wgpu.BufferUsageCopyDst}); err != nil {
 			d.release()
 			return err
 		}
@@ -141,7 +145,7 @@ func (g *gpuRenderer) bindGPUBoxes(dev *wgpu.Device, s *instanceSet, b *GPUBoxes
 	// Until both groups exist the key stays zero: a draw that fails here
 	// is made again next frame, not drawn from half made.
 	d.releaseBinds()
-	params := make([]byte, 16)
+	params := make([]byte, gpuBoxParamsBytes)
 	binary.LittleEndian.PutUint32(params, b.Capacity)
 	if err := dev.Queue().WriteBuffer(d.params, 0, params); err != nil {
 		return err
@@ -158,7 +162,7 @@ func (g *gpuRenderer) bindGPUBoxes(dev *wgpu.Device, s *instanceSet, b *GPUBoxes
 	d.clamp, err = dev.CreateBindGroup(&wgpu.BindGroupDescriptor{Label: "nt3d GPU box clamp", Layout: g.boxClampLayout, Entries: []wgpu.BindGroupEntry{
 		{Binding: 0, Buffer: b.Indirect, Size: GPUBoxIndirectBytes},
 		{Binding: 1, Buffer: d.args, Size: gpuBoxArgsBytes},
-		{Binding: 2, Buffer: d.params, Size: 16},
+		{Binding: 2, Buffer: d.params, Size: gpuBoxParamsBytes},
 	}})
 	if err != nil {
 		d.releaseBinds()
