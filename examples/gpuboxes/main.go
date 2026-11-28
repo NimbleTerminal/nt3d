@@ -348,8 +348,8 @@ func main() {
 				case h.Stale: // Of another view or grid: its datum may name another cell.
 					pickText = "pick stale (view changed); click again"
 				case h.Hit && h.Name == "boxes":
-					selected = h.Datum
-					n := uint32(cur.grid)
+					selected = uint32(h.Datum) // A GPU box's datum is its record's bits.
+					n := cur.grid
 					pickText = fmt.Sprintf("box datum %d (cell %d,%d), depth %.3f", h.Datum, h.Datum%n, h.Datum/n, h.Depth)
 				case h.Hit:
 					pickText = fmt.Sprintf("%s at (%.2f, %.2f)", h.Name, h.Position.X, h.Position.Y)

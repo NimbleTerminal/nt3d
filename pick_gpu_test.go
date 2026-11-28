@@ -176,10 +176,10 @@ func TestGPUPickMesh(t *testing.T) {
 				continue
 			}
 			if c != nil {
-				if got[i].Name != c.Name || got[i].Datum != uint32(c.Datum) || got[i].Stale {
+				if got[i].Name != c.Name || got[i].Datum != c.Datum || got[i].Stale {
 					t.Fatalf("(%d,%d): gpu %+v, cpu %+v", p[0], p[1], got[i], c)
 				}
-				if int(got[i].Index) == c.Index {
+				if got[i].Index == c.Index {
 					index++
 				}
 			}
@@ -303,7 +303,7 @@ func TestGPUPickBoxes(t *testing.T) {
 				c2.Node = node
 				c = &c2
 			}
-			if why := samePick(g, c, .02); why != "" || c != nil && (int(g.Index) != c.Index || g.Datum != uint32(c.Datum)) {
+			if why := samePick(g, c, .02); why != "" || c != nil && (g.Index != c.Index || g.Datum != c.Datum) {
 				off++
 				t.Logf("%s (%d,%d): %s: gpu %+v cpu %+v", label, pixels[i][0], pixels[i][1], why, g, c)
 			}
@@ -327,18 +327,18 @@ func TestGPUPickBoxes(t *testing.T) {
 	compare("GPU boxes", got, id)
 	// Every hit's datum is its record's, bit for bit, NaN patterns among
 	// them; each patterned box is hit.
-	seen := map[uint32]bool{}
+	seen := map[int]bool{}
 	for i, g := range got {
 		if !g.Hit {
 			continue
 		}
-		if int(g.Index) >= n || g.Datum != uint32(boxes[g.Index].Datum) {
-			t.Fatalf("(%d,%d): %+v, want datum %#x", pixels[i][0], pixels[i][1], g, uint32(boxes[min(int(g.Index), n-1)].Datum))
+		if g.Index >= n || g.Datum != int(uint32(boxes[g.Index].Datum)) {
+			t.Fatalf("(%d,%d): %+v, want datum %#x", pixels[i][0], pixels[i][1], g, uint32(boxes[min(g.Index, n-1)].Datum))
 		}
 		seen[g.Index] = true
 	}
 	for i := 1; i <= 5; i++ {
-		if !seen[uint32(i)] {
+		if !seen[i] {
 			t.Fatalf("box %d, datum %#x, never picked", i, uint32(boxes[i].Datum))
 		}
 	}
@@ -782,9 +782,48 @@ func TestGPUPickPoints(t *testing.T) {
 				continue
 			}
 			c := s.Pick(camera, f, float32(p[0])+.5, float32(p[1])+.5, 0)
-			if c == nil || !g.Hit || g.Primitive != PointPrimitive || int(g.Index) != c.Index || g.Datum != uint32(c.Datum) || g.Node != c.Node || abs(g.Depth-c.Depth) > 1e-3 {
+			if c == nil || !g.Hit || g.Primitive != PointPrimitive || g.Index != c.Index || g.Datum != c.Datum || g.Node != c.Node || abs(g.Depth-c.Depth) > 1e-3 {
 				t.Fatalf("point %d at (%d,%d): gpu %+v cpu %+v", i, p[0], p[1], g, c)
 			}
+		}
+	}
+}
+
+// GPUHit's Index and Datum are ints, as Hit's are: a CPU box's negative
+// Datum and a point's Datum past 2³² come back unchanged, as Scene.Pick
+// reports them.
+func TestGPUPickIntDatum(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+	boxes := testBoxes(1, 0)
+	boxes[0].Datum = -7
+	bs, bf := boxScene(t, Geometry{Boxes: boxes}, 1)
+	points := []Point{{Radius: 6, Color: color.RGBA{255, 255, 255, 255}, Datum: 1<<33 + 5}}
+	ps := NewScene()
+	_, err = ps.SetGeometry("points", Geometry{Points: points})
+	check(t, err)
+	pf, err := ps.Frame(DefaultCamera(), 96, 64)
+	check(t, err)
+	for _, c := range []struct {
+		name   string
+		s      *Scene
+		camera Camera
+		f      Frame
+		at     nt3dmath.Vec3
+		want   int
+	}{
+		{"box", bs, boxView(1), bf, boxes[0].Min.Add(boxes[0].Size.Scale(.5)), -7},
+		{"point", ps, DefaultCamera(), pf, nt3dmath.Vec3{}, 1<<33 + 5},
+	} {
+		x, y, _, w := c.f.Matrix.Transform(c.f.Draws[0].world().Point(c.at))
+		p := [2]int{int((x/w + 1) * float32(c.f.Width) / 2), int((1 - y/w) * float32(c.f.Height) / 2)}
+		target := pickTarget(t, dev, c.f.Width, c.f.Height, image.Rectangle{})
+		g := gpuPick(t, dev, session, c.f, target, [][2]int{p}, nil)[0]
+		h := c.s.Pick(c.camera, c.f, float32(p[0])+.5, float32(p[1])+.5, 0)
+		if h == nil || !g.Hit || g.Datum != c.want || h.Datum != c.want || g.Index != h.Index {
+			t.Fatalf("%s at %v: gpu %+v, cpu %+v, want datum %d", c.name, p, g, h, c.want)
 		}
 	}
 }

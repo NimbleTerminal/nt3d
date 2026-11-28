@@ -48,8 +48,9 @@ type PickTicket uint64
 // Primitive name what was hit (TrianglePrimitive,
 // BoxPrimitive or PointPrimitive), Index the triangle (its index in the
 // geometry's Indices over three), box (for GPU boxes, the record) or
-// point, and Datum its data: a box's or point's Datum as uint32 (a GPU
-// box's record datum bits), and for a triangle its index, as Hit has.
+// point, and Datum its data: a box's or point's Datum unchanged, a GPU
+// box's record datum bits as int(uint32), and for a triangle its index,
+// as Hit has; both are ints, as Hit's are.
 // Position is the world point under the pixel centre and Depth its depth,
 // 0 at the near plane and 1 at the far one, as Hit.Depth is; WorldPosition
 // is Position in float64, the frame's Origin added, as Hit.WorldPosition
@@ -69,8 +70,8 @@ type GPUHit struct {
 	Name          string
 	Data          any
 	Primitive     Primitive
-	Index         uint32
-	Datum         uint32
+	Index         int
+	Datum         int
 	Depth         float32
 	Position      nt3dmath.Vec3
 	WorldPosition [3]float64
@@ -324,16 +325,16 @@ func (slot *pickSlot) decode(h *GPUHit) error {
 	}
 	d := &f.draws[tag-1]
 	g := &d.Geometry
-	h.Hit, h.Node, h.Name, h.Data, h.Primitive, h.Index, h.Depth = true, d.Node, d.Name, d.Data, kind, index, depth
+	h.Hit, h.Node, h.Name, h.Data, h.Primitive, h.Index, h.Depth = true, d.Node, d.Name, d.Data, kind, int(index), depth
 	switch {
 	case kind == PointPrimitive && int(index) < len(g.Points):
-		h.Datum = uint32(g.Points[index].Datum)
+		h.Datum = g.Points[index].Datum
 	case kind == BoxPrimitive && g.GPUBoxes != nil:
-		h.Datum = datum
+		h.Datum = int(datum)
 	case kind == BoxPrimitive && int(index) < len(g.Boxes):
-		h.Datum = uint32(g.Boxes[index].Datum)
+		h.Datum = g.Boxes[index].Datum
 	case kind == TrianglePrimitive:
-		h.Datum = datum
+		h.Datum = int(datum)
 	}
 	if f.ok {
 		nx := 2*(float32(slot.fx)+.5)/float32(f.w) - 1

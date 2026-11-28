@@ -385,7 +385,7 @@ func TestGPULifecycleTwoSessionsSharedView(t *testing.T) {
 // boxHit reports whether h hit a GPU box of boxes, its datum the record's.
 // (A box centre may show a nearer box, so the index is not the centre's.)
 func boxHit(h GPUHit, boxes []Box) bool {
-	return h.Hit && h.Primitive == BoxPrimitive && h.Name == "boxes" && int(h.Index) < len(boxes) && h.Datum == uint32(boxes[h.Index].Datum)
+	return h.Hit && h.Primitive == BoxPrimitive && h.Name == "boxes" && h.Index < len(boxes) && h.Datum == int(uint32(boxes[h.Index].Datum))
 }
 
 // shift moves img's bounds to the origin.
