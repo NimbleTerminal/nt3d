@@ -140,6 +140,14 @@ func TestGPUBoxesExclusive(t *testing.T) {
 		"material":    {Material: &Material{}},
 		"drop shadow": {DropShadow: DropShadow{Strength: .5}},
 		"outline":     {Outline: OutlineStyle{Width: 2, Color: red}},
+		// The GPU pick pass skips a displaced or billboarded draw, so boxes
+		// with either would draw and never be picked.
+		"displacement": {Displacement: &VertexDisplacement{}},
+		"billboard":    {Billboard: &Billboard{}},
+		"light map UV": {LightMapUV: []UV{{}}},
+		"wire grid":    {WireGrid: [2]int{2, 2}},
+		"point style":  {PointStyle: PointStyle{ToonBands: 3}},
+		"line width":   {LineWidth: 2},
 	}
 	for name, g := range cases {
 		g.GPUBoxes = gb
@@ -251,5 +259,24 @@ func TestGPUBoxRecordWGSL(t *testing.T) {
 	}
 	if strings.Contains(GPUBoxRecordWGSL, "Item") {
 		t.Error("GPUBoxRecordWGSL declares Item, a name caller shaders use")
+	}
+}
+
+// A node that draws GPU boxes is drawn: a frame's stats count it as a drawn
+// instance, though the boxes' number is the GPU's to know, and a level of
+// detail that holds only GPU boxes counts in its node's bounds.
+func TestGPUBoxesCountAsDrawn(t *testing.T) {
+	gb := placeholderGPUBoxes(t, 4)
+	s := NewScene()
+	_, err := s.SetGeometry("boxes", Geometry{GPUBoxes: gb})
+	check(t, err)
+	c := DefaultCamera()
+	f, err := s.Frame(c, 64, 64)
+	check(t, err)
+	if st := f.Stats(); st.DrawnInstances != 1 || st.Triangles != 0 {
+		t.Errorf("stats = %+v, want one drawn instance of no counted triangles", st)
+	}
+	if !hasPrimitives(&Geometry{GPUBoxes: gb}) {
+		t.Error("a geometry of GPU boxes has nothing to draw")
 	}
 }

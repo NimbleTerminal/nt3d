@@ -57,7 +57,11 @@ var ErrGPUBoxes = errors.New("nt3d: invalid GPU boxes")
 // GPU boxes draw opaque and lit, as Geometry.Boxes do, at the node's
 // transform. They cast no shadows (they receive them), and take no outline,
 // drop shadow, material or transparency: a Geometry with GPUBoxes holds
-// nothing else, or is ErrGPUBoxes, so it stays one draw.
+// nothing else (no other primitive, and no Displacement, Billboard,
+// LightMapUV, WireGrid, PointStyle or LineWidth), or is ErrGPUBoxes, so it
+// stays one draw, and one a GPU pick can reach. Frame.Stats counts its
+// node as a drawn instance, and none of its boxes, whose number only the
+// GPU knows.
 //
 // Only a GPUSession on the buffers' device draws them. NewGPURenderer,
 // which owns a device of its own, the software and wireframe renderers, and
@@ -151,7 +155,8 @@ func validateGPUBoxGeometry(g *Geometry) error {
 		return err
 	}
 	if len(g.Points)+len(g.Vertices)+len(g.Indices)+len(g.Boxes)+len(g.Lines)+len(g.Arrows)+len(g.UV)+len(g.NormalUV)+len(g.Tangents)+len(g.GaussianSH)+len(g.GaussianSHLabels) != 0 ||
-		g.GaussianSHPalette != nil || g.Clusters != nil || g.Material != nil || g.DropShadow.Strength != 0 || g.Outline.Width != 0 {
+		g.GaussianSHPalette != nil || g.Clusters != nil || g.Material != nil || g.DropShadow.Strength != 0 || g.Outline.Width != 0 ||
+		g.Displacement != nil || g.Billboard != nil || len(g.LightMapUV) != 0 || g.WireGrid != ([2]int{}) || g.PointStyle != (PointStyle{}) || g.LineWidth != 0 {
 		return fmt.Errorf("%w: a geometry with GPU boxes holds nothing else", ErrGPUBoxes)
 	}
 	return nil
