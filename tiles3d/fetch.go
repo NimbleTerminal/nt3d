@@ -18,6 +18,10 @@ import (
 // content. It is how everything outside the program is reached, so a cache,
 // a test, or an archive is a Fetcher too. Fetch must be safe to call from
 // several goroutines, and should give up when ctx is done.
+//
+// An error is shown to people: it should not say a URI's query or fragment,
+// where keys travel (Redact takes them off). One that wraps fs.ErrNotExist,
+// or a StatusError that says no, tells a caller that asking again is no use.
 type Fetcher interface {
 	Fetch(ctx context.Context, uri string) ([]byte, error)
 }
@@ -38,14 +42,14 @@ func Resolve(base, ref string) (string, error) {
 	}
 	r, err := url.Parse(ref)
 	if err != nil {
-		return "", fmt.Errorf("nt3dtiles3d: uri: %w", err)
+		return "", fmt.Errorf("nt3dtiles3d: uri: %w", withoutQuery(err))
 	}
 	if r.Scheme == "data" {
 		return "", errors.New("nt3dtiles3d: data URIs are not supported")
 	}
 	b, err := url.Parse(base)
 	if err != nil {
-		return "", fmt.Errorf("nt3dtiles3d: base uri: %w", err)
+		return "", fmt.Errorf("nt3dtiles3d: base uri: %w", withoutQuery(err))
 	}
 	if r.IsAbs() || b.IsAbs() {
 		return b.ResolveReference(r).String(), nil
@@ -104,7 +108,7 @@ type HTTP struct {
 func (h *HTTP) Fetch(ctx context.Context, uri string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
 	if err != nil {
-		return nil, fmt.Errorf("nt3dtiles3d: %w", err)
+		return nil, fmt.Errorf("nt3dtiles3d: %w", withoutQuery(err))
 	}
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 		return nil, fmt.Errorf("nt3dtiles3d: cannot fetch a %q uri over HTTP", printable(req.URL.Scheme, 16))
@@ -140,11 +144,11 @@ func (h *HTTP) Fetch(ctx context.Context, uri string) ([]byte, error) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("nt3dtiles3d: %w", err)
+		return nil, fmt.Errorf("nt3dtiles3d: %w", withoutQuery(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("nt3dtiles3d: %s: %s", printable(req.URL.Redacted(), 256), printable(resp.Status, 64))
+		return nil, &StatusError{Code: resp.StatusCode, Status: printable(resp.Status, 64), URI: printable(Redact(resp.Request.URL.String()), 256)}
 	}
 	limit := int64(256 << 20)
 	if h != nil && h.MaxBytes > 0 {
@@ -158,6 +162,44 @@ func (h *HTTP) Fetch(ctx context.Context, uri string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: response over %d bytes", ErrTooLarge, limit)
 	}
 	return data, nil
+}
+
+// StatusError is a server's answer other than 200 OK. Code tells a failure
+// worth asking again for, such as 429 or 503, from one that is not, such as
+// 404.
+type StatusError struct {
+	Code   int
+	Status string // The status line's text, printable.
+	URI    string // Where was asked, without its query or fragment (Redact).
+}
+
+func (e *StatusError) Error() string { return "nt3dtiles3d: " + e.URI + ": " + e.Status }
+
+// Redact returns uri as it is safe to show in an error or on screen: without
+// its query and fragment, where keys and tokens travel, and with a password
+// in it masked. A URI that cannot be read as one is cut at its first '?' or
+// '#'.
+func Redact(uri string) string {
+	u, err := url.Parse(uri)
+	if err != nil {
+		if i := strings.IndexAny(uri, "?#"); i >= 0 {
+			uri = uri[:i]
+		}
+		return uri
+	}
+	u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = "", false, "", ""
+	return u.Redacted()
+}
+
+// withoutQuery returns err with the URL it quotes redacted: the standard
+// library's URL errors carry the whole URL, query included. What failed is
+// still what it unwraps to.
+func withoutQuery(err error) error {
+	var quoted *url.Error
+	if !errors.As(err, &quoted) {
+		return err
+	}
+	return fmt.Errorf("%s %s: %w", strings.ToLower(quoted.Op), printable(Redact(quoted.URL), 256), quoted.Err)
 }
 
 // Bearer returns a Prepare for HTTP that sends token as a bearer token, and

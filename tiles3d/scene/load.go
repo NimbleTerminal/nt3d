@@ -118,7 +118,7 @@ func (ts *Tileset) loadContents(ctx context.Context, uris []string) (models []mo
 			}
 		}
 		if err != nil && first == nil {
-			first = fmt.Errorf("nt3dtiles3dscene: %s: %w", uri, err)
+			first = fmt.Errorf("nt3dtiles3dscene: %s: %w", nt3dtiles3d.Redact(uri), err)
 		}
 	}
 	return models, tilesets, bytes, first
@@ -220,7 +220,7 @@ func (ts *Tileset) apply(r result) {
 			break
 		}
 		if t.doc.depth+1 > ts.o.maxExternalDepth() {
-			fail(fmt.Errorf("nt3dtiles3dscene: %s: tilesets nest deeper than %d", n.uri, ts.o.maxExternalDepth()))
+			fail(fmt.Errorf("nt3dtiles3dscene: %s: tilesets nest deeper than %d", nt3dtiles3d.Redact(n.uri), ts.o.maxExternalDepth()))
 			continue
 		}
 		// The nested tileset's root continues this tile: in its space, and
@@ -243,7 +243,7 @@ func (ts *Tileset) apply(r result) {
 		if len(r.nested) == 0 {
 			t.state = failedNow
 		}
-		fail(fmt.Errorf("nt3dtiles3dscene: %v: %w", t.uris, err))
+		fail(fmt.Errorf("nt3dtiles3dscene: %s: %w", nt3dtiles3d.Redact(t.uris[0]), err))
 		return
 	}
 	t.node, t.visible = node, false
