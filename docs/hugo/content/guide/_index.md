@@ -13,6 +13,7 @@ How to build scenes with nt3d, render them, and show them in a terminal.
 - [Fur](fur/)
 - [Mesh files](meshes/)
 - [Rendering](rendering/)
+- [Host GPU data](host-gpu/)
 - [Particles and sprites](particles/)
 - [Clustering and LOD](clustering/)
 - [Spatial index](spatial-index/)

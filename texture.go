@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"nimbleterminal.dev/ntgpuimage"
 )
@@ -19,7 +20,8 @@ type UV struct{ U, V float32 }
 
 // Texture owns an immutable snapshot of image pixels, with straight
 // (non-premultiplied) alpha that only Cutout materials use. The zero value is invalid.
-// GPU resources are owned by each renderer, not by Texture.
+// GPU resources are owned by each renderer, not by Texture, except an
+// external texture's view (NewExternalTexture), which its caller owns.
 type Texture struct {
 	hdr []hdrImage // Internal linear HDR lightmap mip chain.
 
@@ -33,6 +35,9 @@ type Texture struct {
 	mips          []*image.NRGBA // Level 0 and its mipmaps, built when first sampled.
 	cutOnce       sync.Once
 	cutMips       []*image.NRGBA // The chain cutouts sample: alpha rank-matched to level 0.
+	// external is an external texture's view (NewExternalTexture), which a
+	// GPUSession samples in place of pixels; nil for other textures.
+	external atomic.Pointer[externalView]
 }
 
 // levels is the texture's mip chain: level 0, then each half the size down

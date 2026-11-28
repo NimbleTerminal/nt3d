@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- External textures (`NewExternalTexture`, `Texture.SetExternalView`, `ErrExternalTexture`) let a `GPUSession` sample a caller-owned `*wgpu.TextureView` on its device, such as a compute shader's output, in place of uploaded pixels, in `RGBA8Unorm`, `RGBA8UnormSrgb`, `BGRA8Unorm`, `BGRA8UnormSrgb`, or `RGBA16Float`, with `NewTexture`'s sRGB convention (unorm views are decoded into an sRGB copy each frame). Replacing the view releases the old bind group only at the next frame's encode, after the frame that used it was submitted. A required fallback image supplies the size, the software and wireframe renderers, `AlphaCutout` picking, and `NewGPURenderer`, which cannot see the host's device. nt3d makes no mipmaps for them.
+
 ## v0.14.0 (2026-11-27)
 
 nt3d can now show a piece of the Earth. A scene can stream an OGC 3D Tiles

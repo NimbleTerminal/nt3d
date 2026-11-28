@@ -60,6 +60,7 @@ func NewGPUSession(dev *wgpu.Device) (*GPUSession, error) {
 	}
 	s := &GPUSession{dev: dev}
 	s.g.r = r
+	s.g.session = true
 	if err := s.g.setupDevice(dev); err != nil {
 		_ = r.Close()
 		return nil, fmt.Errorf("%w: %w", ErrGPUUnavailable, err)
@@ -100,6 +101,7 @@ func (s *GPUSession) NewView() (*GPUSession, error) {
 	}
 	v := &GPUSession{dev: dev}
 	v.g.r = r
+	v.g.session = true
 	err = v.g.setupView(dev, &s.g)
 	s.g.mu.Unlock()
 	if err != nil {

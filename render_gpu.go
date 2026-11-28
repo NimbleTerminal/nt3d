@@ -465,6 +465,18 @@ type gpuRenderer struct {
 	// the smaller of its binding and buffer limits, read at setup; a geometry
 	// past it is refused at upload. Zero before setup. Tests lower it.
 	deviceLimit int
+	// A session's external textures, by view, and the frame's entry for
+	// each key whose texture is external (see prepareExternal), with the
+	// pipeline that decodes unorm views.
+	externals          map[externalKey]*externalTexture
+	externalSlots      map[textureKey]*externalTexture
+	externalShader     *wgpu.ShaderModule
+	externalBindLayout *wgpu.BindGroupLayout
+	externalLayout     *wgpu.PipelineLayout
+	externalPipeline   *wgpu.RenderPipeline
+	// session marks a GPUSession's renderer, on the host's device, the
+	// only one that samples external textures' views.
+	session bool
 }
 
 // deviceBinding is the bytes one storage binding may hold on a device with
@@ -870,6 +882,9 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 	if err = g.drawProcedural(dev, encoder); err != nil {
 		return err
 	}
+	if err = g.drawExternal(encoder); err != nil {
+		return err
+	}
 	if snapshot {
 		if err = g.prepareSnapshot(dev, g.target.w, g.target.h); err != nil {
 			return err
@@ -1246,7 +1261,7 @@ func (g *gpuRenderer) resolveSortedRuns(f Frame) {
 			style := f.Draws[d.index].Geometry.PointStyle
 			if style.Texture != nil {
 				run.pipeline = g.spritePipelines[style.Blend]
-				run.texture = g.textures[textureKey{src: style.Texture, aniso: f.anisotropy()}].spriteBind
+				run.texture = g.spriteBind(textureKey{src: style.Texture, aniso: f.anisotropy()})
 			} else {
 				run.pipeline = g.pointBlends[0][style.Shape]
 			}
@@ -1460,6 +1475,7 @@ func (g *gpuRenderer) releaseResources() {
 		t.release()
 		delete(g.textures, src)
 	}
+	g.releaseExternals()
 	if g.environmentBind != nil {
 		g.environmentBind.Release()
 		g.environmentBind = nil

@@ -84,6 +84,9 @@ func (g *gpuRenderer) slotBinding(key textureKey) (*wgpu.TextureView, *wgpu.Samp
 		p := g.procedural[proceduralKey{key.src, key.repeat}]
 		return p.view, p.sampler
 	}
+	if e := g.externalSlots[key]; e != nil {
+		return e.sampled(), e.sampler
+	}
 	t := g.textures[key]
 	return t.view, t.sampler
 }
@@ -354,6 +357,11 @@ func (g *gpuRenderer) prepareTextures(dev *wgpu.Device, f Frame) error {
 		g.materialBinds = make(map[materialBindKey]*wgpu.BindGroup)
 	}
 	used := make(map[textureKey]bool)
+	usedExternal := make(map[externalKey]bool)
+	if g.externalSlots == nil {
+		g.externalSlots = make(map[textureKey]*externalTexture)
+	}
+	clear(g.externalSlots)
 	var spriteKeys []textureKey
 	needTextured := false
 	aniso := f.anisotropy()
@@ -380,6 +388,14 @@ func (g *gpuRenderer) prepareTextures(dev *wgpu.Device, f Frame) error {
 		for _, key := range keys {
 			src := key.src
 			if src.shader != "" {
+				continue
+			}
+			// A session samples an external texture's view; a renderer
+			// with a device of its own uploads the fallback, as an image.
+			if ext := src.external.Load(); ext != nil && g.session {
+				if err := g.prepareExternal(dev, key, ext, usedExternal); err != nil {
+					return err
+				}
 				continue
 			}
 			used[key] = true
@@ -439,6 +455,12 @@ func (g *gpuRenderer) prepareTextures(dev *wgpu.Device, f Frame) error {
 		}
 	}
 	for _, sk := range spriteKeys {
+		if e := g.externalSlots[sk]; e != nil {
+			if err := e.ensureSpriteBind(dev, g.spriteBindLayout); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := g.textures[sk].ensureSpriteBind(dev, g.spriteBindLayout); err != nil {
 			return err
 		}
@@ -472,6 +494,11 @@ func (g *gpuRenderer) prepareTextures(dev *wgpu.Device, f Frame) error {
 			}
 		}
 	}
+	// What the previous frame used and this one does not, a replaced
+	// external view's material bind group and entry among them, is released
+	// here: a session encodes one frame per submission, so that frame has
+	// been submitted, and the device keeps what it references alive until it
+	// completes. Bind groups go before the views and samplers they hold.
 	for mk, bind := range g.materialBinds {
 		if !usedBinds[mk] {
 			bind.Release()
@@ -484,6 +511,12 @@ func (g *gpuRenderer) prepareTextures(dev *wgpu.Device, f Frame) error {
 			delete(g.textures, key)
 		}
 	}
+	for key, e := range g.externals {
+		if !usedExternal[key] {
+			e.release()
+			delete(g.externals, key)
+		}
+	}
 	return nil
 }
 
@@ -493,7 +526,7 @@ func (g *gpuRenderer) drawSprite(pass *wgpu.RenderPassEncoder, f Frame, d gpuDra
 	style := f.Draws[d.index].Geometry.PointStyle
 	g.setScenePipeline(pass, g.spritePipelines[style.Blend])
 	pass.SetBindGroup(0, d.set.binds[slotPoint], noRunOffset)
-	pass.SetBindGroup(2, g.textures[textureKey{src: style.Texture, aniso: f.anisotropy()}].spriteBind, nil)
+	pass.SetBindGroup(2, g.spriteBind(textureKey{src: style.Texture, aniso: f.anisotropy()}), nil)
 	pass.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: d.geom.batches[slotPoint].count})
 }
 

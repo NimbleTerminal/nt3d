@@ -87,6 +87,7 @@ dc.MarkPreserveContent()
 - `target.Viewport` (`image.Rectangle`) resolves `frame` into a sub-rectangle of `target.Color` (such as a split-screen pane or picture-in-picture inset) while preserving pixels outside the rectangle; `frame.Width` and `frame.Height` match `Viewport.Dx()` and `Viewport.Dy()`.
 - `target.Load` preserves existing pixels inside the resolved region and alpha-composites the 3D scene over them (for example, with `frame.Background = color.RGBA{0, 0, 0, 0}` and `frame.Environment = nil`).
 - `session.Close()` releases only nt3d's pipelines, buffers, and textures, leaving the caller's `*wgpu.Device` open.
+- A session can also draw what the host's own shaders make on its device, with no copy: see [Host GPU data](../host-gpu/).
 
 Run `task gogpu` (or `task gogpu -- -demo water` for any of the 20 gallery demos, or `task gogpu -- -file scene.sog` for any `.glb`, `.gltf`, `.sog`, `.spz`, `.ply`, `.stl`, `.obj`, or `.3mf` file) in `examples/gogpu` for a complete native desktop application:
 - **20 gallery demos & file viewer**: switch between all 20 gallery demos with `[` / `]` or the interactive top-left HUD dropdown menu (`M`), or drag and drop 3D model and Gaussian splat files directly onto the window.
