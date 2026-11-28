@@ -104,3 +104,39 @@ func TestGPULODBudgeted(t *testing.T) {
 	}
 	t.Logf("2.5M splats at the default budget (%d drawn): %.1f ms per frame (a whole Render: sort, draw, and readback to the CPU)", sorted, ms)
 }
+
+// TestGPUSplatTiles times a frame of many Gaussian clouds side by side, as
+// the tiles of a streamed capture are: 64 clouds of 16,000 splats each. The
+// clouds share one slot, so the frame sorts them splat by splat and draws
+// them with one draw a depth slice, where a slot each took one draw a cloud
+// a slice. It runs only when NT3D_GPU_BENCH=1.
+func TestGPUSplatTiles(t *testing.T) {
+	if os.Getenv("NT3D_GPU_BENCH") != "1" {
+		t.Skip("set NT3D_GPU_BENCH=1 to time a frame of splat tiles")
+	}
+	s := NewScene()
+	tile := slabSplats(16_000)
+	tile.Bounds = GeometryBounds(tile)
+	for i := range 64 {
+		id, err := s.SetGeometry("tile "+string(rune('A'+i/8))+string(rune('a'+i%8)), tile)
+		check(t, err)
+		check(t, s.SetTransform(id, nt3dmath.Translation(nt3dmath.Vec3{X: float32(i%8-4) * 9, Y: float32(i/8-4) * 9})))
+	}
+	camera := DefaultCamera()
+	camera.Projection, camera.Target, camera.Distance, camera.Elevation, camera.Azimuth = Perspective, nt3dmath.Vec3{}, 60, 25, 30
+	f, err := s.Frame(camera, 640, 360)
+	check(t, err)
+	r := &gpuRenderer{}
+	defer r.Close()
+	var total time.Duration
+	for i := range 9 {
+		start := time.Now()
+		_, err := r.Render(f)
+		elapsed := time.Since(start)
+		check(t, err)
+		if i > 0 {
+			total += elapsed
+		}
+	}
+	t.Logf("64 clouds of 16,000 splats (%d keyed): %.1f ms per frame (a whole Render: sort, draw, and readback to the CPU)", r.plan.points, float64(total.Microseconds())/8000)
+}
