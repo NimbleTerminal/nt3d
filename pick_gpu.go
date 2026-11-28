@@ -92,10 +92,18 @@ type pickRequest struct {
 	gen      uint64
 }
 
+// newPickRequest is a request for pixel (x, y) of target, made at
+// generation gen. Its viewport is the rectangle the target draws into, so
+// a zero Viewport and the whole target spelled out are one.
+func newPickRequest(ticket PickTicket, target GPUTarget, x, y int, gen uint64) pickRequest {
+	return pickRequest{ticket: ticket, color: target.Color, w: target.Width, h: target.Height, viewport: targetViewport(target), x: x, y: y, gen: gen}
+}
+
 // matches reports whether an Encode into t takes the request: the same
-// size and viewport, and the same view unless the request named none.
+// size and viewport (a zero Viewport being the whole target), and the same
+// view unless the request named none.
 func (r pickRequest) matches(t GPUTarget) bool {
-	return (r.color == nil || r.color == t.Color) && r.w == t.Width && r.h == t.Height && r.viewport == t.Viewport
+	return (r.color == nil || r.color == t.Color) && r.w == t.Width && r.h == t.Height && r.viewport == targetViewport(t)
 }
 
 // pickFrame is what resolving an extracted pick reads of its frame.
@@ -162,7 +170,8 @@ func (p *gpuPicker) pending() int {
 // target's coordinates (a Viewport's pixels are offset by its origin): the
 // front-most opaque mesh triangle, box, GPU box or unsorted opaque point
 // there, as the scene pass depth tests them. It returns at once; the next
-// Encode into a matching target (the same Width, Height and Viewport, and
+// Encode into a matching target (the same Width, Height and Viewport, a
+// zero Viewport being the whole target however the other spells it, and
 // the same Color view unless target.Color is nil, which matches any view)
 // extracts it, drawing that frame's pickable geometry again into a one-pixel
 // ID and depth target and copying the pixel into a staging slot; the host
@@ -218,7 +227,7 @@ func (s *GPUSession) RequestPick(target GPUTarget, x, y int) (PickTicket, error)
 		return 0, fmt.Errorf("%w: %d queued or in flight, at most %d", ErrPickCapacity, n, maxPicks)
 	}
 	p.last++
-	p.queue = append(p.queue, pickRequest{ticket: p.last, color: target.Color, w: target.Width, h: target.Height, viewport: target.Viewport, x: x, y: y, gen: p.gen})
+	p.queue = append(p.queue, newPickRequest(p.last, target, x, y, p.gen))
 	return p.last, nil
 }
 
