@@ -2,7 +2,33 @@
 
 ## Unreleased
 
-### Added
+A `GPUSession` can now draw, and pick, what its host's own shaders make,
+with no copy through the CPU: a texture a compute shader writes is sampled
+in place, boxes are drawn from a buffer a compute shader fills, and a pick
+asks the GPU what a frame shows at a pixel without stalling it. Gaussian
+clouds that overlap, such as the neighboring tiles of a streamed capture,
+now blend splat by splat where they meet, and a 3D Tiles scene asks again
+for a tile whose load failed.
+
+Nothing that compiled against v0.14.0 stops compiling. Three behaviours
+change: overlapping Gaussian clouds draw in a corrected order (a frame with
+one cloud draws the picture it did); a tile whose load failed is retried,
+so `Settle` waits those retries out; and `HTTP.Fetch` reports a status as a
+`*nt3dtiles3d.StatusError` whose text leaves out the URL's query and
+fragment (see [Fixed](#fixed)).
+
+| New | Where | In short |
+| --- | --- | --- |
+| External textures | `NewExternalTexture`, `Texture.SetExternalView` | A session samples a host's texture view in place of uploaded pixels |
+| GPU boxes | `Geometry.GPUBoxes` | Boxes drawn from a host's record buffer and count, clamped on the GPU |
+| GPU picking | `GPUSession.RequestPick`, `PollPick` | What a frame shows at a pixel, asked and answered without waiting |
+| An example | `task gpuboxes` | The three together in a window, with a picture-in-picture view |
+| Splats across clouds | both renderers | Overlapping Gaussian clouds blended in depth order, splat by splat |
+| Tile retries | `nt3d/tiles3d/scene` | `Options.MaxRetries`, `Options.RetryDelay`, `Stats.Failing` |
+
+The guide has a page for the first three: [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/).
+
+### Host GPU data (`GPUSession`)
 
 - External textures (`NewExternalTexture`, `Texture.SetExternalView`, `ErrExternalTexture`) let a `GPUSession` sample a caller-owned `*wgpu.TextureView` on its device, such as a compute shader's output, in place of uploaded pixels (as a material's base or emission map, a sprite, or a billboard), in `RGBA8Unorm`, `RGBA8UnormSrgb`, `BGRA8Unorm`, `BGRA8UnormSrgb`, or `RGBA16Float`, with `NewTexture`'s sRGB convention (unorm views are decoded into an sRGB copy each frame). Replacing the view releases the old bind group only at the next frame's encode, after the frame that used it was submitted. A required fallback image supplies the texture's `Bounds`, the software and wireframe renderers, `AlphaCutout` picking, and `NewGPURenderer`, which cannot see the host's device; a view sampled in place (the sRGB formats and `RGBA16Float`) may be any size, so a 1×1 fallback serves and a resize needs only `SetExternalView`, while a decoded unorm view must be the fallback's size. nt3d makes no mipmaps for them.
 
