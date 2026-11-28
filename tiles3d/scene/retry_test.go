@@ -6,10 +6,83 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"nimbleterminal.dev/nt3d"
 	"nimbleterminal.dev/nt3d/math"
 )
+
+// A load that fails as a busy server's or a dropped connection's does is
+// asked for again, a few times and further apart each time, and the tile
+// comes in when one succeeds: a moment's trouble does not leave a tile
+// coarse, or the picture empty, for the rest of the session. Settle waits
+// for the retries. Stats.Failing says how many tiles in view are failed
+// now, where LastError is the most recent failure there has been.
+func TestATransientFailureIsRetried(t *testing.T) {
+	scene := nt3d.NewScene()
+	f := newFiles(block("REPLACE"))
+	f.fail("city/root.glb", 1)
+	f.fail("city/tiles/west.glb", 2)
+	ts := open(t, scene, f, "city/tileset.json", Options{RetryDelay: time.Millisecond})
+	settle(t, ts, nearBy)
+	if got := shown(t, scene, nearBy); !same(got, []string{"city/tiles/east.glb", "city/tiles/west.glb"}) {
+		t.Fatalf("after retries the scene shows %v, want both children", got)
+	}
+	if n := f.count("city/tiles/west.glb"); n != 3 {
+		t.Fatalf("the tile that failed twice was fetched %d times, want 3", n)
+	}
+	if s := ts.Stats(); s.Failing != 0 || s.Failed != 2 || s.LastError == nil {
+		t.Fatalf("stats %+v, want nothing failing now, two tiles that had failed, and the last error kept", s)
+	}
+}
+
+// Retries are bounded: a tile that goes on failing is left failed after
+// Options.MaxRetries more tries, its parent standing in, and Settle returns.
+// A negative MaxRetries tries once.
+func TestRetriesAreBounded(t *testing.T) {
+	for _, c := range []struct {
+		retries, fetches int
+	}{{0, 4}, {1, 2}, {-1, 1}} {
+		scene := nt3d.NewScene()
+		f := newFiles(block("REPLACE"))
+		f.fail("city/tiles/west.glb", 100)
+		ts := open(t, scene, f, "city/tileset.json", Options{RetryDelay: time.Millisecond, MaxRetries: c.retries})
+		settle(t, ts, nearBy)
+		settle(t, ts, nearBy)
+		if n := f.count("city/tiles/west.glb"); n != c.fetches {
+			t.Errorf("MaxRetries %d: fetched %d times, want %d", c.retries, n, c.fetches)
+		}
+		if got := shown(t, scene, nearBy); !same(got, []string{"city/root.glb"}) {
+			t.Errorf("MaxRetries %d: the scene shows %v, want the root standing in", c.retries, got)
+		}
+		if s := ts.Stats(); s.Failing != 1 || s.Failed != 1 {
+			t.Errorf("MaxRetries %d: stats %+v, want one tile failing, counted once", c.retries, s)
+		}
+	}
+}
+
+// What cannot succeed is not tried again: a file that is not there, and
+// content that cannot be decoded.
+func TestAPermanentFailureIsNotRetried(t *testing.T) {
+	for name, edit := range map[string]func(map[string][]byte){
+		"missing":   func(data map[string][]byte) { delete(data, "city/tiles/west.glb") },
+		"malformed": func(data map[string][]byte) { data["city/tiles/west.glb"] = []byte("glTF, but not really") },
+	} {
+		scene := nt3d.NewScene()
+		data := block("REPLACE")
+		edit(data)
+		f := newFiles(data)
+		ts := open(t, scene, f, "city/tileset.json", Options{RetryDelay: time.Millisecond})
+		settle(t, ts, nearBy)
+		settle(t, ts, nearBy)
+		if n := f.count("city/tiles/west.glb"); n != 1 {
+			t.Errorf("%s: fetched %d times, want once", name, n)
+		}
+		if s := ts.Stats(); s.Failing != 1 {
+			t.Errorf("%s: stats %+v, want one tile failing", name, s)
+		}
+	}
+}
 
 // A tile's error names its content without the URI's query or fragment,
 // where a key travels, whatever the fetcher's own error says of it.

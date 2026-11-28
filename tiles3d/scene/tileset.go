@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"time"
 
 	"nimbleterminal.dev/nt3d"
 	"nimbleterminal.dev/nt3d/geo"
@@ -65,6 +66,14 @@ type Options struct {
 	MaxBytes int64
 	// Workers is how many tiles are fetched and decoded at once: 4 when zero.
 	Workers int
+	// MaxRetries is how many more times a tile or a subtree is asked for
+	// after a failure that may pass, such as a dropped connection or a busy
+	// server (a 408, 425, 429 or 5xx): 3 when zero, none when negative. A
+	// file that is not there, another 4xx, and content that cannot be
+	// decoded are not asked for again. RetryDelay is how long to wait before
+	// the first retry, doubled for each after: a second when zero.
+	MaxRetries int
+	RetryDelay time.Duration
 	// SplatBudget, when positive, is the most Gaussian splats the drawn
 	// tiles may hold together. Past it the selection is made coarser, so
 	// that whole tiles are left at a lower level rather than every tile
@@ -105,6 +114,23 @@ func (o *Options) workers() int {
 		return o.Workers
 	}
 	return 4
+}
+
+func (o *Options) maxRetries() int {
+	switch {
+	case o.MaxRetries > 0:
+		return o.MaxRetries
+	case o.MaxRetries < 0:
+		return 0
+	}
+	return 3
+}
+
+func (o *Options) retryDelay() time.Duration {
+	if o.RetryDelay > 0 {
+		return o.RetryDelay
+	}
+	return time.Second
 }
 
 func (o *Options) maxExternalDepth() int {
@@ -160,15 +186,24 @@ type Stats struct {
 	Resident      int
 	ResidentBytes int64
 	// Evictions counts tiles removed to stay within MaxBytes, and Failed
-	// tiles whose content could not be loaded, since Open.
+	// tiles whose content could not be loaded, since Open: a tile that is
+	// tried again counts once.
 	Evictions, Failed int
+	// Failing is how many tiles the last selection met that are failed now:
+	// waiting to be tried again, given up on, or missing one of their
+	// contents. It returns to zero when they load or leave the view, where
+	// Failed and LastError remember.
+	Failing int
 	// SplatsResident and SplatsSelected count Gaussian splats in loaded and
 	// in shown tiles.
 	SplatsResident, SplatsSelected int
 	// ScreenSpaceError is the threshold the last selection used: the
 	// option's, or more when the splat budget made it coarser.
 	ScreenSpaceError float64
-	// LastError is the most recent failure to load a tile, or nil.
+	// LastError is the most recent failure to load a tile there has been
+	// since Open, or nil. It is not cleared when the tile later loads:
+	// Failing says whether anything is wrong now. It names a URI without
+	// its query or fragment (nt3dtiles3d.Redact).
 	LastError error
 }
 
@@ -182,8 +217,12 @@ type Tileset struct {
 	// tileset's middle to the origin.
 	fromECEF nt3dmath.Mat4d
 	local    bool
-	group    nt3d.NodeID
-	root     *tile
+	// failing counts the failed tiles the selection under way has met, and
+	// nextRetry is the soonest any of them is due to be tried again.
+	failing   int
+	nextRetry time.Time
+	group     nt3d.NodeID
+	root      *tile
 
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -293,6 +332,12 @@ type tile struct {
 	node    nt3d.NodeID
 	visible bool
 	record  *Tile
+
+	// attempts is how many loads in a row have failed, retriable whether the
+	// last failure is worth another try, and retryAt when.
+	attempts  int
+	retriable bool
+	retryAt   time.Time
 
 	used, drawn uint64 // the frames it was last visited and last chosen
 	sse         float64
@@ -600,8 +645,9 @@ func (ts *Tileset) applyAll(arrived []result) {
 
 // Settle calls Update until nothing more is loading or wanted, waiting for
 // loads in between: after it the scene shows everything camera needs. It is
-// for a still picture, a test, or a first frame. It returns ctx's error if
-// ctx ends first.
+// for a still picture, a test, or a first frame. It waits out the retries of
+// tiles that failed (Options.MaxRetries), which are bounded, and returns
+// ctx's error if ctx ends first.
 //
 // Settle is repeatable: each round it waits for every load in flight before
 // adding any of them, in the order their tiles were first met, so the same
@@ -622,8 +668,20 @@ func (ts *Tileset) Settle(ctx context.Context, camera nt3d.Camera, width, height
 		// would otherwise be waited for.
 		ts.selectTiles(camera.Valid(), width, height)
 		if ts.loading == 0 {
-			if len(ts.wanted) == 0 {
+			if len(ts.wanted) > 0 {
+				continue
+			}
+			if ts.nextRetry.IsZero() {
 				return nil
+			}
+			// A failed tile is due another try: wait for it. Tries are
+			// bounded, so this ends.
+			wait := time.NewTimer(time.Until(ts.nextRetry))
+			select {
+			case <-wait.C:
+			case <-ctx.Done():
+				wait.Stop()
+				return ctx.Err()
 			}
 			continue
 		}
@@ -662,6 +720,7 @@ func (ts *Tileset) selectTiles(camera nt3d.Camera, width, height int) {
 		ts.frame++
 		ts.draw, ts.wanted = ts.draw[:0], ts.wanted[:0]
 		ts.stats.Visited = 0
+		ts.failing, ts.nextRetry = 0, time.Time{}
 		ts.visit(ts.root, view, limit*ts.coarsen)
 		splats, drawnTo := 0, 0
 		for _, t := range ts.draw {
@@ -731,6 +790,7 @@ func (ts *Tileset) selectTiles(camera nt3d.Camera, width, height int) {
 	ts.dispatch()
 	ts.evict()
 	ts.stats.Selected = len(ts.draw)
+	ts.stats.Failing = ts.failing
 	ts.stats.Loading = ts.loading
 	ts.stats.Resident = len(ts.loaded)
 	ts.stats.ResidentBytes = ts.resident
@@ -767,7 +827,7 @@ func (ts *Tileset) visit(t *tile, view view, limit float64) bool {
 		// Nothing is known of the tile until its subtree says. A subtree
 		// that could not be read is a branch that cannot be drawn: it is
 		// not asked for again, and is not covered either.
-		if t.subtreeState == idle {
+		if t.subtreeState == idle || ts.failedAndDue(t, t.subtreeState) {
 			ts.wanted = append(ts.wanted, t)
 		}
 		return false
@@ -779,6 +839,7 @@ func (ts *Tileset) visit(t *tile, view view, limit float64) bool {
 			t.told = true
 			ts.fail(t.broken)
 		}
+		ts.failing++
 		if len(t.uris) == 0 {
 			return false
 		}
@@ -789,10 +850,13 @@ func (ts *Tileset) visit(t *tile, view view, limit float64) bool {
 	// A tile whose content failed is not asked for again, and is not whole
 	// either: where it can, its parent goes on standing in for it.
 	if len(t.uris) > 0 && t.state != loadedNow {
-		if t.state == idle {
+		if t.state == idle || ts.failedAndDue(t, t.state) {
 			ts.wanted = append(ts.wanted, t)
 		}
 		return false
+	}
+	if t.partial {
+		ts.failing++
 	}
 	ts.expand(t)
 	renderable := t.state == loadedNow && t.node != 0
@@ -839,6 +903,42 @@ func (ts *Tileset) visit(t *tile, view view, limit float64) bool {
 	// A tile with nothing of its own to show cannot hold the view: an
 	// ancestor does, or, with none, what has arrived so far is shown.
 	return false
+}
+
+// failedAndDue counts a tile whose load, in state, has failed, and reports
+// whether it is time to ask for it again. One whose failure may pass is
+// tried again a few times, each wait twice the last; the soonest wait still
+// running is noted, for Settle to sit out.
+func (ts *Tileset) failedAndDue(t *tile, state loadState) bool {
+	if state != failedNow {
+		return false
+	}
+	ts.failing++
+	if !t.retriable {
+		return false
+	}
+	if !time.Now().Before(t.retryAt) {
+		return true
+	}
+	if ts.nextRetry.IsZero() || t.retryAt.Before(ts.nextRetry) {
+		ts.nextRetry = t.retryAt
+	}
+	return false
+}
+
+// failLoad records that a load of t failed: counted once for however many
+// tries it takes, and, when the failure may pass and tries remain, due
+// again after a wait that doubles each time.
+func (ts *Tileset) failLoad(t *tile, err error, transient bool) {
+	if t.attempts == 0 {
+		ts.stats.Failed++
+	}
+	ts.stats.LastError = err
+	t.attempts++
+	t.retriable = transient && t.attempts <= ts.o.maxRetries()
+	if t.retriable {
+		t.retryAt = time.Now().Add(ts.o.retryDelay() << min(t.attempts-1, 16))
+	}
 }
 
 // dispatch starts loading the tiles the selection wanted, the ones whose

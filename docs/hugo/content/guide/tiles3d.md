@@ -138,7 +138,9 @@ OnTileLoaded: func(tile *nt3dtiles3dscene.Tile) {
 },
 ```
 
-`Stats()` reports the tiles shown, visited, loading and loaded, bytes, evictions, failures with the last error, splats loaded and shown, and the error threshold in use. `Credits()` returns who to credit for what is on screen: the tileset's own credits and those of each nested tileset with a tile shown. `Bounds()` is the root's box in the scene's frame, for a first camera.
+`Stats()` reports the tiles shown, visited, loading and loaded, bytes, evictions, failures with the last error, splats loaded and shown, and the error threshold in use. `Failing` is how many tiles in view are failed now, and goes back to zero when they load: show an error while it is over zero, since `LastError` is the most recent failure there has been and is not cleared.
+
+**When a load fails.** A failure that may pass, such as a dropped connection, a timeout, or a busy server's 408, 425, 429 or 5xx, is tried again: `Options.MaxRetries` more times (3 unless you say; negative for none), waiting `Options.RetryDelay` (a second) and twice as long each time. A file that is not there, any other 4xx, and content that cannot be decoded stay failed. Until a tile loads, the tile it would replace stands in for it. `Settle` waits the retries out. Errors name a URL without its query or fragment, where keys travel; `nt3dtiles3d.Redact` does the same for a label of your own, and a `Fetcher` of your own should keep them out of its errors too. An HTTP status other than 200 is a `*nt3dtiles3d.StatusError`. `Credits()` returns who to credit for what is on screen: the tileset's own credits and those of each nested tileset with a tile shown. `Bounds()` is the root's box in the scene's frame, for a first camera.
 
 Each tileset adds its tiles under one node, named `Options.Name` (`"tileset"` by default); node names are unique in a scene, so a second tileset needs its own.
 

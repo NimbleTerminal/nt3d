@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io/fs"
 	"math"
 	"sort"
 	"strings"
@@ -107,6 +108,18 @@ type files struct {
 	asked   map[string]int
 	held    map[string]chan struct{}
 	started chan string
+	// failing is how many more fetches of a URI fail as a busy server's do.
+	failing map[string]int
+}
+
+// fail makes the next n fetches of uri fail with an error worth trying again.
+func (f *files) fail(uri string, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failing == nil {
+		f.failing = map[string]int{}
+	}
+	f.failing[uri] = n
 }
 
 func newFiles(data map[string][]byte) *files {
@@ -138,7 +151,14 @@ func (f *files) Fetch(ctx context.Context, uri string) ([]byte, error) {
 	f.asked[uri]++
 	gate := f.held[uri]
 	data, ok := f.data[uri]
+	busy := f.failing[uri] > 0
+	if busy {
+		f.failing[uri]--
+	}
 	f.mu.Unlock()
+	if busy {
+		return nil, fmt.Errorf("fetching %s?key=SECRET: the server is busy", uri)
+	}
 	if gate != nil {
 		select {
 		case f.started <- uri:
@@ -151,7 +171,7 @@ func (f *files) Fetch(ctx context.Context, uri string) ([]byte, error) {
 		}
 	}
 	if !ok {
-		return nil, fmt.Errorf("no file %s", uri)
+		return nil, fmt.Errorf("no file %s: %w", uri, fs.ErrNotExist)
 	}
 	return data, nil
 }

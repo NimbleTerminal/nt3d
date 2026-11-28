@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"nimbleterminal.dev/nt3d"
 	"nimbleterminal.dev/nt3d/math"
@@ -22,8 +23,11 @@ type result struct {
 	nested  []nested
 	bytes   int64
 	err     error
-	stopped bool // the load was cancelled: nothing failed
-	forTree bool // it was a subtree load
+	// transient says err is a failure to fetch that may pass, as against a
+	// file that is not there or content that cannot be read.
+	transient bool
+	stopped   bool // the load was cancelled: nothing failed
+	forTree   bool // it was a subtree load
 }
 
 // model is one decoded content, and the center its positions are relative
@@ -72,6 +76,7 @@ func (ts *Tileset) start(t *tile) {
 		} else {
 			r.models, r.nested, r.bytes, r.err = ts.loadContents(ctx, uris)
 		}
+		r.transient = transient(r.err)
 		r.stopped = ctx.Err() != nil
 		select {
 		case ts.results <- r:
@@ -87,14 +92,18 @@ func (ts *Tileset) loadSubtree(ctx context.Context, base string, implicit *nt3dt
 	}
 	data, err := ts.fetch.Fetch(ctx, uri)
 	if err != nil {
-		return nil, err
+		return nil, &fetchError{err}
 	}
 	external := func(ref string) ([]byte, error) {
 		buffer, err := nt3dtiles3d.Resolve(uri, ref)
 		if err != nil {
 			return nil, err
 		}
-		return ts.fetch.Fetch(ctx, buffer)
+		data, err := ts.fetch.Fetch(ctx, buffer)
+		if err != nil {
+			return nil, &fetchError{err}
+		}
+		return data, nil
 	}
 	return nt3dtiles3d.ParseSubtree(data, implicit, root, external, ts.o.Tiles)
 }
@@ -104,7 +113,9 @@ func (ts *Tileset) loadSubtree(ctx context.Context, base string, implicit *nt3dt
 func (ts *Tileset) loadContents(ctx context.Context, uris []string) (models []model, tilesets []nested, bytes int64, first error) {
 	for _, uri := range uris {
 		data, err := ts.fetch.Fetch(ctx, uri)
-		if err == nil {
+		if err != nil {
+			err = &fetchError{err}
+		} else {
 			bytes += int64(len(data))
 			var m *model
 			var n *nested
@@ -148,18 +159,26 @@ func (ts *Tileset) decode(ctx context.Context, uri string, data []byte) (m *mode
 		o = *ts.o.Mesh
 	}
 	o.AssetOnly = true
-	// A glTF's buffers and images are beside it.
+	// A glTF's buffers and images are beside it. One that could not be
+	// fetched fails the decode, as a failure to fetch.
+	var unfetched error
 	o.Open = func(name string) ([]byte, error) {
 		side, err := nt3dtiles3d.Resolve(uri, name)
 		if err != nil {
 			return nil, err
 		}
 		file, err := ts.fetch.Fetch(ctx, side)
+		if err != nil && unfetched == nil {
+			unfetched = &fetchError{err}
+		}
 		beside += int64(len(file))
 		return file, err
 	}
 	decoded, err := nt3dgltf.Decode(data, &o)
 	if err != nil {
+		if unfetched != nil {
+			err = unfetched
+		}
 		return nil, nil, beside, err
 	}
 	if decoded.Asset == nil {
@@ -190,8 +209,9 @@ func (ts *Tileset) apply(r result) {
 			t.subtreeState = idle
 		case r.err != nil:
 			t.subtreeState = failedNow
-			fail(r.err)
+			ts.failLoad(t, r.err, r.transient)
 		default:
+			t.attempts = 0
 			ts.adopt(t, r.subtree)
 		}
 		return
@@ -205,9 +225,10 @@ func (ts *Tileset) apply(r result) {
 		if r.err == nil {
 			r.err = errors.New("nt3dtiles3dscene: tile has no content that could be read")
 		}
-		fail(r.err)
+		ts.failLoad(t, r.err, r.transient)
 		return
 	}
+	t.attempts = 0
 	if r.err != nil {
 		fail(r.err)
 	}
@@ -329,6 +350,31 @@ func (ts *Tileset) placeInFrame(toECEF nt3dmath.Mat4d) (origin [3]float64, local
 	origin = [3]float64{a[12], a[13], a[14]}
 	a[12], a[13], a[14] = 0, 0, 0
 	return origin, a.Mat4(), nil
+}
+
+// fetchError marks an error as a failure to fetch, as against one to read
+// what was fetched.
+type fetchError struct{ err error }
+
+func (e *fetchError) Error() string { return e.err.Error() }
+func (e *fetchError) Unwrap() error { return e.err }
+
+// transient reports whether err is a failure to fetch that may pass if
+// asked again: not a file that is not there, a response too large, or a
+// status that says no, and not a failure to read what arrived.
+func transient(err error) bool {
+	var fetch *fetchError
+	if err == nil || !errors.As(err, &fetch) {
+		return false
+	}
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, nt3dtiles3d.ErrTooLarge) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var status *nt3dtiles3d.StatusError
+	if errors.As(err, &status) {
+		return status.Code == 408 || status.Code == 425 || status.Code == 429 || status.Code >= 500
+	}
+	return true
 }
 
 // describe builds the record a tile's node carries.
