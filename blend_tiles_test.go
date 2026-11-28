@@ -70,12 +70,12 @@ func blendBackstep(t *testing.T, f Frame) (worst, mean float32, wrong int) {
 	return worst, mean, wrong
 }
 
-// Two splat tiles that overlap, as neighboring captures do, are blended slot
-// by slot within each of the frame's 64 depth slices, so where they share a
-// slice one tile's splats all go down before the other's. This measures how
-// far out of depth order that leaves the picture, alone and with one blended
-// draw far behind, which stretches the slices. It reports; the numbers are
-// what a fix is judged against.
+// Two splat tiles that overlap, as neighboring captures do, are blended
+// splat by splat, not tile by tile: every Gaussian cloud of a frame is keyed
+// as one, so where two share a depth slice their splats still go down in
+// depth order. The order is wrong by no more than a key's depth step, with
+// the tiles alone and with one blended draw far behind, which stretches the
+// range the keys divide.
 func TestBlendOrderAcrossOverlappingSplatTiles(t *testing.T) {
 	build := func(distant bool) Frame {
 		s := NewScene()
@@ -97,8 +97,65 @@ func TestBlendOrderAcrossOverlappingSplatTiles(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		distant bool
-	}{{"two tiles", false}, {"two tiles and a draw 10 km behind", true}} {
+		within  float32
+	}{{"two tiles", false, .01}, {"two tiles and a draw 10 km behind", true, .05}} {
 		worst, mean, wrong := blendBackstep(t, build(c.distant))
-		t.Logf("%s: %d of 8000 splats drawn behind a nearer one; worst by %.2f, mean %.2f depth units", c.name, wrong, worst, mean)
+		t.Logf("%s: %d of 8000 splats drawn behind a nearer one; worst by %.4f, mean %.4f depth units", c.name, wrong, worst, mean)
+		if worst > c.within {
+			t.Errorf("%s: a splat is drawn %.2f depth units behind a nearer one, want within %.2f", c.name, worst, c.within)
+		}
+	}
+}
+
+// Clouds are keyed as one only while the splats selected of them all fit
+// the buffer the GPU resolves them into; past that each keeps its own slot,
+// as plain points and sprites always do, and both renderers follow the plan.
+func TestSplatCloudsShareASlotWhileTheyFit(t *testing.T) {
+	s := NewScene()
+	for i, name := range []string{"dots", "west", "east"} {
+		g := splatBlock(int64(i), 100, nt3dmath.Vec3{X: -5, Y: 20, Z: 0}, nt3dmath.Vec3{X: 5, Y: 30, Z: 6})
+		if name == "dots" {
+			g.PointStyle.Shape = SoftPoint
+		}
+		_, err := s.SetGeometry(name, g)
+		check(t, err)
+	}
+	c := DefaultCamera().LookAt(nt3dmath.Vec3{Y: 0, Z: 3}, nt3dmath.Vec3{Y: 25, Z: 3})
+	c.Projection = Perspective
+	f, err := s.StillFrame(c, 320, 240)
+	check(t, err)
+	plan := func() blendPlan {
+		drawn := make([]bool, len(f.Draws))
+		for i := range drawn {
+			drawn[i] = true
+		}
+		plan, err := f.planBlend(drawn)
+		check(t, err)
+		f.planLOD(&plan)
+		return plan
+	}
+	p := plan()
+	if len(p.slots) != 3 {
+		t.Fatalf("%d slots, want 3", len(p.slots))
+	}
+	var clouds, dots []int
+	for slot, gi := range p.slots {
+		if f.Draws[gi].Geometry.PointStyle.Shape == GaussianPoint {
+			clouds = append(clouds, slot)
+		} else {
+			dots = append(dots, slot)
+		}
+	}
+	if p.keySlots[clouds[0]] != p.keySlots[clouds[1]] || p.keySlots[dots[0]] != dots[0] || p.keySlots[dots[0]] == p.keySlots[clouds[0]] {
+		t.Fatalf("key slots %v: want the two clouds on one slot and the plain points on their own", p.keySlots)
+	}
+	// 200 splats of 32 bytes do not fit a binding of 6000.
+	defer setBindingLimit(DefaultBindingLimit)
+	setBindingLimit(6000)
+	p = plan()
+	for slot := range p.slots {
+		if p.keySlots[slot] != slot {
+			t.Fatalf("key slots %v past the buffer's size: want each cloud on its own", p.keySlots)
+		}
 	}
 }

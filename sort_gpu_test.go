@@ -329,7 +329,7 @@ func checkKeys(dev *wgpu.Device, s *gpuSort, rng *rand.Rand, m nt3dmath.Mat4, pl
 		if err := dev.Queue().WriteBuffer(b, 0, data); err != nil {
 			return err
 		}
-		slots = append(slots, sortSlot{points: b, matrix: mw, count: size})
+		slots = append(slots, sortSlot{points: b, matrix: mw, count: size, keySlot: len(slots)})
 	}
 	enc, err := dev.CreateCommandEncoder(&wgpu.CommandEncoderDescriptor{Label: "nt3d sort keys test"})
 	if err != nil {

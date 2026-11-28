@@ -9,7 +9,7 @@
 // and is never counted. Workgroups fold over y past 65535 a dimension.
 // Each "// ==" section is a module of its own, after what precedes the
 // first: their groups' bindings overlap.
-struct SortParams { matrix:mat4x4<f32>, near:f32, far:f32, base:u32, count:u32, slot:u32, rangeBase:u32, rangeCount:u32 };
+struct SortParams { matrix:mat4x4<f32>, near:f32, far:f32, base:u32, count:u32, slot:u32, rangeBase:u32, rangeCount:u32, resolved:u32 };
 struct PassParams { n:u32, shift:u32, blocks:u32, slots:u32 };
 struct PointRecord { x:f32, y:f32, z:f32, radius:f32, color:u32 };
 
@@ -34,7 +34,9 @@ fn pointKey(p:PointRecord,params:SortParams)->u32 {
 
 // == keys: the key pass's group. A payload is the point's index with its
 // splat's scale byte above (packLOD): 255, full size, as keys keys every
-// point of a slot.
+// point of a slot. A cloud of the shared slot (params.resolved, one more
+// than where its records begin) has its splats resolved for the frame
+// (splat_resolve.wgsl), and a payload of its is the index of the record.
 @group(0) @binding(0) var<uniform> sp:SortParams;
 @group(0) @binding(1) var<storage,read> points:array<PointRecord>;
 @group(0) @binding(2) var<storage,read_write> keysAll:array<u32>;
@@ -44,7 +46,9 @@ fn pointKey(p:PointRecord,params:SortParams)->u32 {
  let i=(wg.x+wg.y*fold)*64u+lid.x;
  if i>=sp.count { return; }
  keysAll[sp.base+i]=pointKey(points[i],sp);
- payloadAll[sp.base+i]=i | 0xFF000000u;
+ var payload=i | 0xFF000000u;
+ if sp.resolved>0u { payload=sp.resolved-1u+i; }
+ payloadAll[sp.base+i]=payload;
 }
 
 // == clustered: the clustered key pass's group, a section of its own as
@@ -68,7 +72,9 @@ struct LODRange { first:u32, count:u32, outBase:u32, f8:u32 };
  for (var j=lid.x; j<rg.count; j+=64u) {
   let index=order[rg.first+j];
   keysAll[to+j]=pointKey(points[index],sp);
-  payloadAll[to+j]=index | (rg.f8<<24u);
+  var payload=index | (rg.f8<<24u);
+  if sp.resolved>0u { payload=sp.resolved-1u+rg.outBase+j; }
+  payloadAll[to+j]=payload;
  }
 }
 

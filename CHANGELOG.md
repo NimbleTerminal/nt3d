@@ -12,6 +12,12 @@
 
 - `examples/gpuboxes` (`task gpuboxes`) shows the three together in a GoGPU window: a compute shader animates a grid of GPU boxes and writes the ground's external texture each frame, clicks pick through `RequestPick` and are polled each frame without waiting, V toggles a picture-in-picture top view drawn by a second session into a sub-viewport, and R replaces the box buffers and the texture at a new size while a frame is in flight. Lifecycle tests cover replacing buffers and views mid-flight, `Close` with picks queued, extracted, or mapping, two sessions sharing one view, and resizing. The guide's Host GPU data page (`docs/hugo/content/guide/host-gpu.md`) documents the three for hosts: formats and usages, the indirect-argument and record rules, pick coverage and staleness, and the lifetime rules (one Encode per submission per session; the host owns its views and buffers, and the bind groups over them are released only by the next Encode, after the frame that used them was submitted).
 
+### Changed
+
+- **Gaussian clouds blend splat by splat across clouds.** Every untextured Gaussian cloud of a frame is now keyed as one, so overlapping clouds, such as neighboring tiles of a streamed capture, are blended in depth order where they meet instead of one cloud after the other within each of the 64 depth slices. In the measurement this was judged by, two overlapping tiles 20 to 50 m off were blended up to 0.9 depth units out of order, and up to 12 with one blended draw 10 km behind; they are now within 0.001 and 0.02. Both renderers follow the same plan, and a frame with a single cloud draws the picture it did.
+
+  On the GPU each selected splat is resolved once a frame by a compute pass (`splat_resolve.wgsl`: position, ellipse on screen, and color with its harmonics evaluated, 32 bytes a splat) and every cloud is drawn from that by one draw a depth slice. A frame of 64 clouds of 16,000 splats went from 14.9 ms to 9.0 ms; a single cloud of a million, and the budgeted 2.5 million, cost what they did. When the splats selected in a frame do not fit one binding at 32 bytes each, about 4.2 million at the default limit, the clouds take a slot each as before, in both renderers. Plain points and sprites keep a slot each.
+
 ### Fixed
 
 - `GPUSession.Close` now also drops the last frame's draw list, which pointed at released instance sets.

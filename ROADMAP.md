@@ -52,23 +52,7 @@ move to Done with their commit; git history has the details.
      takes the payload's values as glTF's coordinates, unflipped, as
      CesiumJS does; the draft's text says left-up-front, which negates X
      and Z. `spzSplats` is the one place to change.
-  2. Blended splats from several tiles: `blendPlan` orders slot by slot
-     within a depth slice and spreads 64 slices from the nearest to the
-     farthest blended draw, so overlapping tiles seam and one distant tile
-     coarsens the slices near the camera. Measured by
-     `TestBlendOrderAcrossOverlappingSplatTiles`: two overlapping tiles 20
-     to 50 m off are blended up to 0.9 depth units out of order, and up to
-     12 with one blended draw 10 km behind. Finer slices were tried and
-     dropped (2026-11-27): 1024 ratio-spaced slices bring those to 0.15
-     and 0.34, but each slice a cloud spans is a draw at about 7 µs, and
-     a frame of two tiles went from 2 ms to 14.6. The fix is to give every
-     Gaussian cloud one shared slot, so they sort splat by splat, and to
-     resolve each selected splat once a frame in a compute pass (clip
-     position, screen covariance, final color with SH evaluated, fog
-     distance) into one buffer the splat shader draws from: at most 64
-     draws for all splats. It costs about 48 bytes a selected splat a
-     frame and uses all 8 storage bindings of the compute stage.
-  3. Tile metadata inside glTF (`EXT_structural_metadata`,
+  2. Tile metadata inside glTF (`EXT_structural_metadata`,
      `EXT_mesh_features`).
 - [ ] **Exact 3MF painting**: painted faces are approximated per face today;
   exact rendering means subdividing them.
@@ -149,6 +133,14 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **Gaussian clouds blend splat by splat across clouds**: every untextured
+  Gaussian cloud of a frame is keyed as one slot, so overlapping clouds, such
+  as the tiles of a streamed capture, blend in depth order where they meet.
+  The GPU resolves each selected splat once a frame in a compute pass
+  (`splat_resolve.wgsl`, 32 bytes a splat) and draws every cloud with one
+  draw a depth slice; past what one binding holds the clouds take a slot
+  each. `TestBlendOrderAcrossOverlappingSplatTiles` holds the order, and
+  `TestGPUSharedSplatSlotMatchesSoftware` the picture.
 - **External textures**: `NewExternalTexture` and `Texture.SetExternalView`
   let a `GPUSession` sample a caller-owned texture view (a compute shader's
   output) in place of uploaded pixels, with a fallback image for every

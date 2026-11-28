@@ -43,7 +43,9 @@ type lodPlan struct {
 // visible cluster then wants as many splats as cover half a pixel for each
 // pixel of its footprint, at most all of them; if the wants exceed what is left, each is
 // scaled down alike, but a visible cluster keeps one. It sets plan.points to
-// the splats drawn, which the sort uses in place of the slots' point counts.
+// the splats drawn, which the sort uses in place of the slots' point counts,
+// and settles whether the plan's Gaussian clouds share a slot: they do while
+// the splats selected of them fit the buffer the GPU resolves them into.
 func (f Frame) planLOD(plan *blendPlan) lodPlan {
 	budget := f.SplatBudget
 	if budget == 0 {
@@ -95,10 +97,19 @@ func (f Frame) planLOD(plan *blendPlan) lodPlan {
 		}
 		slot.selected = int(out)
 	}
-	for _, s := range lod.slots {
+	shared := 0
+	for k, s := range lod.slots {
 		lod.drawn += s.selected
+		if plan.sharing(k) {
+			shared += s.selected
+		}
 	}
 	plan.points = lod.drawn
+	// The GPU resolves the shared slot's splats into one buffer. Past what a
+	// binding holds, the clouds go back to a slot each, in both renderers.
+	if shared > BindingLimit()/resolvedSplatBytes {
+		plan.unshare()
+	}
 	return lod
 }
 

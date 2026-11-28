@@ -37,6 +37,7 @@ var sceneShaderParts = []string{
 	"passes",       // Boxes, the shadow passes, drop shadows, and the environment.
 	"outline",      // Inverted-hull outlines.
 	"points",       // Sprites and Gaussian splats.
+	"splat_sh",     // A Gaussian cloud's spherical harmonics, shared with the splat resolve pass.
 	"transmission", // Transmission through the opaque scene, order-independent transparency, lightmaps.
 }
 
@@ -83,7 +84,7 @@ type scenePipelineSet struct {
 	pipelines           [slotPipelines]*wgpu.RenderPipeline
 	holdoutPipeline     *wgpu.RenderPipeline
 	blendPipelines      [2]*wgpu.RenderPipeline
-	pointBlends         [2][3]*wgpu.RenderPipeline
+	pointBlends         [2][4]*wgpu.RenderPipeline // by blend, then shape; [0][resolvedSplats] draws the shared slot's resolved splats
 	dropPipeline        *wgpu.RenderPipeline
 	outlinePipelines    [9]*wgpu.RenderPipeline
 	texturePipeline     *wgpu.RenderPipeline
@@ -163,6 +164,9 @@ type gpuShared struct {
 	sortKeyClusteredLayout *wgpu.BindGroupLayout
 	sortLayout             *wgpu.BindGroupLayout
 	sortRunLayout          *wgpu.BindGroupLayout
+	sortResolveLayout      *wgpu.BindGroupLayout
+	sortResolvePipeline    *wgpu.ComputePipeline
+	sortResolveClustered   *wgpu.ComputePipeline
 	sortKeyPipeline        *wgpu.ComputePipeline
 	sortKeyClustered       *wgpu.ComputePipeline
 	sortHistPipeline       *wgpu.ComputePipeline
@@ -234,6 +238,9 @@ func (s *gpuShared) copyTo(g *gpuRenderer) {
 	g.sort.scatterPipeline = s.sortScatterPipeline
 	g.sort.countPipeline = s.sortCountPipeline
 	g.sort.runPipeline = s.sortRunPipeline
+	g.sort.resolveLayout = s.sortResolveLayout
+	g.sort.resolvePipeline = s.sortResolvePipeline
+	g.sort.resolveClusteredPipeline = s.sortResolveClustered
 }
 
 func (s *gpuShared) release() {
@@ -261,12 +268,12 @@ func (s *gpuShared) release() {
 		s.skinLayout.Release()
 		s.skinLayout = nil
 	}
-	for _, p := range []*wgpu.ComputePipeline{s.sortKeyPipeline, s.sortKeyClustered, s.sortHistPipeline, s.sortScanPipeline, s.sortScatterPipeline, s.sortCountPipeline, s.sortRunPipeline} {
+	for _, p := range []*wgpu.ComputePipeline{s.sortKeyPipeline, s.sortKeyClustered, s.sortHistPipeline, s.sortScanPipeline, s.sortScatterPipeline, s.sortCountPipeline, s.sortRunPipeline, s.sortResolvePipeline, s.sortResolveClustered} {
 		if p != nil {
 			p.Release()
 		}
 	}
-	for _, l := range []*wgpu.BindGroupLayout{s.sortKeyLayout, s.sortKeyClusteredLayout, s.sortLayout, s.sortRunLayout} {
+	for _, l := range []*wgpu.BindGroupLayout{s.sortKeyLayout, s.sortKeyClusteredLayout, s.sortLayout, s.sortRunLayout, s.sortResolveLayout} {
 		if l != nil {
 			l.Release()
 		}
@@ -436,7 +443,7 @@ type gpuRenderer struct {
 	pointLayout     *wgpu.PipelineLayout
 	spriteLayout    *wgpu.PipelineLayout
 	spritePipelines [3]*wgpu.RenderPipeline
-	pointBlends     [2][3]*wgpu.RenderPipeline
+	pointBlends     [2][4]*wgpu.RenderPipeline
 	zeros, zeroRun  *wgpu.Buffer
 	textures        map[textureKey]*gpuTexture // Image textures, by addressing.
 	procedural      map[proceduralKey]*proceduralTexture
@@ -1157,7 +1164,7 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 						last = nil
 					}
 					for slot := range g.sortedRuns {
-						if span := g.plan.slotSlices[slot]; slice >= span[0] && slice <= span[1] {
+						if span, ok := g.plan.runSlices(slot); ok && slice >= span[0] && slice <= span[1] {
 							last = g.drawSortedRun(pass, g.sortedRuns[slot], slice, slot, last)
 						}
 					}
@@ -1264,6 +1271,7 @@ type sortedRun struct {
 	d        gpuDraw
 	pipeline *wgpu.RenderPipeline
 	texture  *wgpu.BindGroup
+	bind     *wgpu.BindGroup // the points' bind group: the draw's own, or the shared slot's resolved splats
 }
 
 // resolveSortedRuns resolves each of the plan's alpha slots once, and the
@@ -1274,8 +1282,14 @@ func (g *gpuRenderer) resolveSortedRuns(f Frame) {
 	g.sortedRuns = g.sortedRuns[:0]
 	for _, index := range g.plan.slots {
 		d := g.draws[g.blendDraw[index]]
-		run := sortedRun{d: d}
-		if d.geom.batches[slotPoint].count > 0 {
+		run := sortedRun{d: d, bind: d.set.binds[slotPoint]}
+		if slot := len(g.sortedRuns); g.plan.sharing(slot) {
+			// The clouds of the shared slot are drawn as one, from their
+			// resolved splats, by the slot they share; the rest have no run.
+			if slot == g.plan.shared && g.sort.splatBind != nil {
+				run.pipeline, run.bind = g.pointBlends[0][resolvedSplats], g.sort.splatBind
+			}
+		} else if d.geom.batches[slotPoint].count > 0 {
 			style := f.Draws[d.index].Geometry.PointStyle
 			if style.Texture != nil {
 				run.pipeline = g.spritePipelines[style.Blend]
@@ -1305,7 +1319,7 @@ func (g *gpuRenderer) drawSortedRun(pass *wgpu.RenderPassEncoder, run sortedRun,
 		g.setScenePipeline(pass, run.pipeline)
 	}
 	i := slice*len(g.sortedRuns) + slot
-	pass.SetBindGroup(0, run.d.set.binds[slotPoint], g.runOffsets[i:i+1:i+1])
+	pass.SetBindGroup(0, run.bind, g.runOffsets[i:i+1:i+1])
 	if run.texture != nil {
 		pass.SetBindGroup(2, run.texture, nil)
 	}
@@ -1396,6 +1410,9 @@ func (g *gpuRenderer) createCorePipelineSet(dev *wgpu.Device, samples int) (ps s
 				return ps, err
 			}
 		}
+	}
+	if ps.pointBlends[0][resolvedSplats], err = pointPipelineMS(dev, g.pointLayout, g.shader, "vs_gaussian_resolved", "fs_gaussian", false, ms); err != nil {
+		return ps, err
 	}
 	if ps.dropPipeline, err = pointPipelineMS(dev, g.layout, g.shader, "vs_drop", "fs_point_alpha_soft", false, ms); err != nil {
 		return ps, err

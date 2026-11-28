@@ -54,6 +54,14 @@ type gpuSort struct {
 	lodBinds  []*wgpu.BindGroup
 	lodPoints []*wgpu.Buffer
 	lodOrders []*wgpu.Buffer
+
+	// The shared slot's splats, resolved once a frame: see render_splats.go.
+	resolveLayout                             *wgpu.BindGroupLayout
+	resolvePipeline, resolveClusteredPipeline *wgpu.ComputePipeline
+	resolved, resolveParams, blank            *wgpu.Buffer
+	resolveBinds                              []resolveBind
+	splatBind                                 *wgpu.BindGroup
+	splatBound                                [4]*wgpu.Buffer // what splatBind was made over
 }
 
 // sortSlot is an alpha point geometry the key pass reads: its point
@@ -66,6 +74,12 @@ type sortSlot struct {
 	count  int
 	order  *wgpu.Buffer
 	ranges []lodRange // nil for a slot that keys every point
+	// keySlot is the slot the keys carry: the slot's own, or the shared one.
+	// resolved is one more than where a shared cloud's records begin among
+	// the frame's resolved splats, 0 for a slot not shared; rangeBase where
+	// its ranges begin in the sort's ranges buffer.
+	keySlot, resolved, rangeBase int
+	draw                         int // the frame's draw, for a shared cloud's resolve
 }
 
 // initSort makes the sort's layouts and pipelines, once.
@@ -91,6 +105,9 @@ func (g *gpuRenderer) initSort(dev *wgpu.Device) error {
 		g.shared.sortScatterPipeline = s.scatterPipeline
 		g.shared.sortCountPipeline = s.countPipeline
 		g.shared.sortRunPipeline = s.runPipeline
+		g.shared.sortResolveLayout = s.resolveLayout
+		g.shared.sortResolvePipeline = s.resolvePipeline
+		g.shared.sortResolveClustered = s.resolveClusteredPipeline
 		return nil
 	}
 	s.keyLayout = g.shared.sortKeyLayout
@@ -104,6 +121,9 @@ func (g *gpuRenderer) initSort(dev *wgpu.Device) error {
 	s.scatterPipeline = g.shared.sortScatterPipeline
 	s.countPipeline = g.shared.sortCountPipeline
 	s.runPipeline = g.shared.sortRunPipeline
+	s.resolveLayout = g.shared.sortResolveLayout
+	s.resolvePipeline = g.shared.sortResolvePipeline
+	s.resolveClusteredPipeline = g.shared.sortResolveClustered
 	return nil
 }
 
@@ -183,6 +203,10 @@ func (s *gpuSort) initPipelines(dev *wgpu.Device) error {
 			s.release()
 			return err
 		}
+	}
+	if err := s.initResolve(dev); err != nil {
+		s.release()
+		return err
 	}
 	return nil
 }
@@ -298,7 +322,7 @@ func (g *gpuRenderer) encodeSort(dev *wgpu.Device, encoder *wgpu.CommandEncoder,
 		if n > 0 && points == nil {
 			return fmt.Errorf("nt3d: geometry %d's points are not on the device", gi)
 		}
-		slots[slot] = sortSlot{points: points, matrix: f.Matrix.Mul(f.Draws[gi].world()), count: n}
+		slots[slot] = sortSlot{points: points, matrix: f.Matrix.Mul(f.Draws[gi].world()), count: n, keySlot: plan.keySlots[slot], draw: gi}
 		if ranges := lod.slots[slot].ranges; ranges != nil {
 			sl := &slots[slot]
 			sl.count, sl.ranges = lod.slots[slot].selected, ranges
@@ -308,7 +332,19 @@ func (g *gpuRenderer) encodeSort(dev *wgpu.Device, encoder *wgpu.CommandEncoder,
 			}
 		}
 	}
+	// The shared slot's clouds have their splats resolved, their records one
+	// cloud's after another's in slot order.
+	shared := 0
+	for slot := range slots {
+		if plan.sharing(slot) {
+			slots[slot].resolved = shared + 1
+			shared += slots[slot].count
+		}
+	}
 	if err := s.encodeKeys(dev, encoder, plan, slots); err != nil {
+		return err
+	}
+	if err := g.encodeResolve(dev, encoder, f, slots, shared); err != nil {
 		return err
 	}
 	if err := s.encodeSortPasses(dev, encoder, plan.points); err != nil {
@@ -334,9 +370,10 @@ func (s *gpuSort) encodeKeys(dev *wgpu.Device, encoder *wgpu.CommandEncoder, pla
 	var ranges []byte
 	base := 0
 	for slot, sl := range slots {
+		slots[slot].rangeBase = len(ranges) / 16
 		rec := appendFloats(data, sl.matrix[:]...)
 		rec = appendFloats(rec, plan.near, plan.far)
-		for _, v := range []int{base, sl.count, slot, len(ranges) / 16, len(sl.ranges)} {
+		for _, v := range []int{base, sl.count, sl.keySlot, len(ranges) / 16, len(sl.ranges), sl.resolved} {
 			rec = binary.LittleEndian.AppendUint32(rec, uint32(v))
 		}
 		data = append(rec, make([]byte, sortRecord-(len(rec)-len(data)))...)
@@ -357,6 +394,7 @@ func (s *gpuSort) encodeKeys(dev *wgpu.Device, encoder *wgpu.CommandEncoder, pla
 		grown, err := growSort(dev, &s.ranges, uint64(len(ranges)), s.limit(), wgpu.BufferUsageStorage|wgpu.BufferUsageCopyDst, "ranges")
 		if grown {
 			s.releaseLODBinds()
+			s.releaseResolveBinds()
 		}
 		if err != nil {
 			return err
@@ -508,6 +546,7 @@ func (s *gpuSort) encodeRuns(dev *wgpu.Device, encoder *wgpu.CommandEncoder, n i
 
 func (s *gpuSort) releaseBinds() {
 	s.releaseLODBinds()
+	s.releaseResolveBinds()
 	for _, b := range append(s.keyBinds, s.passBinds[0], s.passBinds[1], s.runBind) {
 		if b != nil {
 			b.Release()
@@ -531,7 +570,7 @@ func (s *gpuSort) releaseLODBinds() {
 // shared layouts and pipelines to gpuShared.
 func (s *gpuSort) releaseBuffers() {
 	s.releaseBinds()
-	for _, b := range []*wgpu.Buffer{s.keys[0], s.keys[1], s.payload[0], s.payload[1], s.hist, s.counts, s.runs, s.args, s.params, s.ranges} {
+	for _, b := range []*wgpu.Buffer{s.keys[0], s.keys[1], s.payload[0], s.payload[1], s.hist, s.counts, s.runs, s.args, s.params, s.ranges, s.resolved, s.resolveParams, s.blank} {
 		if b != nil {
 			b.Release()
 		}
@@ -542,17 +581,17 @@ func (s *gpuSort) releaseBuffers() {
 // release frees the sort's buffers, bind groups, layouts and pipelines.
 func (s *gpuSort) release() {
 	s.releaseBinds()
-	for _, b := range []*wgpu.Buffer{s.keys[0], s.keys[1], s.payload[0], s.payload[1], s.hist, s.counts, s.runs, s.args, s.params, s.ranges} {
+	for _, b := range []*wgpu.Buffer{s.keys[0], s.keys[1], s.payload[0], s.payload[1], s.hist, s.counts, s.runs, s.args, s.params, s.ranges, s.resolved, s.resolveParams, s.blank} {
 		if b != nil {
 			b.Release()
 		}
 	}
-	for _, p := range []*wgpu.ComputePipeline{s.keyPipeline, s.keyClusteredPipeline, s.histPipeline, s.scanPipeline, s.scatterPipeline, s.countPipeline, s.runPipeline} {
+	for _, p := range []*wgpu.ComputePipeline{s.keyPipeline, s.keyClusteredPipeline, s.histPipeline, s.scanPipeline, s.scatterPipeline, s.countPipeline, s.runPipeline, s.resolvePipeline, s.resolveClusteredPipeline} {
 		if p != nil {
 			p.Release()
 		}
 	}
-	for _, l := range []*wgpu.BindGroupLayout{s.keyLayout, s.keyClusteredLayout, s.sortLayout, s.runLayout} {
+	for _, l := range []*wgpu.BindGroupLayout{s.keyLayout, s.keyClusteredLayout, s.sortLayout, s.runLayout, s.resolveLayout} {
 		if l != nil {
 			l.Release()
 		}

@@ -17,6 +17,7 @@ func TestWGSLShiftsAreParenthesized(t *testing.T) {
 		"wgsl/scene_*":  sceneShader,
 		"skin.wgsl":     skinShader,
 		"sort.wgsl":     sortShader,
+		"splat resolve": splatResolveSource(),
 		"resolve":       resolveShader,
 		"capture":       captureShader,
 		"captureMSAA":   captureShaderMSAA,

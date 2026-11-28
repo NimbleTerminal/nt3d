@@ -70,16 +70,31 @@ const (
 	maxBlendSlots = 4095
 )
 
+// resolvedSplatBytes is what the GPU keeps of one selected splat of a shared
+// slot for a frame: where it is, its shape on screen, and its color.
+const resolvedSplatBytes = 32
+
 // blendPlan is a frame's blended work: alpha point geometries as slots, in
 // blendOrder; transparent meshes and additive point geometries by the slice
 // of their bounds-center depth; the depth range the keys quantize. Every
 // renderer orders blended points by these keys, so they draw one picture.
+//
+// Gaussian clouds are keyed as one: every cloud's keys carry the slot of the
+// farthest of them (keySlots), so that the clouds of a frame, such as the
+// tiles of one capture, blend splat by splat and not cloud by cloud. Plain
+// points and sprites keep a slot each.
 type blendPlan struct {
 	slots      []int    // frame geometry indices of alpha-blended point geometries, in blendOrder
 	slotSlices [][2]int // per slot, the first and last slice its points can fall in, first the farthest
-	bySlice    [][]int  // per slice (64), frame geometry indices of transparent meshes and additive point geometries, in blendOrder
-	near, far  float32  // clip-space depth range over the eight bounds corners of every blended geometry, from the near plane on
-	points     int      // total alpha points in slots
+	// keySlots is, per slot, the slot its keys carry: its own, or for a
+	// Gaussian cloud the shared one. shared is that slot, -1 when no cloud
+	// shares, and sharedSlices the slices the sharing clouds span together.
+	keySlots     []int
+	shared       int
+	sharedSlices [2]int
+	bySlice      [][]int // per slice (64), frame geometry indices of transparent meshes and additive point geometries, in blendOrder
+	near, far    float32 // clip-space depth range over the eight bounds corners of every blended geometry, from the near plane on
+	points       int     // total alpha points in slots
 }
 
 // planBlend plans the drawn geometries' blended work. A frame with more
@@ -87,7 +102,7 @@ type blendPlan struct {
 // the plan still holding them all.
 func (f Frame) planBlend(drawn []bool) (blendPlan, error) {
 	order := f.blendOrder(drawn)
-	plan := blendPlan{bySlice: make([][]int, blendSlices)}
+	plan := blendPlan{bySlice: make([][]int, blendSlices), shared: -1}
 	near, far := float32(math.Inf(1)), float32(math.Inf(-1))
 	spans := make([][2]float32, len(order)) // Each geometry's clip depth range over its bounds corners.
 	for o, gi := range order {
@@ -133,7 +148,16 @@ func (f Frame) planBlend(drawn []bool) (blendPlan, error) {
 			if f.Cull || !g.Bounds.IsValid() {
 				span = [2]int{max(0, plan.sliceOf(spans[o][1])-1), min(blendSlices-1, plan.sliceOf(spans[o][0])+1)}
 			}
+			slot := len(plan.slots) - 1
 			plan.slotSlices = append(plan.slotSlices, span)
+			plan.keySlots = append(plan.keySlots, slot)
+			if sharesSplatSlot(g) {
+				if plan.shared < 0 {
+					plan.shared, plan.sharedSlices = slot, span
+				}
+				plan.keySlots[slot] = plan.shared
+				plan.sharedSlices = [2]int{min(plan.sharedSlices[0], span[0]), max(plan.sharedSlices[1], span[1])}
+			}
 			plan.points += len(g.Points)
 		}
 		if (!f.OIT && transparent(g)) || blendedPoints(g) && g.PointStyle.Blend == AdditiveBlend {
@@ -185,12 +209,44 @@ func (p *blendPlan) depth16(z float32) uint32 {
 	return 65535 - q
 }
 
-// key orders a point of slot at depth z: slice, then slot, then depth, each
-// ascending, so a sort draws far to near within a slot's slice. A slot past
-// the limit is clamped to the last, never spilling into the slice bits.
+// key orders a point of slot at depth z: slice, then the slot its keys
+// carry (keySlots), then depth, each ascending, so a sort draws far to near
+// within a slot's slice, and the clouds of the shared slot as one. A slot
+// past the limit is clamped to the last, never spilling into the slice bits.
 func (p *blendPlan) key(slot int, z float32) uint32 {
 	k := p.depth16(z)
+	if slot < len(p.keySlots) {
+		slot = p.keySlots[slot]
+	}
 	return k>>10<<22 | uint32(min(slot, maxBlendSlots-1))<<10 | k&1023
+}
+
+// sharesSplatSlot reports whether an alpha point geometry is a Gaussian
+// cloud of the kind keyed with the others: untextured splats.
+func sharesSplatSlot(g *Geometry) bool {
+	return g.PointStyle.Shape == GaussianPoint && g.PointStyle.Blend == AlphaBlend && g.PointStyle.Texture == nil
+}
+
+// sharing reports whether slot's keys carry the shared slot.
+func (p *blendPlan) sharing(slot int) bool {
+	return p.shared >= 0 && slot < len(p.keySlots) && p.keySlots[slot] == p.shared
+}
+
+// runSlices is the slices a slot's run of sorted points is drawn for, and
+// false for a slot with no run of its own: a cloud keyed under another's.
+func (p *blendPlan) runSlices(slot int) ([2]int, bool) {
+	if p.sharing(slot) {
+		return p.sharedSlices, slot == p.shared
+	}
+	return p.slotSlices[slot], true
+}
+
+// unshare gives every cloud its own slot again.
+func (p *blendPlan) unshare() {
+	for slot := range p.keySlots {
+		p.keySlots[slot] = slot
+	}
+	p.shared = -1
 }
 
 // sliceOf is the slice a depth z falls in, 0 the farthest.

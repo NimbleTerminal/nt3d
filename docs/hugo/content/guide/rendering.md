@@ -433,18 +433,32 @@ the centers of **every alpha-blended point geometry together**, with a radix
 sort in compute shaders, and draws them far to near. Depth runs from the
 near plane to the far end of the frame's blended geometries, and is
 quantized by its square root, so finer near the viewer. Within a geometry the
-order follows a 16-bit depth. Between geometries, and against transparent
-meshes and additive points, it is accurate to one of 64 depth slices;
-a transparent mesh or an additive geometry falls in the slice of its bounds'
-center and draws before the alpha points of that slice. So overlapping clouds
-and the slabs of a big cloud blend in order without merging, though
-geometries whose points fall in the same slice draw one after another. The
-software renderer orders points by the same slices and keys. A frame can hold
-at most 4095 alpha point geometries; more are refused. Each costs an indirect
-draw a frame for every slice its bounds span (all 64 unless the frame culls
-by its bounds, as `Scene.Frame`'s do), so draw cost grows with the number of alpha
-point geometries: keep emitters in a handful of geometries, not one per
-particle.
+order follows a 16-bit depth.
+
+**Gaussian clouds are ordered as one.** Every untextured Gaussian cloud of a
+frame is keyed together, so the clouds of one capture, such as the tiles of
+a streamed tileset or the slabs of a big cloud, blend splat by splat to that
+16-bit depth, with no seam where two meet. The GPU does it by resolving each
+selected splat once a frame in a compute pass (its position, its ellipse on
+screen, and its color with harmonics evaluated: 32 bytes a splat) and
+drawing all the clouds from that with one draw a depth slice. A cloud costs
+no draws of its own, so a frame of 64 splat tiles draws faster than it did
+with a slot each. Should the splats selected in a frame not fit one binding
+at 32 bytes each (about 4.2 million at the default limit, more once
+`SetBindingLimit` raises it), the clouds go back to a slot each, as below,
+in both renderers.
+
+Between other geometries (plain points and sprites, each with a slot of its
+own), and against transparent meshes and additive points, the order is
+accurate to one of 64 depth slices; a transparent mesh or an additive
+geometry falls in the slice of its bounds' center and draws before the alpha
+points of that slice, and geometries whose points fall in the same slice
+draw one after another. The software renderer orders points by the same
+slices and keys. A frame can hold at most 4095 alpha point geometries; more
+are refused. Each slot costs an indirect draw a frame for every slice its
+bounds span (all 64 unless the frame culls by its bounds, as `Scene.Frame`'s
+do), so draw cost grows with the number of plain point and sprite
+geometries: keep emitters in a handful of geometries, not one per particle.
 
 GPU and software project covariance with the perspective/orthographic
 Jacobian and evaluate `exp(-r²/2)` on three-sigma ellipses. Both use a 0.3

@@ -178,3 +178,30 @@ func TestSceneShaderPartsAreAllJoined(t *testing.T) {
 		t.Errorf("sceneShaderParts names %s, which is not in wgsl/", name)
 	}
 }
+
+// The splat resolve pass reads each cloud's parameters as Go appends them,
+// and the records the scene shader declares: its copies of those structs
+// are the scene's, size for size, and its resolved splat is the eight words
+// Go sizes the buffer by.
+func TestSplatResolveLayoutsMatchTheShader(t *testing.T) {
+	layout := parseWGSLLayout(splatResolveSource())
+	scene := parseWGSLLayout(sceneShaderSource())
+	f := Frame{Draws: []Draw{{Geometry: gaussianGeometry()}}}
+	params := appendResolveParams(nil, f, &f.Draws[0], nt3dmath.Identity(), 0, 1, 0, 0)
+	if size, _, err := layout.sizeAlign("ResolveParams"); err != nil || size != len(params) || size > sortRecord {
+		t.Errorf("the shader's ResolveParams is %d bytes (%v), Go writes %d, and a record holds %d", size, err, len(params), sortRecord)
+	}
+	for _, name := range []string{"PointRecord", "Item"} {
+		here, _, err := layout.sizeAlign(name)
+		there, _, err2 := scene.sizeAlign(name)
+		if err != nil || err2 != nil || here != there {
+			t.Errorf("%s is %d bytes in the resolve pass (%v) and %d in the scene shader (%v)", name, here, err, there, err2)
+		}
+	}
+	if size, _, err := layout.sizeAlign("LODRange"); err != nil || size != 16 {
+		t.Errorf("the shader's LODRange is %d bytes (%v), and Go writes 16", size, err)
+	}
+	if resolvedSplatBytes != 8*4 {
+		t.Errorf("a resolved splat is %d bytes, and the shaders read eight words", resolvedSplatBytes)
+	}
+}

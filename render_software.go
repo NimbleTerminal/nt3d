@@ -655,7 +655,9 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		step        int
 	}
 	slots := make([]slotDraw, len(plan.slots))
-	keys, indices := make([]uint32, 0, plan.points), make([]uint32, 0, plan.points)
+	// owners is each key's own slot: a shared slot's keys do not say which
+	// cloud a splat is of.
+	keys, indices, owners := make([]uint32, 0, plan.points), make([]uint32, 0, plan.points), make([]uint32, 0, plan.points)
 	for slot, gi := range plan.slots {
 		g, world := &f.Draws[gi].Geometry, f.Draws[gi].world()
 		m := f.Matrix.Mul(world)
@@ -666,7 +668,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			if w <= 0 || z < 0 || z > w {
 				return
 			}
-			keys, indices = append(keys, plan.key(slot, z)), append(indices, packLOD(i, f8))
+			keys, indices, owners = append(keys, plan.key(slot, z)), append(indices, packLOD(i, f8)), append(owners, uint32(slot))
 		}
 		if ranges := lod.slots[slot].ranges; ranges != nil {
 			for _, r := range ranges {
@@ -709,8 +711,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			drawPointsUnsorted(g, world, &m)
 		}
 		for ; next < len(order) && int(keys[order[next]]>>22) == slice; next++ {
-			k := keys[order[next]]
-			s := &slots[k>>10&4095]
+			s := &slots[owners[order[next]]]
 			i, scale := unpackLOD(indices[order[next]])
 			drawPoint(s.g, s.world, &s.m, int(i), s.step, s.shFromWorld, scale)
 		}
