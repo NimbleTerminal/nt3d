@@ -165,8 +165,11 @@ func (p *gpuPicker) pending() int {
 // the same Color view unless target.Color is nil, which matches any view)
 // extracts it, drawing that frame's pickable geometry again into a one-pixel
 // ID and depth target and copying the pixel into a staging slot; the host
-// submits the encoder and reports it with MarkSubmitted, which starts the slot's
-// MapAsync; PollPick delivers the GPUHit. A pixel outside the frame (outside
+// submits the encoder and marks it with MarkSubmitted, which starts the
+// slot's MapAsync; PollPick delivers the GPUHit. From extraction until
+// delivery the session holds the frame's Draws slice, from which it reads
+// the hit's node, name, data and CPU datum: the caller does not reuse or
+// rewrite that slice's elements until the pick is delivered. A pixel outside the frame (outside
 // a non-empty Viewport) is a miss, delivered by the PollPick after the
 // Encode that takes it, with no pass or readback. An Encode into a target
 // that does not match a queued pick strands it: a session draws one
@@ -191,6 +194,11 @@ func (p *gpuPicker) pending() int {
 // transparent meshes, meshes with a Geometry.Displacement, and blended or
 // sorted points are neither reported nor occlude. Scene.Pick, on the CPU,
 // covers those (but not GPU boxes, whose records only the GPU holds).
+//
+// An encoder Encode recorded into is submitted, or discarded, before Close:
+// Close waits only for maps already started, and releases the session's
+// resources, the staging slots an extracted pick copies into among them,
+// which that encoder still references.
 //
 // At most eight picks are queued or in flight together (extracted and not
 // yet delivered); RequestPick past them returns ErrPickCapacity. A request

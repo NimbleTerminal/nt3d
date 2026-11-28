@@ -42,7 +42,8 @@ type Hit struct {
 // background; later picks use the index until the geometry changes. Until
 // then, and for frames made elsewhere or older than the scene's geometry,
 // triangles are tested one by one. Call Pick on the goroutine that edits the
-// scene.
+// scene. GPU boxes (Geometry.GPUBoxes), whose records only the GPU holds,
+// are neither picked nor occluding here; GPUSession.RequestPick covers them.
 func (s *Scene) Pick(camera Camera, f Frame, x, y, tolerance float32) *Hit {
 	if x < 0 || y < 0 || x >= float32(f.Width) || y >= float32(f.Height) || !validFloat(x, y, tolerance) || tolerance < 0 {
 		return nil

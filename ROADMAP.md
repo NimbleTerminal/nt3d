@@ -109,6 +109,12 @@ move to Done with their commit; git history has the details.
   multisampled or not 2D, and a decoded unorm view not the fallback's size.
   `gogpu/wgpu` v0.34.5's `Texture` reports only its format; ask upstream for
   size, usage, sample count and dimension accessors, then check them.
+- [ ] **Verify a nonzero first vertex in `DrawIndirect` on D3D12 and
+  Vulkan.** A GPU box pick column reaches the shader in the high bits of
+  its indirect draw's `firstVertex` (`{36, count, column<<28, 0}`), and the
+  shader reads it through `vertex_index`. Only Metal has run it; a backend
+  that drops or rebases an indirect first vertex would pick every column as
+  column 0.
 - [ ] **Test a real GPU running out of memory**; failure reporting is only
   tested with a fake renderer.
 ## Web demos
