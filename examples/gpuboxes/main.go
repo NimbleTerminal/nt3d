@@ -27,6 +27,7 @@ import (
 	"image/color"
 	"log"
 	"math"
+	"slices"
 
 	"github.com/gogpu/gogpu"
 	"github.com/gogpu/gpucontext"
@@ -85,6 +86,20 @@ type field struct {
 	view              *wgpu.TextureView
 	bind              *wgpu.BindGroup
 	texture           *nt3d.Texture
+}
+
+// unheld splits retired fields into those no session holds, which may be
+// released, and those to keep: held names, for each session, the field its
+// last Encode drew, whose buffers and view its bind groups still name.
+func unheld(retired []*field, held ...*field) (free, keep []*field) {
+	for _, f := range retired {
+		if slices.Contains(held, f) {
+			keep = append(keep, f)
+		} else {
+			free = append(free, f)
+		}
+	}
+	return free, keep
 }
 
 func (f *field) release() {
@@ -180,8 +195,10 @@ func (g *gpu) compute(enc *wgpu.CommandEncoder, f *field, time float64, selected
 	}
 	// The pipeline first: Vulkan binds a group through its layout.
 	pass.SetPipeline(g.boxes)
+	pass.SetBindGroup(0, f.bind, nil)
 	pass.Dispatch(uint32(f.grid+7)/8, uint32(f.grid+7)/8, 1)
 	pass.SetPipeline(g.patternPl)
+	pass.SetBindGroup(0, f.bind, nil)
 	pass.Dispatch(uint32(f.texSize+7)/8, uint32(f.texSize+7)/8, 1)
 	return pass.End()
 }
@@ -195,10 +212,8 @@ func geometries(f *field) (boxes, ground nt3d.Geometry) {
 	ground = nt3d.Geometry{Indices: []uint32{3, 2, 1, 3, 1, 0}, Material: &nt3d.Material{Texture: f.texture, Shading: nt3d.ShadeUnlit}}
 	for _, c := range [][2]float32{{0, 0}, {1, 0}, {1, 1}, {0, 1}} { // A quad under the grid.
 		p := nt3dmath.Vec3{X: 2.5*c[0] - 1.25, Y: 1.25 - 2.5*c[1], Z: -.002}
-	pass.SetBindGroup(0, f.bind, nil)
 		ground.Vertices = append(ground.Vertices, nt3d.Vertex{Position: p, Normal: nt3dmath.Vec3{Z: 1}, Color: color.RGBA{255, 255, 255, 255}})
 		ground.UV = append(ground.UV, nt3d.UV{U: c[0], V: c[1]})
-	pass.SetBindGroup(0, f.bind, nil)
 	}
 	ground.Bounds = nt3d.GeometryBounds(ground)
 	return boxes, ground
@@ -218,7 +233,8 @@ func main() {
 		g                   *gpu
 		session, pip        *nt3d.GPUSession
 		cur                 *field
-		retired             []*field // Replaced; released once no frame uses them.
+		retired             []*field // Replaced; released once no session holds them.
+		mainHeld, pipHeld   *field   // The field each session's last Encode drew.
 		scene               *nt3d.Scene
 		boxID, groundID     nt3d.NodeID
 		sizeIndex           int
@@ -337,12 +353,16 @@ func main() {
 				log.Printf("MarkSubmitted: %v", err)
 			}
 		}
-		// The fields replaced a frame ago: that frame, which no longer used
-		// them, was submitted, and its Encode released nt3d's bind groups.
-		for _, f := range retired {
+		// A replaced field is released once each session has encoded a
+		// frame without it, and that frame was submitted: the Encode
+		// released nt3d's bind groups over it. A session that sat frames
+		// out (the PiP while hidden) holds its last field until it draws
+		// again, so the field waits for it.
+		var free []*field
+		free, retired = unheld(retired, mainHeld, pipHeld)
+		for _, f := range free {
 			f.release()
 		}
-		retired = nil
 		// Picks are polled, never waited on.
 		for _, s := range []*nt3d.GPUSession{session, pip} {
 			for _, h := range s.PollPick() {
@@ -396,6 +416,7 @@ func main() {
 			log.Printf("encode: %v", err)
 			return
 		}
+		mainHeld = cur
 		if pipOn && surfW >= 320 && surfH >= 240 {
 			pw, ph := surfW/3, surfH/3
 			pipRect = image.Rect(surfW-pw-16, 16, surfW-16, 16+ph)
@@ -404,6 +425,8 @@ func main() {
 			if pf, err := scene.Frame(top, pw, ph); err == nil {
 				if err := pip.Encode(pf, enc, nt3d.GPUTarget{Color: dc.SurfaceView(), Format: dc.Format(), Width: surfW, Height: surfH, Viewport: pipRect}); err != nil {
 					log.Printf("PiP encode: %v", err)
+				} else {
+					pipHeld = cur
 				}
 			}
 		}
