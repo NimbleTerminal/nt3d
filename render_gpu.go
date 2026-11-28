@@ -52,11 +52,15 @@ var sceneShader = func() string {
 	return b.String()
 }()
 
+//go:embed wgsl/pick.wgsl
+var pickShader string
+
 // sceneShaderSource is the scene shader with the constants it shares with
 // Go declared ahead of it: maxLights sizes its lights, and maxPointPixels
-// clamps points in world units.
+// clamps points in world units. The GPU pick's entry points (pick.wgsl)
+// follow it, in the same module, as they call its vertex code.
 func sceneShaderSource() string {
-	return fmt.Sprintf("const maxLights: u32 = %du;\nconst maxPointPixels: f32 = %d.0;\nconst maxReflectionProbes: u32 = %du;\n", MaxLights, MaxPointPixels, MaxReflectionProbes) + nt3dsh.WGSL() + defaultHookPreamble + sceneShader
+	return fmt.Sprintf("const maxLights: u32 = %du;\nconst maxPointPixels: f32 = %d.0;\nconst maxReflectionProbes: u32 = %du;\n", MaxLights, MaxPointPixels, MaxReflectionProbes) + nt3dsh.WGSL() + defaultHookPreamble + sceneShader + pickShader
 }
 
 // uniformSize is the scene uniform's bytes: matrix, viewport, sky ambient
@@ -64,8 +68,9 @@ func sceneShaderSource() string {
 // MaxLights lights of three vec4s each, shadow matrix and lookup params,
 // nine diffuse environment coefficients, three sky camera basis vectors, and
 // six light-view matrices (one used for directional and spot lights), inverse
-// projection, and reflection probe positions/bounds (three vec4s per probe).
-const uniformSize = 160 + 16 + MaxLights*48 + 80 + 192 + 6*64 + 64 + MaxReflectionProbes*48
+// projection, reflection probe positions/bounds (three vec4s per probe),
+// and the GPU pick's pixels (pickParamsOffset).
+const uniformSize = 160 + 16 + MaxLights*48 + 80 + 192 + 6*64 + 64 + MaxReflectionProbes*48 + pickParamsBytes
 
 type gpuBatch struct {
 	buffer *wgpu.Buffer
@@ -882,6 +887,8 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 		}
 		ub = append(ub, floats(record[:]...)...)
 	}
+	// The pick pixels are a session's to write (encodePicks), after this.
+	ub = append(ub, make([]byte, pickParamsBytes)...)
 	if err = g.drawProcedural(dev, encoder); err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ package nt3d
 
 import (
 	"encoding/binary"
+	"fmt"
 
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
@@ -53,22 +54,31 @@ func (d *gpuBoxDraw) release() {
 	*d = gpuBoxDraw{}
 }
 
+// gpuBoxArgsBytes is nt3d's indirect arguments for a GPU box draw: the
+// scene's, then one for each GPU pick column, whose first vertex carries the
+// column in its high bits (see pick.wgsl).
+const gpuBoxArgsBytes = GPUBoxIndirectBytes * (1 + maxPicks)
+
 // gpuBoxClampShader writes a GPU box draw's arguments from the caller's:
 // its instance count clamped to the capacity, and nothing else of the
 // caller's, so the draw is 36 vertices of records 0..count-1 whatever the
-// caller wrote. It is a module of its own, its bindings from 0 (as Metal
-// needs; see setupDevice), where the scene shader's are taken.
-const gpuBoxClampShader = `
+// caller wrote; then the same for each pick column, from vertex column<<28.
+// It is a module of its own, its bindings from 0 (as Metal needs; see
+// setupDevice), where the scene shader's are taken.
+var gpuBoxClampShader = fmt.Sprintf(`
 struct Params { capacity: u32, pad0: u32, pad1: u32, pad2: u32 };
 @group(0) @binding(0) var<storage, read> callerArgs: array<u32>;
 @group(0) @binding(1) var<storage, read_write> boxArgs: array<u32>;
 @group(0) @binding(2) var<uniform> params: Params;
 @compute @workgroup_size(1) fn clamp_gpu_boxes() {
-	boxArgs[0] = 36u;
-	boxArgs[1] = min(callerArgs[1], params.capacity);
-	boxArgs[2] = 0u;
-	boxArgs[3] = 0u;
-}`
+	let count = min(callerArgs[1], params.capacity);
+	for (var k = 0u; k <= %du; k++) {
+		boxArgs[4u * k] = 36u;
+		boxArgs[4u * k + 1u] = count;
+		boxArgs[4u * k + 2u] = select(0u, (k - 1u) << 28u, k > 0u);
+		boxArgs[4u * k + 3u] = 0u;
+	}
+}`, maxPicks)
 
 // ensureGPUBoxClamp makes the clamp pass's pipeline, once.
 func (g *gpuRenderer) ensureGPUBoxClamp(dev *wgpu.Device) (err error) {
@@ -115,7 +125,7 @@ func (g *gpuRenderer) bindGPUBoxes(dev *wgpu.Device, s *instanceSet, b *GPUBoxes
 	if d == nil {
 		d = &gpuBoxDraw{}
 		var err error
-		if d.args, err = dev.CreateBuffer(&wgpu.BufferDescriptor{Label: "nt3d GPU box args", Size: GPUBoxIndirectBytes, Usage: wgpu.BufferUsageIndirect | wgpu.BufferUsageStorage | wgpu.BufferUsageCopySrc}); err != nil {
+		if d.args, err = dev.CreateBuffer(&wgpu.BufferDescriptor{Label: "nt3d GPU box args", Size: gpuBoxArgsBytes, Usage: wgpu.BufferUsageIndirect | wgpu.BufferUsageStorage | wgpu.BufferUsageCopySrc}); err != nil {
 			return err
 		}
 		if d.params, err = dev.CreateBuffer(&wgpu.BufferDescriptor{Label: "nt3d GPU box capacity", Size: 16, Usage: wgpu.BufferUsageUniform | wgpu.BufferUsageCopyDst}); err != nil {
@@ -147,7 +157,7 @@ func (g *gpuRenderer) bindGPUBoxes(dev *wgpu.Device, s *instanceSet, b *GPUBoxes
 	}
 	d.clamp, err = dev.CreateBindGroup(&wgpu.BindGroupDescriptor{Label: "nt3d GPU box clamp", Layout: g.boxClampLayout, Entries: []wgpu.BindGroupEntry{
 		{Binding: 0, Buffer: b.Indirect, Size: GPUBoxIndirectBytes},
-		{Binding: 1, Buffer: d.args, Size: GPUBoxIndirectBytes},
+		{Binding: 1, Buffer: d.args, Size: gpuBoxArgsBytes},
 		{Binding: 2, Buffer: d.params, Size: 16},
 	}})
 	if err != nil {

@@ -19,6 +19,8 @@ if hit != nil {
 - Hidden nodes, and nodes outside the view, are never hit.
 - Points, boxes, and lines are tested one by one.
 
+A [`GPUSession`](../rendering/#host-owned-gpu-targets-gpusession) can also ask the GPU, asynchronously, what its frame shows at a pixel: `RequestPick`, `Submitted` and `PollPick`, which see boxes whose records only the GPU holds. See [GPU picking](../host-gpu/#gpu-picking).
+
 ## Fast picking on big meshes
 
 Testing every triangle takes a few milliseconds even for a 1.5-million-triangle mesh, so a click is answered at once. The first pick of a mesh over 256 triangles also starts building an index (a bounding volume hierarchy) in the background, and after that picks, such as following the mouse for hover, take about a microsecond. The index lasts until the node's geometry changes.

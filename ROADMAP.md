@@ -137,6 +137,12 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **GPU picking**: `GPUSession.RequestPick` resolves a pixel asynchronously
+  on the GPU, occlusion-aware, covering opaque meshes, boxes, GPU boxes and
+  unsorted opaque points, through a one-pixel ID and depth pass in `Encode`
+  and a staging readback started by `Submitted` and delivered by
+  `PollPick` ("render: asynchronous GPU picking for meshes, boxes and GPU
+  boxes").
 - **Split software triangle rendering.** Mesh faces and drop shadows share
   the top-left coverage rule. Surface evaluation handles texturing, normals,
   material hooks, and cutout for both the color pass and the AO depth prepass.

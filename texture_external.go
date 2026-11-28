@@ -102,11 +102,12 @@ func checkExternalView(view *wgpu.TextureView, format gputypes.TextureFormat) er
 //
 // fallback is required. It sets the size, and supplies the pixels wherever
 // the view cannot be used: the software and wireframe renderers, picking
-// through Cutout materials, image.Image access (so an environment or
+// through AlphaCutout materials, image.Image access (so an environment or
 // anything else built from the texture as an image), and NewGPURenderer,
 // which owns its own device. Only a GPUSession samples the view, and only
-// for Material.Texture, PointStyle.Texture, and billboards and labels,
-// which are textured meshes; a normal map must be NewNormalMap's.
+// for Material.Texture, Material.Emission.Map, PointStyle.Texture, and
+// billboards and labels, which are textured meshes; normal and ORM maps
+// must be NewNormalMap's and NewORMMap's.
 //
 // GPUSession reads the view when it encodes a frame that draws the texture,
 // not when the frame is made, so a frame shows the view current at Encode.

@@ -45,8 +45,9 @@ type GPUTarget struct {
 // Calls are serialized; Close releases NT3D's GPU resources while leaving the
 // caller's Device open.
 type GPUSession struct {
-	dev *wgpu.Device
-	g   gpuRenderer
+	dev   *wgpu.Device
+	g     gpuRenderer
+	picks gpuPicker // GPU picking (pick_gpu.go).
 }
 
 // NewGPUSession creates a GPU rendering session on a caller-owned device.
@@ -124,7 +125,9 @@ func (s *GPUSession) BindingLimit() (int, error) {
 
 // Encode uploads any changed scene resources and records the frame's compute,
 // shadow, scene, and resolve passes into enc, resolving the final image into
-// target. The caller finishes and submits enc.
+// target, then the pick pass for the GPU picks queued for target
+// (RequestPick). The caller finishes and submits enc, then reports it with
+// Submitted when it extracted picks.
 func (s *GPUSession) Encode(f Frame, enc *wgpu.CommandEncoder, target GPUTarget) error {
 	s.g.mu.Lock()
 	defer s.g.mu.Unlock()
@@ -140,7 +143,11 @@ func (s *GPUSession) Encode(f Frame, enc *wgpu.CommandEncoder, target GPUTarget)
 	if err := validateTarget(f, target); err != nil {
 		return err
 	}
-	return s.g.encode(s.dev, enc, f, target)
+	s.picks.retake()
+	if err := s.g.encode(s.dev, enc, f, target); err != nil {
+		return err
+	}
+	return s.encodePicks(enc, f, target)
 }
 
 // Render encodes f into target on a fresh command encoder and submits the
@@ -161,7 +168,12 @@ func (s *GPUSession) Render(f Frame, target GPUTarget) error {
 	if err != nil {
 		return err
 	}
+	s.picks.retake()
 	if err := s.g.encode(s.dev, enc, f, target); err != nil {
+		enc.DiscardEncoding()
+		return err
+	}
+	if err := s.encodePicks(enc, f, target); err != nil {
 		enc.DiscardEncoding()
 		return err
 	}
@@ -175,7 +187,7 @@ func (s *GPUSession) Render(f Frame, target GPUTarget) error {
 	}
 	s.dev.Poll(wgpu.PollWait)
 	s.dev.FreeCommandBuffer(cmd)
-	return nil
+	return s.picks.submitted()
 }
 
 // Close releases all GPU buffers, textures, bind groups, and pipelines
@@ -188,6 +200,7 @@ func (s *GPUSession) Close() error {
 	if s.dev == nil {
 		return nil
 	}
+	s.picks.close(s.dev)
 	s.g.releaseResources()
 	var err error
 	if s.g.r != nil {

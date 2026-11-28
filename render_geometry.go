@@ -240,6 +240,7 @@ type transformState struct {
 	specular, shininess, reflectivity float32
 	procedural                        bool   // Its texture is drawn each frame: wrapped by hand.
 	extension                         uint32 // Where its mesh's extension records start: its index count, or 0.
+	tag                               uint32 // Its frame geometry index plus one, as GPU picking reads it (pickTag).
 }
 
 // gpuDraw draws a run of a geometry's instances.
@@ -247,8 +248,9 @@ type gpuDraw struct {
 	geom    *gpuGeometry
 	set     *instanceSet
 	count   uint32
-	index   int  // The frame geometry of its first instance: material and texture.
-	blended bool // One instance with transparent triangles or blended points, drawn in blending order.
+	index   int   // The frame geometry of its first instance: material and texture.
+	blended bool  // One instance with transparent triangles or blended points, drawn in blending order.
+	members []int // Its instances' frame geometries, by instance (GPU picking culls by them).
 }
 
 func frameGeometryKey(f Frame, i int) geometryKey {
@@ -658,7 +660,7 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, drawn []bool) e
 		if grp.blended {
 			g.blendDraw[grp.members[0]] = len(g.draws)
 		}
-		g.draws = append(g.draws, gpuDraw{node, set, uint32(len(grp.members)), grp.members[0], grp.blended})
+		g.draws = append(g.draws, gpuDraw{node, set, uint32(len(grp.members)), grp.members[0], grp.blended, grp.members})
 	}
 	// Sets no draw used this frame are freed.
 	for _, node := range g.geometries {
@@ -790,6 +792,7 @@ func writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame, members []int) e
 	for k, i := range members {
 		m := f.Draws[i].Geometry.Material
 		states[k].world = f.Draws[i].world()
+		states[k].tag = pickTag(i)
 		states[k].optics = opticalParams(m, f.Draws[i].Geometry.PointStyle)
 		var specPacked float32
 		states[k].pbr, specPacked = pbrParams(m, f.Linear)
@@ -819,7 +822,7 @@ func writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame, members []int) e
 	}
 	data := make([]byte, 0, instanceRecordSize*len(states))
 	for _, st := range states {
-		data = append(data, transformRecord(st.world, st.specular, st.shininess, st.reflectivity, st.procedural, true, st.outline, st.unlit, st.extension, st.optics, st.toon, st.pointToon, st.pbr, st.emissive, st.coat, st.sheen)...)
+		data = append(data, transformRecord(st.world, st.specular, st.shininess, st.reflectivity, st.procedural, st.tag, st.outline, st.unlit, st.extension, st.optics, st.toon, st.pointToon, st.pbr, st.emissive, st.coat, st.sheen)...)
 	}
 	s.last = states
 	return dev.Queue().WriteBuffer(s.transform, 0, data)
@@ -828,20 +831,20 @@ func writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame, members []int) e
 // transformRecord is an instance's world and normal matrices. The normal
 // matrix only turns directions, so its last column is free: it carries the
 // material's specular strength and exponent, whether its texture is
-// procedural, and whether the node shows. Its last row is free too: the
+// procedural, and whether the node shows: tag, zero when it does not, else
+// its frame geometry index plus one, which the GPU pick reports (pickTag;
+// the scene shader tests only for zero). Its last row is free too: the
 // unlit flag, reflection F0, and where the mesh's extension records start (its index
 // count; the shader cannot trust arrayLength, which Metal reports from
 // the allocation, not the binding).
-func transformRecord(world nt3dmath.Mat4, specular, shininess, reflectivity float32, procedural, visible bool, outline OutlineStyle, unlit bool, extension uint32, optics [8]float32, toon ToonStyle, pointToon int, pbr [4]float32, emissive [4]float32, coat [4]float32, sheen [4]float32) []byte {
+func transformRecord(world nt3dmath.Mat4, specular, shininess, reflectivity float32, procedural bool, tag uint32, outline OutlineStyle, unlit bool, extension uint32, optics [8]float32, toon ToonStyle, pointToon int, pbr [4]float32, emissive [4]float32, coat [4]float32, sheen [4]float32) []byte {
 	inv, _ := world.InverseAffine()
 	normal := inv.Transpose()
 	normal[12], normal[13], normal[14], normal[15] = specular, shininess, 0, 0
 	if procedural {
 		normal[14] = 1
 	}
-	if visible {
-		normal[15] = 1
-	}
+	normal[15] = float32(tag)
 	// The normal matrix's unused last row carries the unlit flag.
 	normal[3], normal[7], normal[11] = 0, float32(extension), reflectivity
 	if unlit {
@@ -869,9 +872,13 @@ func writeTransform(dev *wgpu.Device, buffer *wgpu.Buffer, world nt3dmath.Mat4, 
 	if m != nil && !m.unlit() {
 		reflectivity = m.Phong.Reflectivity
 	}
+	tag := uint32(0)
+	if visible {
+		tag = 1
+	}
 	pbr, specPacked := pbrParams(m, false)
 	em := emissiveFactor(m, false)
-	return dev.Queue().WriteBuffer(buffer, 0, transformRecord(world, specular, shininess, reflectivity, false, visible, OutlineStyle{}, m != nil && m.unlit(), 0, [8]float32{}, toonParams(m), 0, pbr, [4]float32{em[0], em[1], em[2], specPacked}, coatParams(m), sheenParams(m, false)))
+	return dev.Queue().WriteBuffer(buffer, 0, transformRecord(world, specular, shininess, reflectivity, false, tag, OutlineStyle{}, m != nil && m.unlit(), 0, [8]float32{}, toonParams(m), 0, pbr, [4]float32{em[0], em[1], em[2], specPacked}, coatParams(m), sheenParams(m, false)))
 }
 
 // uploadData uploads a geometry batch's records, to be bound per instance set.
