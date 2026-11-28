@@ -178,7 +178,7 @@ func (g *gpu) compute(enc *wgpu.CommandEncoder, f *field, time float64, selected
 	if err != nil {
 		return err
 	}
-	pass.SetBindGroup(0, f.bind, nil)
+	// The pipeline first: Vulkan binds a group through its layout.
 	pass.SetPipeline(g.boxes)
 	pass.Dispatch(uint32(f.grid+7)/8, uint32(f.grid+7)/8, 1)
 	pass.SetPipeline(g.patternPl)
@@ -195,8 +195,10 @@ func geometries(f *field) (boxes, ground nt3d.Geometry) {
 	ground = nt3d.Geometry{Indices: []uint32{3, 2, 1, 3, 1, 0}, Material: &nt3d.Material{Texture: f.texture, Shading: nt3d.ShadeUnlit}}
 	for _, c := range [][2]float32{{0, 0}, {1, 0}, {1, 1}, {0, 1}} { // A quad under the grid.
 		p := nt3dmath.Vec3{X: 2.5*c[0] - 1.25, Y: 1.25 - 2.5*c[1], Z: -.002}
+	pass.SetBindGroup(0, f.bind, nil)
 		ground.Vertices = append(ground.Vertices, nt3d.Vertex{Position: p, Normal: nt3dmath.Vec3{Z: 1}, Color: color.RGBA{255, 255, 255, 255}})
 		ground.UV = append(ground.UV, nt3d.UV{U: c[0], V: c[1]})
+	pass.SetBindGroup(0, f.bind, nil)
 	}
 	ground.Bounds = nt3d.GeometryBounds(ground)
 	return boxes, ground

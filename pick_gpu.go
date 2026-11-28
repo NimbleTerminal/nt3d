@@ -469,7 +469,13 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 	if err != nil {
 		return err
 	}
-	pass.SetBindGroup(1, g.noShadow.bind, nil)
+	// Lighting is bound after each pipeline, as setScenePipeline binds it:
+	// Vulkan binds a group through the current pipeline's layout, so it
+	// needs one set, and a change of group 0's layout unbinds group 1.
+	setPipeline := func(pipeline *wgpu.RenderPipeline) {
+		pass.SetPipeline(pipeline)
+		pass.SetBindGroup(1, g.noShadow.bind, nil)
+	}
 	aniso := f.anisotropy()
 	for k, col := range columns {
 		pass.SetViewport(gputypes.Viewport{X: float32(col), Width: 1, Height: 1, MaxDepth: 1})
@@ -484,33 +490,33 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 				continue
 			}
 			if d.set.gpuBoxes != nil {
-				pass.SetPipeline(p.box)
+				setPipeline(p.box)
 				pass.SetBindGroup(0, d.set.gpuBoxes.bind, nil)
 				pass.DrawIndirect(d.set.gpuBoxes.args, uint64(GPUBoxIndirectBytes*(1+col)))
 				continue
 			}
 			if b := d.geom.batches[slotMesh]; b.count > 0 && !mapped(*geom) {
-				pass.SetPipeline(p.mesh)
+				setPipeline(p.mesh)
 				pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: first})
 			}
 			if b := d.geom.batches[slotTextured]; b.count > 0 && mapped(*geom) && p.texture != nil {
 				if geom.Material != nil && geom.Material.cutout() && !transmitting(geom) {
-					pass.SetPipeline(p.cutout)
+					setPipeline(p.cutout)
 				} else {
-					pass.SetPipeline(p.texture)
+					setPipeline(p.texture)
 				}
 				pass.SetBindGroup(0, d.set.binds[slotTextured], nil)
 				pass.SetBindGroup(2, g.materialBinds[g.materialKey(geom.Material, aniso)], nil)
 				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: first})
 			}
 			if b := d.geom.batches[slotBox]; b.count > 0 {
-				pass.SetPipeline(p.box)
+				setPipeline(p.box)
 				pass.SetBindGroup(0, d.set.binds[slotBox], nil)
 				pass.Draw(gputypes.DrawArgs{VertexCount: 36, InstanceCount: b.count, FirstVertex: first})
 			}
 			if b := d.geom.batches[slotPoint]; b.count > 0 && !blendedPoints(geom) && geom.PointStyle.Texture == nil {
-				pass.SetPipeline(p.point)
+				setPipeline(p.point)
 				pass.SetBindGroup(0, d.set.binds[slotPoint], noRunOffset)
 				pass.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: b.count, FirstVertex: first})
 			}

@@ -22,7 +22,11 @@ move to Done with their commit; git history has the details.
   `vkQueueSubmit` error -4 (device lost). Reproduce with NVIDIA selected via
   `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json` and run the root,
   `clod`, and demo GPU suites separately (`task test-gpu` stops at the first
-  failing package). Ordinary Linux CI and the Metal GPU suites pass.
+  failing package). Ordinary Linux CI and the Metal GPU suites pass. GPU
+  boxes and external textures draw nothing there either (2026-11-28), so
+  the GPU picks of GPU boxes miss, and `TestGPULifecycleReplaceInFlight`
+  does not return; the GPU pick of everything else passes, and all of them
+  pass on Mesa's software Vulkan (`lvp_icd.json`).
 
 - [ ] **Clustered LOD follow-ups**: draw points straight from `nt3dclod.GPU`'s
   item and indirect buffers (GPU boxes now draw from caller buffers with a
