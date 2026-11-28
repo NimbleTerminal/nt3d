@@ -50,7 +50,8 @@ type PickTicket uint64
 // geometry's Indices over three), box (for GPU boxes, the record) or
 // point, and Datum its data: a box's or point's Datum unchanged, a GPU
 // box's record datum bits as int(uint32), and for a triangle its index,
-// as Hit has; both are ints, as Hit's are.
+// as Hit has; both are ints, as Hit's are. uint32(Datum) recovers a GPU
+// box's record bits whatever the width of int.
 // Position is the world point under the pixel centre and Depth its depth,
 // 0 at the near plane and 1 at the far one, as Hit.Depth is; WorldPosition
 // is Position in float64, the frame's Origin added, as Hit.WorldPosition
