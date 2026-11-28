@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math/rand"
 	"testing"
 
 	"nimbleterminal.dev/nt3d/math"
@@ -133,6 +134,75 @@ func TestPickCutoutMatchesPixels(t *testing.T) {
 			if hit == nil || hit.Node != shown {
 				t.Fatalf("pixel (%d, %d) shows node %d; the pick hit %+v", x, y, shown, hit)
 			}
+		}
+	}
+}
+
+// A pick skips the points of a draw whose bounds, grown by how far its
+// points reach on screen and by the tolerance, do not come near the pixel:
+// a frame of many clouds tests only the ones under the cursor. Skipping
+// changes no answer: every pixel picks what it picks with bounds unknown,
+// where every point is tested.
+func TestPickSkipsFarCloudsWithoutChangingTheAnswer(t *testing.T) {
+	s := NewScene()
+	rng := rand.New(rand.NewSource(5))
+	for i := range 30 {
+		var g Geometry
+		g.PointStyle = PointStyle{Shape: HardPoint}
+		if i%3 == 1 {
+			g.PointStyle = PointStyle{Shape: SoftPoint, Units: WorldUnits, Blend: AlphaBlend}
+		}
+		for range 40 {
+			p := Point{Position: nt3dmath.Vec3{X: rng.Float32() - .5, Y: rng.Float32() - .5, Z: rng.Float32() - .5}, Radius: 1 + 3*rng.Float32(), Color: color.RGBA{255, 255, 255, 255}, Datum: rng.Intn(1000)}
+			if g.PointStyle.Units == WorldUnits {
+				p.Radius = .02 + .05*rng.Float32()
+			}
+			g.Points = append(g.Points, p)
+		}
+		id, err := s.SetGeometry(fmt.Sprintf("cloud %d", i), g)
+		check(t, err)
+		check(t, s.SetTransform(id, nt3dmath.Translation(nt3dmath.Vec3{X: float32(i%6-3) * 1.5, Y: float32(i/6-2) * 1.5})))
+	}
+	for _, perspective := range []bool{false, true} {
+		c := DefaultCamera()
+		c.Distance = 12
+		if perspective {
+			c.Projection = Perspective
+		}
+		f, err := s.Frame(c, 200, 150)
+		check(t, err)
+		unbounded := f
+		unbounded.Draws = append([]Draw(nil), f.Draws...)
+		for i := range unbounded.Draws {
+			unbounded.Draws[i].Geometry.Bounds = nt3dmath.AABB{Min: nt3dmath.Vec3{X: 1}, Max: nt3dmath.Vec3{}} // Not valid: nothing is skipped.
+		}
+		// The clouds are 1.5 apart: from the middle of one, most are out of
+		// reach, and the one under the pixel is not.
+		reached := 0
+		for i := range f.Draws {
+			if !f.pointsOutOfReach(&f.Draws[i], 100, 75, 3) {
+				reached++
+			}
+		}
+		if reached == 0 || reached > 12 {
+			t.Fatalf("perspective %v: %d of 30 clouds are in reach of the middle pixel", perspective, reached)
+		}
+		hits := 0
+		for _, tolerance := range []float32{0, 3} {
+			for y := float32(1); y < 150; y += 7 {
+				for x := float32(1); x < 200; x += 7 {
+					got, want := s.Pick(c, f, x, y, tolerance), s.Pick(c, unbounded, x, y, tolerance)
+					if (got == nil) != (want == nil) || got != nil && (got.Node != want.Node || got.Index != want.Index || got.Datum != want.Datum) {
+						t.Fatalf("perspective %v tolerance %g at %g,%g: picked %+v, and with every point tested %+v", perspective, tolerance, x, y, got, want)
+					}
+					if got != nil {
+						hits++
+					}
+				}
+			}
+		}
+		if hits < 20 {
+			t.Fatalf("perspective %v: only %d picks hit anything; the test compares too little", perspective, hits)
 		}
 	}
 }

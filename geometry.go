@@ -79,6 +79,10 @@ type geometryState struct {
 	retainKeys     []geometryKey
 	lodTierPlusOne int
 	restBounds     nt3dmath.AABB
+	// maxPointRadius is the largest Radius among the points, or more: what a
+	// pick bounds their reach on screen by without reading them all. Zero
+	// when no scene has measured it.
+	maxPointRadius float32
 }
 
 // noState is the state of geometry no scene vouches for.

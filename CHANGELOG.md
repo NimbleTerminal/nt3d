@@ -18,6 +18,10 @@
 
   On the GPU each selected splat is resolved once a frame by a compute pass (`splat_resolve.wgsl`: position, ellipse on screen, and color with its harmonics evaluated, 32 bytes a splat) and every cloud is drawn from that by one draw a depth slice. A frame of 64 clouds of 16,000 splats went from 14.9 ms to 9.0 ms; a single cloud of a million, and the budgeted 2.5 million, cost what they did. When the splats selected in a frame do not fit one binding at 32 bytes each, about 4.2 million at the default limit, the clouds take a slot each as before, in both renderers. Plain points and sprites keep a slot each.
 
+### Faster
+
+- **A pick tests only the point clouds near the pixel.** `Scene.Pick` and `GPUSession.Pick` skip the points of a draw whose bounds, grown by the tolerance and by how large its points look, do not reach the pixel. A pick of a frame of 64 splat tiles and 64 meshes, a million splats and two million triangles in all, went from 8 ms to 0.5 ms; the answer is the same.
+
 ### Fixed
 
 - `GPUSession.Close` now also drops the last frame's draw list, which pointed at released instance sets.

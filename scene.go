@@ -431,6 +431,9 @@ func prepareStoredGeometry(in Geometry) (sceneGeometry, error) {
 	}
 	g := sceneGeometry{Geometry: in.Clone()}
 	g.Bounds, g.restBounds = geometryBoundsPair(g.Geometry)
+	for _, p := range g.Points {
+		g.maxPointRadius = max(g.maxPointRadius, p.Radius)
+	}
 	g.stored = &storedGeometry{g.Points, g.PointStyle, g.Clusters, newSHCertificate(&g.Geometry)} // Validated above.
 	generateTangentsOnUpload(&g.Geometry)
 	g.meshCert = newMeshCertificate(&g.Geometry, hasDuplicatePositions(g.Vertices))

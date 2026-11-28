@@ -94,6 +94,9 @@ func (s *Scene) Pick(camera Camera, f Frame, x, y, tolerance float32) *Hit {
 			}
 		}
 		for j, p := range g.Points {
+			if j == 0 && f.pointsOutOfReach(inst, x, y, tolerance) {
+				break // None of the draw's points can reach the pixel.
+			}
 			cx, cy, cz, cw := f.Matrix.Transform(inst.world().Point(p.Position))
 			if cw <= 0 || cz < 0 || cz > cw {
 				continue
@@ -475,6 +478,9 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 			}
 		}
 		for j, p := range g.Points {
+			if j == 0 && f.pointsOutOfReach(inst, x, y, tolerance) {
+				break // None of the draw's points can reach the pixel.
+			}
 			cx, cy, cz, cw := f.Matrix.Transform(inst.world().Point(p.Position))
 			if cw <= 0 || cz < 0 || cz > cw {
 				continue
@@ -580,4 +586,58 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 		}
 	}
 	return hit
+}
+
+// pointsOutOfReach reports whether none of d's points can be picked at pixel
+// (x, y) within tolerance: its bounds, grown by as far as its points reach on
+// screen and by the tolerance, lie wholly to one side of the pixel. A pick of
+// a frame of many clouds then tests only the points of the ones under it. A
+// draw without bounds is always in reach.
+func (f Frame) pointsOutOfReach(d *Draw, x, y, tolerance float32) bool {
+	g := &d.Geometry
+	if !g.Bounds.IsValid() || f.Width < 1 || f.Height < 1 {
+		return false
+	}
+	// How far a point may reach on screen: the largest radius the scene
+	// measured, in pixels as it is or, for a world radius, as large as it
+	// looks at the nearest depth of the bounds (pointRadius). Without a
+	// measure, as far as any point may.
+	world := f.Matrix.Mul(d.world())
+	radius := float32(32) // The most a pixel radius may be.
+	if g.PointStyle.Units == WorldUnits {
+		radius = MaxPointPixels
+	}
+	if most := d.state.maxPointRadius; most > 0 {
+		if g.PointStyle.Units != WorldUnits {
+			radius = min(radius, most)
+		} else {
+			nearest := float32(math.Inf(1))
+			for corner := range 8 {
+				p := g.Bounds.Min
+				if corner&1 != 0 {
+					p.X = g.Bounds.Max.X
+				}
+				if corner&2 != 0 {
+					p.Y = g.Bounds.Max.Y
+				}
+				if corner&4 != 0 {
+					p.Z = g.Bounds.Max.Z
+				}
+				_, _, _, w := world.Transform(p)
+				nearest = min(nearest, w)
+			}
+			if nearest > 0 {
+				radius = min(radius, f.pointRadius(g.PointStyle, most, nearest, 1))
+			}
+		}
+	}
+	// The view volume narrowed to the pixel's neighborhood: clip space moved
+	// so the pixel is its middle and scaled so the reach is its half width.
+	reach := tolerance + radius + 1
+	rx, ry := 2*reach/float32(f.Width), 2*reach/float32(f.Height)
+	nx, ny := 2*x/float32(f.Width)-1, 1-2*y/float32(f.Height)
+	narrow := nt3dmath.Identity()
+	narrow[0], narrow[5], narrow[12], narrow[13] = 1/rx, 1/ry, -nx/rx, -ny/ry
+	m := narrow.Mul(world)
+	return m.Outside(g.Bounds.Min, g.Bounds.Max, 0, 0)
 }

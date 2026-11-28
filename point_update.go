@@ -93,6 +93,11 @@ func (s *Scene) UpdateNodePoints(id NodeID, first int, points []Point, bounds nt
 		previous = old.pointUpdate.revision
 	}
 	s.changed(false, false)
+	// Never less than any point's: an update may shrink the largest, and
+	// the bound stays where it was.
+	for _, p := range points {
+		g.maxPointRadius = max(g.maxPointRadius, p.Radius)
+	}
 	g.pointUpdate = &pointUpdate{s.stateRevision, previous, first, first + len(points), g.Points, g.PointStyle, newSHCertificate(&g.Geometry)}
 	g.Bounds = bounds
 	n.geometry, n.pickIndex = &g, nil
