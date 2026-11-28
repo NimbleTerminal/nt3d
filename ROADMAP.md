@@ -33,6 +33,11 @@ move to Done with their commit; git history has the details.
   sanitised indirect count, the pattern points would follow); hierarchical
   levels that draw an interior node as one aggregate (a preprocessing
   tool's job); per-frame rebuilds cheap enough for moving particles.
+- [ ] **Keep level of detail when a `GaussianCloud` holds patches**: `Geometry()`
+  drops `Clusters` as soon as a patch is inserted and rebuilds the whole
+  point list on every change, so one inserted mark turns off budgeted LOD
+  for the cloud and copies every splat. Keep the base cloud's clusters and
+  add the patches as clusters of their own, without changing the API.
 - [ ] **Gaussian splatting follow-ups**: streaming and partial loading. Measured and
   dropped (2026-10-26): storing points in cluster order so budgeted gathers
   are contiguous saved only 0.5 ms of the budgeted 2.5M frame's 12 ms
