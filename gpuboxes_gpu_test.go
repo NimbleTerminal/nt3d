@@ -7,6 +7,7 @@ package nt3d
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -14,6 +15,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gogpu/gputypes"
@@ -437,4 +439,33 @@ fn helper(i: Item) -> f32 { return f32(i.x) + i.y; }
 	pipeline, err := dev.CreateComputePipeline(&wgpu.ComputePipelineDescriptor{Layout: pipelineLayout, Module: module, EntryPoint: "main"})
 	check(t, err)
 	pipeline.Release()
+}
+
+// A capacity whose records the session's device cannot bind is refused at
+// Encode as ErrGPUBoxes, naming GPU boxes, not left to device validation;
+// one that fits draws.
+func TestGPUBoxesEncodeDeviceLimit(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	h := newHostBoxes(t, dev, 4)
+	f := boxFrame(t, Geometry{GPUBoxes: gpuBoxesOf(h, 4, 4)}, 4)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+	limit := session.g.deviceLimit
+	session.g.deviceLimit = 4*GPUBoxRecordBytes - 1
+	_, targetView := createHostTarget(t, dev, f.Width, f.Height, gputypes.TextureFormatRGBA8Unorm)
+	enc, err := dev.CreateCommandEncoder(nil)
+	check(t, err)
+	err = session.Encode(f, enc, GPUTarget{Color: targetView, Format: gputypes.TextureFormatRGBA8Unorm, Width: f.Width, Height: f.Height})
+	enc.DiscardEncoding()
+	if !errors.Is(err, ErrGPUBoxes) || !strings.Contains(err.Error(), "GPU boxes") || !strings.Contains(err.Error(), "binding limit") {
+		t.Fatalf("4 records over a %d-byte device limit: Encode = %v, want ErrGPUBoxes naming the binding limit", session.g.deviceLimit, err)
+	}
+	session.g.deviceLimit = limit
+	enc, err = dev.CreateCommandEncoder(nil)
+	check(t, err)
+	h.fill(t, dev, enc, testBoxes(4, 0), [4]uint32{36, 4, 0, 0})
+	if covered(encodeExternal(t, dev, session, f, enc)) == 0 {
+		t.Fatal("the boxes within the limit draw nothing")
+	}
 }

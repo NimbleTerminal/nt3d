@@ -36,7 +36,10 @@ var ErrGPUBoxes = errors.New("nt3d: invalid GPU boxes")
 // CPU copy. Geometry.GPUBoxes holds them.
 //
 // Records holds Capacity records of GPUBoxRecordBytes from offset 0 (it may
-// be larger; only Capacity·48 bytes are bound). Indirect holds draw
+// be larger; only Capacity·48 bytes are bound). Capacity is at most
+// GPUBoxLimit, and its records must fit the session device's storage
+// binding limit (GPUSession.BindingLimit); Validate checks the first and
+// GPUSession.Encode the second. SetBindingLimit plays no part. Indirect holds draw
 // arguments at offset 0, of which nt3d reads only the instance count, word
 // 1: each frame, a compute pass of nt3d's writes {36, min(count, Capacity),
 // 0, 0} into an indirect buffer nt3d owns and draws from at offset 0. So a
@@ -104,7 +107,13 @@ var gpuBufferInfo = func(b *wgpu.Buffer) gpuBufferFacts {
 }
 
 // Validate checks the buffers, their usages and sizes, the capacity, and
-// the bounds, returning ErrGPUBoxes for any fault.
+// the bounds, returning ErrGPUBoxes for any fault. The capacity is held to
+// GPUBoxLimit, MaxBindingLimit's worth of records, and not to BindingLimit:
+// the records live on the caller's device, which the caller sized, so the
+// process-wide limit that measures nt3d's own uploads does not apply. The
+// device's own storage binding limit is checked where it is known, when a
+// GPUSession encodes the frame: Encode returns ErrGPUBoxes for a capacity
+// whose records the device cannot bind.
 func (b *GPUBoxes) Validate() error {
 	if b == nil {
 		return fmt.Errorf("%w: nil", ErrGPUBoxes)
@@ -116,8 +125,8 @@ func (b *GPUBoxes) Validate() error {
 		return fmt.Errorf("%w: zero capacity", ErrGPUBoxes)
 	}
 	need := uint64(b.Capacity) * GPUBoxRecordBytes
-	if need > uint64(BindingLimit()) {
-		return fmt.Errorf("%w: %d records need %d bytes, past the %d-byte binding limit", ErrGPUBoxes, b.Capacity, need, BindingLimit())
+	if need > MaxBindingLimit {
+		return fmt.Errorf("%w: %d records need %d bytes, past MaxBindingLimit (%d bytes; GPUBoxLimit is %d records)", ErrGPUBoxes, b.Capacity, need, MaxBindingLimit, GPUBoxLimit())
 	}
 	records, indirect := gpuBufferInfo(b.Records), gpuBufferInfo(b.Indirect)
 	if records.usage&gputypes.BufferUsageStorage == 0 || indirect.usage&gputypes.BufferUsageStorage == 0 {

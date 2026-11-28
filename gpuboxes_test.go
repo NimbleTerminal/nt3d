@@ -66,16 +66,16 @@ func TestGPUBoxesValidate(t *testing.T) {
 		return &b
 	}
 	cases := map[string]*GPUBoxes{
-		"nil":                      nil,
-		"nil records":              with(func(b *GPUBoxes) { b.Records = nil }),
-		"nil indirect":             with(func(b *GPUBoxes) { b.Indirect = nil }),
-		"zero capacity":            with(func(b *GPUBoxes) { b.Capacity = 0 }),
-		"records past capacity":    with(func(b *GPUBoxes) { b.Capacity = 11 }),
-		"records without storage":  with(func(b *GPUBoxes) { b.Records = plain; b.Capacity = 1 }),
-		"indirect without storage": with(func(b *GPUBoxes) { b.Indirect = plain }),
-		"indirect too small":       with(func(b *GPUBoxes) { b.Indirect = small }),
-		"no bounds":                with(func(b *GPUBoxes) { b.Bounds = nt3dmath.AABB{} }),
-		"capacity past binding":    with(func(b *GPUBoxes) { b.Capacity = uint32(BindingLimit()/GPUBoxRecordBytes + 1) }),
+		"nil":                       nil,
+		"nil records":               with(func(b *GPUBoxes) { b.Records = nil }),
+		"nil indirect":              with(func(b *GPUBoxes) { b.Indirect = nil }),
+		"zero capacity":             with(func(b *GPUBoxes) { b.Capacity = 0 }),
+		"records past capacity":     with(func(b *GPUBoxes) { b.Capacity = 11 }),
+		"records without storage":   with(func(b *GPUBoxes) { b.Records = plain; b.Capacity = 1 }),
+		"indirect without storage":  with(func(b *GPUBoxes) { b.Indirect = plain }),
+		"indirect too small":        with(func(b *GPUBoxes) { b.Indirect = small }),
+		"no bounds":                 with(func(b *GPUBoxes) { b.Bounds = nt3dmath.AABB{} }),
+		"capacity past GPUBoxLimit": with(func(b *GPUBoxes) { b.Capacity = GPUBoxLimit() + 1 }),
 	}
 	for name, b := range cases {
 		if err := b.Validate(); !errors.Is(err, ErrGPUBoxes) {
@@ -90,6 +90,33 @@ func TestGPUBoxesValidate(t *testing.T) {
 	// A records buffer bigger than the capacity is fine: only the capacity is bound.
 	if err := with(func(b *GPUBoxes) { b.Capacity = 3 }).Validate(); err != nil {
 		t.Fatalf("records larger than capacity: %v", err)
+	}
+}
+
+// GPUBoxes.Validate holds the capacity to GPUBoxLimit, MaxBindingLimit's
+// worth of records, and not to BindingLimit: a capacity past the default
+// 128 MiB binding validates (the session device's limit is checked at
+// Encode), and one whose records pass MaxBindingLimit does not.
+func TestGPUBoxesValidateBindingContract(t *testing.T) {
+	if BindingLimit() != DefaultBindingLimit {
+		t.Fatalf("BindingLimit() = %d, want the default", BindingLimit())
+	}
+	if GPUBoxLimit() != MaxBindingLimit/GPUBoxRecordBytes {
+		t.Fatalf("GPUBoxLimit() = %d", GPUBoxLimit())
+	}
+	above := uint32(DefaultBindingLimit/GPUBoxRecordBytes + 1)
+	if err := placeholderGPUBoxes(t, above).Validate(); err != nil {
+		t.Errorf("capacity %d past the default binding: %v", above, err)
+	}
+	if err := placeholderGPUBoxes(t, GPUBoxLimit()).Validate(); err != nil {
+		t.Errorf("capacity GPUBoxLimit: %v", err)
+	}
+	over := placeholderGPUBoxes(t, GPUBoxLimit()+1)
+	if uint64(over.Capacity)*GPUBoxRecordBytes <= MaxBindingLimit {
+		t.Fatal("GPUBoxLimit()+1 records fit MaxBindingLimit")
+	}
+	if err := over.Validate(); !errors.Is(err, ErrGPUBoxes) {
+		t.Errorf("capacity past MaxBindingLimit: Validate = %v, want ErrGPUBoxes", err)
 	}
 }
 

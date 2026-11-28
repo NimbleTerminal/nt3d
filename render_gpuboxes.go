@@ -116,7 +116,7 @@ func (g *gpuRenderer) ensureGPUBoxClamp(dev *wgpu.Device) (err error) {
 func (g *gpuRenderer) bindGPUBoxes(dev *wgpu.Device, s *instanceSet, b *GPUBoxes) error {
 	size := uint64(b.Capacity) * GPUBoxRecordBytes
 	if err := g.checkUpload(int(size)); err != nil {
-		return err
+		return fmt.Errorf("%w: %d records need %d bytes, more than the device's %d-byte binding limit", ErrGPUBoxes, b.Capacity, size, g.deviceLimit)
 	}
 	if err := g.ensureGPUBoxClamp(dev); err != nil {
 		return err
