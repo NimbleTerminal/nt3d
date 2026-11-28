@@ -126,8 +126,8 @@ func (s *GPUSession) BindingLimit() (int, error) {
 // Encode uploads any changed scene resources and records the frame's compute,
 // shadow, scene, and resolve passes into enc, resolving the final image into
 // target, then the pick pass for the GPU picks queued for target
-// (RequestPick). The caller finishes and submits enc, then reports it with
-// Submitted when it extracted picks.
+// (RequestPick). The caller finishes and submits enc, then marks it with
+// MarkSubmitted when it extracted picks.
 func (s *GPUSession) Encode(f Frame, enc *wgpu.CommandEncoder, target GPUTarget) error {
 	s.g.mu.Lock()
 	defer s.g.mu.Unlock()

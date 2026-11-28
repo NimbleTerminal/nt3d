@@ -200,8 +200,8 @@ func closedCalls(t *testing.T, dev *wgpu.Device, s *GPUSession, f Frame, target 
 	if _, err := s.RequestPick(target, 1, 1); !errors.Is(err, ErrGPUUnavailable) {
 		t.Fatalf("RequestPick after Close: %v", err)
 	}
-	if err := s.Submitted(); !errors.Is(err, ErrGPUUnavailable) {
-		t.Fatalf("Submitted after Close: %v", err)
+	if err := s.MarkSubmitted(); !errors.Is(err, ErrGPUUnavailable) {
+		t.Fatalf("MarkSubmitted after Close: %v", err)
 	}
 	enc, err := dev.CreateCommandEncoder(nil)
 	check(t, err)
@@ -359,8 +359,8 @@ func TestGPULifecycleTwoSessionsSharedView(t *testing.T) {
 	check(t, one.Encode(f, enc, targetOne))
 	check(t, two.Encode(f, enc, targetTwo))
 	submit(t, dev, enc)
-	check(t, one.Submitted())
-	check(t, two.Submitted())
+	check(t, one.MarkSubmitted())
+	check(t, two.MarkSubmitted())
 	img := readHostTarget(t, dev, tex2, 320, 96, format, false)
 	comparePattern(t, "session one", img.SubImage(vpOne).(*image.NRGBA), want)
 	comparePattern(t, "session two", shift(img.SubImage(vpTwo).(*image.NRGBA)), want)

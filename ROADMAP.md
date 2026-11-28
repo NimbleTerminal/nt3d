@@ -160,7 +160,7 @@ move to Done with their commit; git history has the details.
 - **GPU picking**: `GPUSession.RequestPick` resolves a pixel asynchronously
   on the GPU, occlusion-aware, covering opaque meshes, boxes, GPU boxes and
   unsorted opaque points, through a one-pixel ID and depth pass in `Encode`
-  and a staging readback started by `Submitted` and delivered by
+  and a staging readback started by `MarkSubmitted` and delivered by
   `PollPick`; hidden instances are neither reported nor occluding (7d234f9,
   ff78a6e).
 - **Split software triangle rendering.** Mesh faces and drop shadows share

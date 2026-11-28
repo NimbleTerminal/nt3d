@@ -111,7 +111,7 @@ type pickSlotState uint8
 const (
 	pickFree      pickSlotState = iota
 	pickExtracted               // An Encode recorded its copy into the slot.
-	pickMapping                 // Submitted started its MapAsync.
+	pickMapping                 // MarkSubmitted started its MapAsync.
 )
 
 // pickSlot is a staging buffer and the pick it holds, from extraction until
@@ -165,7 +165,7 @@ func (p *gpuPicker) pending() int {
 // the same Color view unless target.Color is nil, which matches any view)
 // extracts it, drawing that frame's pickable geometry again into a one-pixel
 // ID and depth target and copying the pixel into a staging slot; the host
-// submits the encoder and reports it with Submitted, which starts the slot's
+// submits the encoder and reports it with MarkSubmitted, which starts the slot's
 // MapAsync; PollPick delivers the GPUHit. A pixel outside the frame (outside
 // a non-empty Viewport) is a miss, delivered by the PollPick after the
 // Encode that takes it, with no pass or readback. An Encode into a target
@@ -223,15 +223,15 @@ func (s *GPUSession) SetPickGeneration(gen uint64) {
 	s.picks.gen = gen
 }
 
-// Submitted reports that the host has submitted (Queue.Submit) the command
-// buffer holding the session's last Encode. It starts the MapAsync of each
-// pick that Encode extracted; that is the only place a map starts, so no
-// staging slot is mapped while an unsubmitted command buffer copies into it.
-// Call it after each submit of an encoder Encode recorded picks into; with
-// nothing to map it does nothing. Picks of an Encode not reported Submitted
-// before the next Encode are extracted again by that one. Render reports
-// its own submission.
-func (s *GPUSession) Submitted() error {
+// MarkSubmitted marks that the host has submitted (Queue.Submit) the
+// command buffer holding the session's last Encode. It starts the MapAsync
+// of each pick that Encode extracted; that is the only place a map starts,
+// so no staging slot is mapped while an unsubmitted command buffer copies
+// into it. Call it after each submit of an encoder Encode recorded picks
+// into; with nothing to map it does nothing. Picks of an Encode not marked
+// submitted before the next Encode are extracted again by that one. Render
+// marks its own submission.
+func (s *GPUSession) MarkSubmitted() error {
 	s.g.mu.Lock()
 	defer s.g.mu.Unlock()
 	if s.g.closed || s.dev == nil {
@@ -361,7 +361,7 @@ const pickTagLimit = 1<<24 - 1
 // pickTagLimit.
 func pickTag(i int) uint32 { return uint32(min(i+1, pickTagLimit)) }
 
-// retake returns the picks of an Encode not reported Submitted to the
+// retake returns the picks of an Encode not marked with MarkSubmitted to the
 // queue, in ticket order, for this Encode to extract again.
 func (p *gpuPicker) retake() {
 	for _, i := range p.encoded {

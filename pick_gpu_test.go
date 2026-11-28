@@ -30,8 +30,8 @@ func pickTarget(t *testing.T, dev *wgpu.Device, w, h int, vp image.Rectangle) GP
 }
 
 // encodePicks records f into target on a fresh encoder (fill, when given,
-// records first, as a host's compute does), submits it and reports it
-// Submitted.
+// records first, as a host's compute does), submits it and marks it with
+// MarkSubmitted.
 func encodePicks(t *testing.T, dev *wgpu.Device, s *GPUSession, f Frame, target GPUTarget, fill func(*wgpu.CommandEncoder)) {
 	t.Helper()
 	enc, err := dev.CreateCommandEncoder(nil)
@@ -41,7 +41,7 @@ func encodePicks(t *testing.T, dev *wgpu.Device, s *GPUSession, f Frame, target 
 	}
 	check(t, s.Encode(f, enc, target))
 	submit(t, dev, enc)
-	check(t, s.Submitted())
+	check(t, s.MarkSubmitted())
 }
 
 // awaitPicks polls until n results are delivered, waiting on the device
@@ -685,8 +685,8 @@ func TestGPUPickStale(t *testing.T) {
 	}
 }
 
-// Nothing is mapped, or delivered, for an Encode the host has not
-// reported Submitted; a later Encode takes such picks again, and Close is
+// Nothing is mapped, or delivered, for an Encode the host has not marked
+// with MarkSubmitted; a later Encode takes such picks again, and Close is
 // safe while maps are in flight.
 func TestGPUPickNotSubmitted(t *testing.T) {
 	_, _, dev := newTestHostDevice(t)
@@ -709,18 +709,18 @@ func TestGPUPickNotSubmitted(t *testing.T) {
 	for range 3 {
 		dev.Poll(wgpu.PollWait)
 		if got := session.PollPick(); len(got) != 0 {
-			t.Fatalf("delivered without Submitted: %+v", got)
+			t.Fatalf("delivered without MarkSubmitted: %+v", got)
 		}
 	}
 	if session.picks.mapStarts != 0 {
-		t.Fatalf("%d maps started without Submitted", session.picks.mapStarts)
+		t.Fatalf("%d maps started without MarkSubmitted", session.picks.mapStarts)
 	}
 	for i := range session.picks.slots {
 		if st := session.picks.slots[i].buf; st != nil && st.MapState() != wgpu.MapStateUnmapped {
 			t.Fatalf("slot %d is %v", i, st.MapState())
 		}
 	}
-	// The next Encode takes the pick again; Submitted then delivers it once.
+	// The next Encode takes the pick again; MarkSubmitted then delivers it once.
 	encodePicks(t, dev, session, f, target, nil)
 	if h := awaitPicks(t, dev, session, 1)[ticket]; !h.Hit || h.Stale {
 		t.Fatalf("pick %+v", h)
@@ -728,8 +728,8 @@ func TestGPUPickNotSubmitted(t *testing.T) {
 	if session.picks.mapStarts != 1 {
 		t.Fatalf("%d maps started, want 1", session.picks.mapStarts)
 	}
-	// Submitted with nothing extracted does nothing.
-	check(t, session.Submitted())
+	// MarkSubmitted with nothing extracted does nothing.
+	check(t, session.MarkSubmitted())
 	// Close with maps in flight.
 	for i := range 4 {
 		_, err := session.RequestPick(target, 30+i, 30)
@@ -743,8 +743,8 @@ func TestGPUPickNotSubmitted(t *testing.T) {
 	if _, err := session.RequestPick(target, 1, 1); err == nil {
 		t.Fatal("RequestPick after Close succeeded")
 	}
-	if err := session.Submitted(); err == nil {
-		t.Fatal("Submitted after Close succeeded")
+	if err := session.MarkSubmitted(); err == nil {
+		t.Fatal("MarkSubmitted after Close succeeded")
 	}
 }
 

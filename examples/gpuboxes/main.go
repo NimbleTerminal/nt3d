@@ -331,8 +331,8 @@ func main() {
 		// gogpu has no post-submit hook, so this assumes that submit happened;
 		// had it failed, these picks would decode stale staging bytes.
 		for _, s := range []*nt3d.GPUSession{session, pip} {
-			if err := s.Submitted(); err != nil {
-				log.Printf("Submitted: %v", err)
+			if err := s.MarkSubmitted(); err != nil {
+				log.Printf("MarkSubmitted: %v", err)
 			}
 		}
 		// The fields replaced a frame ago: that frame, which no longer used

@@ -19,7 +19,7 @@ if hit != nil {
 - Hidden nodes, and nodes outside the view, are never hit.
 - Points, boxes, and lines are tested one by one.
 
-A [`GPUSession`](../rendering/#host-owned-gpu-targets-gpusession) can also ask the GPU, asynchronously, what its frame shows at a pixel: `RequestPick`, `Submitted` and `PollPick`, which see boxes whose records only the GPU holds. See [GPU picking](../host-gpu/#gpu-picking).
+A [`GPUSession`](../rendering/#host-owned-gpu-targets-gpusession) can also ask the GPU, asynchronously, what its frame shows at a pixel: `RequestPick`, `MarkSubmitted` and `PollPick`, which see boxes whose records only the GPU holds. See [GPU picking](../host-gpu/#gpu-picking).
 
 ## Fast picking on big meshes
 
