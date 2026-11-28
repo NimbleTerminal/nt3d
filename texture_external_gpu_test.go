@@ -301,6 +301,44 @@ func TestGPUExternalTextureStandaloneFallback(t *testing.T) {
 	}
 }
 
+// A view sampled in place (sRGB or RGBA16Float) may have any size: a 1×1
+// fallback does not limit what a session draws. The session shows the 16×16
+// view texel for pixel, while the software renderer shows the fallback.
+func TestGPUExternalTextureAnyFallbackSize(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	const size = 16
+	pattern := externalPattern(size, size, 7)
+	fallback := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	fallback.Pix = []byte{200, 40, 90, 255}
+	for _, format := range []gputypes.TextureFormat{
+		gputypes.TextureFormatRGBA8UnormSrgb, gputypes.TextureFormatBGRA8UnormSrgb, gputypes.TextureFormatRGBA16Float,
+	} {
+		session, err := NewGPUSession(dev)
+		check(t, err)
+		enc, err := dev.CreateCommandEncoder(nil)
+		check(t, err)
+		view := hostExternal(t, dev, enc, size, size, 7, format)
+		external, err := NewExternalTexture(view, format, fallback)
+		check(t, err)
+		if b := external.Bounds(); b.Dx() != 1 || b.Dy() != 1 {
+			t.Fatalf("%v: Bounds = %v, want the fallback's 1×1", format, b)
+		}
+		comparePattern(t, fmt.Sprintf("%v session", format), encodeExternal(t, dev, session, externalScene(t, external, size, false), enc), pattern)
+		check(t, session.Close())
+
+		img, err := NewSoftwareRenderer().Render(externalScene(t, external, size, false))
+		check(t, err)
+		sw := img.(*image.RGBA)
+		for y := range size {
+			for x := range size {
+				if d := maxChannelDiff(sw.RGBAAt(x, y), fallback.NRGBAAt(0, 0)); d > 1 {
+					t.Fatalf("%v software: pixel (%d,%d) = %v, want the fallback's %v", format, x, y, sw.RGBAAt(x, y), fallback.NRGBAAt(0, 0))
+				}
+			}
+		}
+	}
+}
+
 // A sprite's PointStyle.Texture backed by an external view samples the view,
 // opaque (drawSprite) and blended (the sorted runs), as NewTexture of the
 // view's pixels does.

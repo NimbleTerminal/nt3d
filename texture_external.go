@@ -81,7 +81,11 @@ func checkExternalView(view *wgpu.TextureView, format gputypes.TextureFormat) er
 // format: nt3d checks it against the view's texture where it can, but a
 // view labelled as its sRGB or non-sRGB sibling cannot be told apart, and
 // samples with the wrong transfer curve. Its texture needs
-// TextureUsageTextureBinding, and must be the size of fallback.
+// TextureUsageTextureBinding. A view of RGBA8Unorm or BGRA8Unorm, which
+// nt3d decodes into a copy it sizes from the fallback, must be the size of
+// fallback. A view sampled in place (the sRGB formats and RGBA16Float) may
+// be any size: the session samples it by texture coordinate, and its size
+// is the caller's business.
 //
 // Colors follow NewTexture's convention, sRGB-encoded texels filtered in
 // linear light: an sRGB format decodes as it is sampled, as nt3d's own
@@ -100,7 +104,8 @@ func checkExternalView(view *wgpu.TextureView, format gputypes.TextureFormat) er
 // RGBA16Float), whose levels nt3d filters between; the decoded copy of a
 // unorm view has level 0 alone. It takes no anisotropic filtering.
 //
-// fallback is required. It sets the size, and supplies the pixels wherever
+// fallback is required. It sets the size the Texture reports (Bounds), and
+// supplies the pixels wherever
 // the view cannot be used: the software and wireframe renderers, picking
 // through AlphaCutout materials, image.Image access (so an environment or
 // anything else built from the texture as an image), and NewGPURenderer,
@@ -126,8 +131,10 @@ func NewExternalTexture(view *wgpu.TextureView, format gputypes.TextureFormat, f
 	return t, nil
 }
 
-// SetExternalView replaces an external texture's view, which must be the
-// size of its fallback, and in one of NewExternalTexture's formats. It is
+// SetExternalView replaces an external texture's view, which must be in one
+// of NewExternalTexture's formats, and the size of its fallback if nt3d
+// decodes it (RGBA8Unorm, BGRA8Unorm); a view sampled in place may be any
+// size, so a host can resize it without a new Texture. It is
 // safe to call while frames are encoded on other goroutines: the next
 // Encode that draws the texture samples the new view, and frames already
 // recorded keep the old one. It releases nothing: a GPUSession releases the
