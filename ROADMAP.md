@@ -14,20 +14,32 @@ move to Done with their commit; git history has the details.
 
 ## Rendering
 
-- [ ] **Linux Vulkan GPU validation**: on dwarfspark (Linux ARM64, NVIDIA GB10,
-  driver 580.178.04), wgpu v0.34.5/naga v0.20.4 still fail image comparisons
-  for environments, textured/normal-mapped geometry, sprites, and Gaussian
-  splats after fixing pipeline-before-bind-group ordering. Particle sorting
-  and clustered LOD comparisons also fail; the water GPU demo reports
-  `vkQueueSubmit` error -4 (device lost). Reproduce with NVIDIA selected via
-  `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json` and run the root,
-  `clod`, and demo GPU suites separately (`task test-gpu` stops at the first
-  failing package). Ordinary Linux CI and the Metal GPU suites pass. GPU
-  boxes and external textures draw nothing there either (2026-11-28), so
-  the GPU picks of GPU boxes miss, and `TestGPULifecycleReplaceInFlight`
-  does not return; the GPU pick of everything else passes, and all of them
-  pass on Mesa's software Vulkan (`lvp_icd.json`).
+- [ ] **Help fix `gogpu/wgpu` on Vulkan**: on dwarfspark (Linux ARM64, NVIDIA
+  GB10, driver 580.178.04) with wgpu v0.34.5/naga v0.20.4, GPU boxes and
+  external textures draw nothing, and image comparisons fail for
+  environments, textured and normal-mapped geometry, sprites, outlines,
+  Gaussian splats, particle sorting and clustered LOD; the water GPU demo
+  reports `vkQueueSubmit` error -4 (device lost). The causes found
+  (2026-11-28) are in wgpu's Vulkan backend, and nt3d cannot work around
+  them: its API has `TransitionTextures` but no buffer barrier, and maps
+  every render attachment to the color layout.
+  - The barrier at the end of a compute pass covers compute, transfer and
+    host stages only, so a render pass in the same command buffer reads what
+    was there before. Widening it to all stages makes GPU boxes and their
+    picks pass.
+  - Image layouts are not tracked: a texture drawn to and then sampled is
+    left in `GENERAL` (color) or `DEPTH_STENCIL_ATTACHMENT_OPTIMAL` (depth)
+    while its descriptor says `SHADER_READ_ONLY_OPTIMAL`, and a texture
+    never written is sampled in `UNDEFINED`.
+  - A storage texture binding is written as a sampled-image descriptor.
 
+  nt3d ships with this known: Metal, the browser and Mesa's software Vulkan
+  (`lvp_icd.json`) pass. Reproduce with
+  `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json`, running the
+  root, `clod`, and demo GPU suites separately (`task test-gpu` stops at
+  the first failing package); the Khronos validation layers name each
+  fault. Report the three upstream with their validation output, and raise
+  the wgpu requirement when they are fixed.
 - [ ] **Clustered LOD follow-ups**: draw points straight from `nt3dclod.GPU`'s
   item and indirect buffers (GPU boxes now draw from caller buffers with a
   sanitised indirect count, the pattern points would follow); hierarchical

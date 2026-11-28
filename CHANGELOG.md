@@ -28,6 +28,8 @@ fragment (see [Fixed](#fixed)).
 
 The guide has a page for the first three: [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/).
 
+Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures written by a compute pass in the frame's own encoder draw nothing, through faults in `gogpu/wgpu` v0.34.5's Vulkan backend that nt3d cannot work around (see the roadmap). Metal, the browser, and Mesa's software Vulkan draw them.
+
 ### Host GPU data (`GPUSession`)
 
 - External textures (`NewExternalTexture`, `Texture.SetExternalView`, `ErrExternalTexture`) let a `GPUSession` sample a caller-owned `*wgpu.TextureView` on its device, such as a compute shader's output, in place of uploaded pixels (as a material's base or emission map, a sprite, or a billboard), in `RGBA8Unorm`, `RGBA8UnormSrgb`, `BGRA8Unorm`, `BGRA8UnormSrgb`, or `RGBA16Float`, with `NewTexture`'s sRGB convention (unorm views are decoded into an sRGB copy each frame). Replacing the view releases the old bind group only at the next frame's encode, after the frame that used it was submitted. A required fallback image supplies the texture's `Bounds`, the software and wireframe renderers, `AlphaCutout` picking, and `NewGPURenderer`, which cannot see the host's device; a view sampled in place (the sRGB formats and `RGBA16Float`) may be any size, so a 1×1 fallback serves and a resize needs only `SetExternalView`, while a decoded unorm view must be the fallback's size. nt3d makes no mipmaps for them.
