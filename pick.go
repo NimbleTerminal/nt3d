@@ -588,6 +588,26 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 	return hit
 }
 
+// PointsReach reports whether any point of the frame's draw i, f.Draws[i],
+// may be picked at pixel (x, y) within tolerance, as Scene.Pick takes them:
+// it is the test a pick makes before it looks at a draw's points, for a
+// picker of one's own to make too. The draw's bounds, grown by as far as
+// its points reach on screen (a pixel radius as it is, a world radius as
+// large as it looks at the bounds' nearest depth) and by the tolerance,
+// are tested against the pixel, so a large point near the pixel counts.
+//
+// False is certain: no point of the draw is picked there, and its points
+// need not be looked at. True is not: the points may still all miss. A
+// draw whose geometry has no Bounds is always in reach, as nothing says
+// where its points are; a draw with no points, and an i the frame does not
+// have, never are. Draw.Hidden is not consulted.
+func (f Frame) PointsReach(i int, x, y, tolerance float32) bool {
+	if i < 0 || i >= len(f.Draws) || len(f.Draws[i].Geometry.Points) == 0 {
+		return false
+	}
+	return !f.pointsOutOfReach(&f.Draws[i], x, y, tolerance)
+}
+
 // pointsOutOfReach reports whether none of d's points can be picked at pixel
 // (x, y) within tolerance: its bounds, grown by as far as its points reach on
 // screen and by the tolerance, lie wholly to one side of the pixel. A pick of

@@ -25,6 +25,7 @@ fragment (see [Fixed](#fixed)).
 | An example | `task gpuboxes` | The three together in a window, with a picture-in-picture view |
 | Splats across clouds | both renderers | Overlapping Gaussian clouds blended in depth order, splat by splat |
 | Tile retries | `nt3d/tiles3d/scene` | `Options.MaxRetries`, `Options.RetryDelay`, `Stats.Failing` |
+| Point reach | `Frame.PointsReach` | Whether a draw's points can be picked at a pixel, to skip the clouds that cannot |
 
 The guide has a page for the first three: [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/).
 
@@ -55,7 +56,7 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 
 ### Faster
 
-- **A pick tests only the point clouds near the pixel.** `Scene.Pick` and `GPUSession.Pick` skip the points of a draw whose bounds, grown by the tolerance and by how large its points look, do not reach the pixel. A pick of a frame of 64 splat tiles and 64 meshes, a million splats and two million triangles in all, went from 8 ms to 0.5 ms; the answer is the same.
+- **A pick tests only the point clouds near the pixel.** `Scene.Pick` and `GPUSession.Pick` skip the points of a draw whose bounds, grown by the tolerance and by how large its points look, do not reach the pixel. A pick of a frame of 64 splat tiles and 64 meshes, a million splats and two million triangles in all, went from 8 ms to 0.5 ms; the answer is the same. `Frame.PointsReach(i, x, y, tolerance)` is that test, for a picker of your own that answers in its own terms: whether any point of `Frame.Draws[i]` may be picked at the pixel, counting how large its points look and the tolerance. False is certain; a draw without `Bounds` is always in reach.
 
 ## v0.14.0 (2026-11-27)
 

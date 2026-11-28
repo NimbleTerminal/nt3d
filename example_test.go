@@ -478,3 +478,46 @@ func ExampleGPUSession_RequestPick() {
 		}
 	}
 }
+
+// A picker of your own, one that answers in your application's terms,
+// can skip the clouds a pixel cannot reach, as Scene.Pick does: PointsReach
+// tests a draw's bounds, grown by how large its points look and by the
+// tolerance, against the pixel. Here two clouds sit apart, and only the one
+// under the pixel has its points looked at.
+func ExampleFrame_PointsReach() {
+	scene := nt3d.NewScene()
+	for i, name := range []string{"left", "right"} {
+		cloud := nt3d.Geometry{PointStyle: nt3d.PointStyle{Shape: nt3d.HardPoint}}
+		for j := range 100 {
+			cloud.Points = append(cloud.Points, nt3d.Point{
+				Position: nt3dmath.Vec3{X: float32(j%10) * .1, Y: float32(j/10) * .1},
+				Radius:   2, Color: color.RGBA{255, 255, 255, 255}, Datum: j,
+			})
+		}
+		id, err := scene.SetGeometry(name, cloud)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := scene.SetTransform(id, nt3dmath.Translation(nt3dmath.Vec3{X: float32(4*i - 2)})); err != nil {
+			log.Fatal(err)
+		}
+	}
+	camera := nt3d.DefaultCamera()
+	camera.Target = nt3dmath.Vec3{X: 2.45, Y: .45} // The middle of the right cloud.
+	camera.Distance = 12
+	frame, err := scene.Frame(camera, 200, 150)
+	if err != nil {
+		log.Fatal(err)
+	}
+	const x, y, tolerance = 100, 75, 4 // The middle of the frame.
+	for i, draw := range frame.Draws {
+		if draw.Hidden || !frame.PointsReach(i, x, y, tolerance) {
+			fmt.Println(draw.Name, "skipped")
+			continue
+		}
+		fmt.Println(draw.Name, "tested:", len(draw.Geometry.Points), "points")
+	}
+	// Output:
+	// left skipped
+	// right tested: 100 points
+}

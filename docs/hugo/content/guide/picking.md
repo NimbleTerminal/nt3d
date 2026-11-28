@@ -17,7 +17,7 @@ if hit != nil {
 - `hit.Data` is whatever you attached to the node with [`SetNodeData`](../scenes/#nodes), so a hit leads straight to your own record.
 - Meshes are hit on their faces. Picking sees through a cutout's holes to what's behind them, and treats transparent surfaces as solid.
 - Hidden nodes, and nodes outside the view, are never hit.
-- Points, boxes, and lines are tested one by one. A draw whose points cannot reach the pixel, by its bounds, is skipped whole, so a frame of many clouds, such as streamed splat tiles, tests only the ones under the cursor.
+- Points, boxes, and lines are tested one by one. A draw whose points cannot reach the pixel, by its bounds, is skipped whole, so a frame of many clouds, such as streamed splat tiles, tests only the ones under the cursor. A picker of your own can make the same test: `frame.PointsReach(i, x, y, tolerance)` says whether any point of `frame.Draws[i]` may be picked at the pixel. False is certain, so those points need not be looked at; true means look.
 
 A [`GPUSession`](../rendering/#host-owned-gpu-targets-gpusession) can also ask the GPU, asynchronously, what its frame shows at a pixel: `RequestPick`, `MarkSubmitted` and `PollPick`, which see boxes whose records only the GPU holds. See [GPU picking](../host-gpu/#gpu-picking).
 
