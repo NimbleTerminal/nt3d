@@ -137,19 +137,26 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **External textures**: `NewExternalTexture` and `Texture.SetExternalView`
+  let a `GPUSession` sample a caller-owned texture view (a compute shader's
+  output) in place of uploaded pixels, with a fallback image for every
+  other renderer; a view sampled in place may be any size (a1a5132,
+  fa5ca08).
+- **GPU boxes**: `Geometry.GPUBoxes` draws boxes from a caller-owned record
+  buffer and indirect count with no CPU copy, the count clamped to the
+  declared capacity by a tiny compute pass (2f8be2a).
 - **GPU primitives example and lifecycle tests**: `examples/gpuboxes`
   (`task gpuboxes`) draws compute-written GPU boxes over a compute-written
   external texture in a GoGPU window, picks on the GPU without stalling,
   and replaces its buffers and view in flight; `lifecycle_gpu_test.go`
   covers replacement mid-flight, `Close` with picks pending, two sessions
-  sharing a view, and resize ("examples: GPU boxes, external texture and
-  GPU picking").
+  sharing a view, and resize (55e114d).
 - **GPU picking**: `GPUSession.RequestPick` resolves a pixel asynchronously
   on the GPU, occlusion-aware, covering opaque meshes, boxes, GPU boxes and
   unsorted opaque points, through a one-pixel ID and depth pass in `Encode`
   and a staging readback started by `Submitted` and delivered by
-  `PollPick` ("render: asynchronous GPU picking for meshes, boxes and GPU
-  boxes").
+  `PollPick`; hidden instances are neither reported nor occluding (7d234f9,
+  ff78a6e).
 - **Split software triangle rendering.** Mesh faces and drop shadows share
   the top-left coverage rule. Surface evaluation handles texturing, normals,
   material hooks, and cutout for both the color pass and the AO depth prepass.
