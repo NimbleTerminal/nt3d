@@ -280,3 +280,21 @@ func TestGPUBoxesCountAsDrawn(t *testing.T) {
 		t.Error("a geometry of GPU boxes has nothing to draw")
 	}
 }
+
+// A hand-built frame's geometry is told apart by what it holds: one with
+// GPU boxes, one without, and one with other GPU boxes are three, so a
+// session does not keep drawing boxes a frame no longer has.
+func TestManualSignatureTellsGPUBoxesApart(t *testing.T) {
+	a, b := placeholderGPUBoxes(t, 4), placeholderGPUBoxes(t, 4)
+	if manualSig(Geometry{GPUBoxes: a}) == manualSig(Geometry{}) {
+		t.Error("a geometry with GPU boxes has the signature of an empty one")
+	}
+	if manualSig(Geometry{GPUBoxes: a}) == manualSig(Geometry{GPUBoxes: b}) {
+		t.Error("two geometries of different GPU boxes share a signature")
+	}
+	// Told by their buffers, not by the pointer a caller may make anew.
+	again := *a
+	if manualSig(Geometry{GPUBoxes: a}) != manualSig(Geometry{GPUBoxes: &again}) {
+		t.Error("the same GPU boxes, held twice, have two signatures")
+	}
+}

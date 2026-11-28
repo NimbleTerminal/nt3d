@@ -469,3 +469,28 @@ func TestGPUBoxesEncodeDeviceLimit(t *testing.T) {
 		t.Fatal("the boxes within the limit draw nothing")
 	}
 }
+
+// A hand-built frame that drew GPU boxes and then, at the same draw, holds
+// a geometry without them draws no boxes: the session lets go of the
+// caller's buffers with the first frame encoded without them, as the guide
+// says, though the draw kept its place in the frame.
+func TestGPUBoxesGoneFromAManualFrame(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	const n = 6
+	h := newHostBoxes(t, dev, n)
+	f := boxFrame(t, Geometry{GPUBoxes: gpuBoxesOf(h, n, n)}, n)
+	f.Draws[0].Revision = 0 // Hand built: keyed by its place in the frame.
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+	enc, err := dev.CreateCommandEncoder(nil)
+	check(t, err)
+	h.fill(t, dev, enc, testBoxes(n, 0), [4]uint32{36, n, 0, 0})
+	if with := covered(encodeExternal(t, dev, session, f, enc)); with < 500 {
+		t.Fatalf("the boxes cover %d pixels; the view misses them", with)
+	}
+	f.Draws[0].Geometry = Geometry{}
+	if without := covered(encodeExternal(t, dev, session, f, nil)); without != 0 {
+		t.Errorf("a frame without the GPU boxes still draws %d pixels of them", without)
+	}
+}

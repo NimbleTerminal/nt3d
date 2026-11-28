@@ -43,6 +43,10 @@ type manualSignature struct {
 	hasHook     bool
 	style       PointStyle
 	drop        DropShadow
+	// The caller's buffers, capacity and bounds, by value: a caller may
+	// make the GPUBoxes anew each frame over the same buffers.
+	gpuBoxes    GPUBoxes
+	hasGPUBoxes bool
 }
 
 func manualSig(geom Geometry) manualSignature {
@@ -68,6 +72,9 @@ func manualSig(geom Geometry) manualSignature {
 		sig.material = *geom.Material
 		sig.material.Shader = nil
 		sig.hasMat = true
+	}
+	if geom.GPUBoxes != nil {
+		sig.gpuBoxes, sig.hasGPUBoxes = *geom.GPUBoxes, true
 	}
 	return sig
 }
@@ -653,6 +660,11 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, drawn []bool) e
 			if err := g.bindGPUBoxes(dev, set, geom.GPUBoxes); err != nil {
 				return err
 			}
+		} else if set.gpuBoxes != nil {
+			// The set outlived its boxes: let go of the caller's buffers,
+			// which this frame no longer names.
+			set.gpuBoxes.release()
+			set.gpuBoxes = nil
 		}
 		if err := writeTransforms(dev, set, f, grp.members); err != nil {
 			return err
