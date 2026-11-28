@@ -6,6 +6,10 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"log"
+
+	"github.com/gogpu/gputypes"
+	"github.com/gogpu/wgpu"
 
 	"nimbleterminal.dev/nt3d"
 	nt3dmath "nimbleterminal.dev/nt3d/math"
@@ -377,4 +381,100 @@ func ExampleHoldoutStyle() {
 	// Output:
 	// proxy: <nil>
 	// painted: nt3d: Holdout requires AlphaHoldout
+}
+
+// The host's GPU objects for the GPU examples, which are compiled and not
+// run: a host has them from its window (gogpu's GPUContextProvider) or its
+// own wgpu setup.
+var (
+	hostDevice      *wgpu.Device
+	hostView        *wgpu.TextureView // A compute shader's output, RGBA8Unorm, 256×256.
+	hostRecords     *wgpu.Buffer      // Storage: Capacity·GPUBoxRecordBytes.
+	hostIndirect    *wgpu.Buffer      // Storage: the count at word 1.
+	hostTarget      nt3d.GPUTarget    // The swapchain view's target this frame.
+	hostSubmit      = func(*wgpu.CommandEncoder) error { return nil }
+	hostClickX      = 120
+	hostClickY      = 80
+	hostScene       = nt3d.NewScene()
+	hostFrame       nt3d.Frame
+	hostSession     *nt3d.GPUSession
+	hostClickTicket nt3d.PickTicket
+)
+
+// An external texture samples a host-computed view in place of uploaded
+// pixels; the fallback image, the view's size for a decoded unorm view,
+// serves every other renderer. A resize or a new buffer swaps the view
+// without a new Texture.
+func ExampleNewExternalTexture() {
+	fallback := image.NewRGBA(image.Rect(0, 0, 256, 256))
+	tex, err := nt3d.NewExternalTexture(hostView, gputypes.TextureFormatRGBA8Unorm, fallback)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ground, err := nt3d.BuildCuboid(nt3d.Cuboid{Size: nt3dmath.Vec3{X: 4, Y: .1, Z: 4}, Color: color.RGBA{255, 255, 255, 255}, Material: &nt3d.Material{Texture: tex}})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if _, err := hostScene.SetGeometry("ground", ground); err != nil {
+		log.Fatal(err)
+	}
+	// Later, the host's compute writes another view of the same size: the
+	// next Encode samples it; frames already recorded keep the old one.
+	var next *wgpu.TextureView
+	if err := tex.SetExternalView(next, gputypes.TextureFormatRGBA8Unorm); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// GPU boxes draw box records a host's compute shader writes, with their
+// count in an indirect buffer, through a GPUSession on the same device.
+func ExampleGeometry_gpuBoxes() {
+	var bounds nt3dmath.AABB
+	bounds.Include(nt3dmath.Vec3{})
+	bounds.Include(nt3dmath.Vec3{X: 64, Y: 8, Z: 64})
+	gb := &nt3d.GPUBoxes{
+		Records:  hostRecords,
+		Indirect: hostIndirect,
+		Capacity: 64 * 64,
+		Bounds:   bounds, // Every box the buffers may hold.
+	}
+	if err := gb.Validate(); err != nil {
+		log.Fatal(err) // nt3d.ErrGPUBoxes; Capacity is at most nt3d.GPUBoxLimit().
+	}
+	if _, err := hostScene.SetGeometry("boxes", nt3d.Geometry{GPUBoxes: gb}); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// A GPU pick asks, without stalling, what the session's frame shows at a
+// pixel: the request is extracted by the next Encode into a matching
+// target, its readback starts when the host marks the encoder submitted,
+// and PollPick delivers it a frame or two later.
+func ExampleGPUSession_RequestPick() {
+	// On a click; a nil Color matches any swapchain view.
+	ticket, err := hostSession.RequestPick(nt3d.GPUTarget{Width: hostTarget.Width, Height: hostTarget.Height}, hostClickX, hostClickY)
+	if err != nil {
+		log.Print(err) // nt3d.ErrPickCapacity: eight picks are in flight.
+	}
+	hostClickTicket = ticket
+
+	// Each frame:
+	enc, err := hostDevice.CreateCommandEncoder(nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := hostSession.Encode(hostFrame, enc, hostTarget); err != nil {
+		log.Fatal(err)
+	}
+	if err := hostSubmit(enc); err != nil {
+		log.Fatal(err)
+	}
+	if err := hostSession.MarkSubmitted(); err != nil { // Starts the readback.
+		log.Fatal(err)
+	}
+	for _, hit := range hostSession.PollPick() { // Never blocks.
+		if hit.Ticket == hostClickTicket && hit.Hit && !hit.Stale {
+			fmt.Println(hit.Name, hit.Index, hit.Datum)
+		}
+	}
 }
