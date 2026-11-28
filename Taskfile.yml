@@ -36,11 +36,13 @@ tasks:
       - go test -mod=readonly ./...
       - go -C examples/demos test -mod=readonly ./...
       - go -C examples/gogpu test -mod=readonly ./...
+      - go -C examples/gpuboxes test -mod=readonly ./...
   test-race:
     cmds:
       - go test -mod=readonly -race ./...
       - go -C examples/demos test -mod=readonly -race ./...
       - go -C examples/gogpu test -mod=readonly -race ./...
+      - go -C examples/gpuboxes test -mod=readonly -race ./...
   fuzz-smoke:
     desc: Run every fuzz target for FUZZTIME (default 10s) as the fleet does, one process on one CPU
     cmds:
@@ -52,20 +54,24 @@ tasks:
       - go test -mod=readonly -tags webgpu -run TestGPU -count=1 -v .
       - go test -mod=readonly -tags webgpu -run TestGPU -count=1 -v ./clod
       - go -C examples/demos test -mod=readonly -tags webgpu -run TestGPU -count=1 -v ./internal/demo
+      - go -C examples/gpuboxes test -mod=readonly -tags webgpu -run TestGPU -count=1 -v .
   vet:
     desc: Vet every module, and again with the webgpu tag so the GPU tests are type-checked where no GPU runs them
     cmds:
       - go vet -mod=readonly ./...
       - go -C examples/demos vet -mod=readonly ./...
       - go -C examples/gogpu vet -mod=readonly ./...
+      - go -C examples/gpuboxes vet -mod=readonly ./...
       - go vet -mod=readonly -tags webgpu ./...
       - go -C examples/demos vet -mod=readonly -tags webgpu ./...
       - go -C examples/gogpu vet -mod=readonly -tags webgpu ./...
+      - go -C examples/gpuboxes vet -mod=readonly -tags webgpu ./...
   build:
     desc: Build the library, every tool, and every demo; Go's cache rebuilds only what changed
     deps:
       - build:lib
       - build:gogpu
+      - build:gpuboxes
       - for: {var: TOOLS}
         task: build:tool
         vars: {NAME: '{{.ITEM}}'}
@@ -326,6 +332,17 @@ tasks:
     deps: [build:gogpu]
     cmds:
       - bin/nt3d-gogpu {{.CLI_ARGS}}
+
+  build:gpuboxes:
+    internal: true
+    cmds:
+      - go -C examples/gpuboxes build -mod=readonly -o ../../bin/nt3d-gpuboxes .
+
+  gpuboxes:
+    desc: Run the GoGPU window example of GPU boxes, an external texture and GPU picking (examples/gpuboxes)
+    deps: [build:gpuboxes]
+    cmds:
+      - bin/nt3d-gpuboxes {{.CLI_ARGS}}
 
   room:
     desc: Compare authored local reflections and HDR irradiance lightmaps

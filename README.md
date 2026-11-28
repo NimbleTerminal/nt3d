@@ -38,6 +38,8 @@ view := nt3dwidget.New(scene, 80, 24) // a Bubble Tea model you can drag to orbi
 
 See [Getting started](https://nimbleterminal.github.io/nt3d/docs/guide/getting-started/) for a complete runnable Bubble Tea program, or [Rendering](https://nimbleterminal.github.io/nt3d/docs/guide/rendering/) and [`examples/gogpu`](./examples/gogpu) to render offscreen frames or drive a native WebGPU swapchain.
 
+[`examples/gpuboxes`](./examples/gpuboxes) (`task gpuboxes`) draws boxes and a texture that compute shaders write each frame, and picks them on the GPU without stalling; see [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/).
+
 ## What's inside
 
 - **Scene graph, dynamic meshes & level of detail** — Named nodes with parent transforms, `float64` camera-relative world origins (`Scene.SetNodeOrigin` / `Camera.Origin`) for jitter-free geographic-scale scenes, visibility, instanced shared geometry, zero-reallocation in-place vertex updates (`Scene.SetNodeVertices` / `UpdateNodeVertices`), subtree `Scene.ApplyMaterial` and `Scene.SetMaterialVariant`, distance-tiered `Scene.SetLOD` (plus multi-LOD `.glb` / multi-file `SceneAsset.WithLOD`, `Model.LODAsset`, and `CombineLOD` helpers) with `O(1)` frame-budget `SetLODBias` and `SetLODHysteresis`, and per-frame `Frame.Stats` counters (including per-tier `LODTierInstances`).

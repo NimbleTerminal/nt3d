@@ -1503,6 +1503,8 @@ func (g *gpuRenderer) releaseResources() {
 		delete(g.geometries, key)
 	}
 	g.nodes = nil
+	// The last frame's draws and runs point at the sets just released.
+	g.draws, g.blendDraw, g.sortedRuns = nil, nil, nil
 	for i, b := range g.batches {
 		if b.bind != nil {
 			b.bind.Release()

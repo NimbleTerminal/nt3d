@@ -1095,6 +1095,8 @@ camera and keyboard handling, and fixes a Vulkan binding-order crash.
 
 ----
 
+- `examples/gpuboxes` (`task gpuboxes`) shows the three together in a GoGPU window: a compute shader animates a grid of GPU boxes and writes the ground's external texture each frame, clicks pick through `RequestPick` and are polled each frame without waiting, V toggles a picture-in-picture top view drawn by a second session into a sub-viewport, and R replaces the box buffers and the texture at a new size while a frame is in flight. Lifecycle tests cover replacing buffers and views mid-flight, `Close` with picks queued, extracted, or mapping, two sessions sharing one view, and resizing; `Close` now also drops the last frame's draw list, which pointed at released instance sets.
+
 ## v0.7.0
 
 - Update dependencies: `ntpicture` v0.1.2, `ntcanvas` v0.1.2, `ntgpuimage` v0.5.0, `go-booba` v0.10.5, Bubble Tea v2.1.1, and Ultraviolet at `a45b7c86333f`; synchronize the library and demo modules.

@@ -137,6 +137,13 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **GPU primitives example and lifecycle tests**: `examples/gpuboxes`
+  (`task gpuboxes`) draws compute-written GPU boxes over a compute-written
+  external texture in a GoGPU window, picks on the GPU without stalling,
+  and replaces its buffers and view in flight; `lifecycle_gpu_test.go`
+  covers replacement mid-flight, `Close` with picks pending, two sessions
+  sharing a view, and resize ("examples: GPU boxes, external texture and
+  GPU picking").
 - **GPU picking**: `GPUSession.RequestPick` resolves a pixel asynchronously
   on the GPU, occlusion-aware, covering opaque meshes, boxes, GPU boxes and
   unsorted opaque points, through a one-pixel ID and depth pass in `Encode`
