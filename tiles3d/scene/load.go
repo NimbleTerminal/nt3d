@@ -283,7 +283,7 @@ func (ts *Tileset) place(t *tile, models []model) (node nt3d.NodeID, parts []nt3
 		// added while everything is still float64; then into the scene's
 		// frame, split so that only the turn reaches float32.
 		toECEF := t.toECEF.Mul(nt3dmath.TRSd(m.center, nt3dmath.Quatd{W: 1}, nt3dmath.Vec3d{X: 1, Y: 1, Z: 1}))
-		origin, local, err := ts.o.Frame.Place(toECEF)
+		origin, local, err := ts.placeInFrame(toECEF)
 		if err != nil {
 			return undo(err)
 		}
@@ -309,6 +309,26 @@ func (ts *Tileset) place(t *tile, models []model) (node nt3d.NodeID, parts []nt3
 		}
 	}
 	return node, parts, splats, nil
+}
+
+// placeInFrame splits toECEF, which carries a model into the tileset's
+// space, into a node's origin and transform in the scene's frame: as the
+// frame on the Earth places it, or, for a tileset drawn in its own
+// coordinates, by those coordinates less the tileset's middle.
+func (ts *Tileset) placeInFrame(toECEF nt3dmath.Mat4d) (origin [3]float64, local nt3dmath.Mat4, err error) {
+	if !ts.local {
+		return ts.o.Frame.Place(toECEF)
+	}
+	if !toECEF.IsFinite() || toECEF[3] != 0 || toECEF[7] != 0 || toECEF[11] != 0 || toECEF[15] != 1 {
+		return origin, local, errors.New("nt3dtiles3dscene: transform must be finite and affine")
+	}
+	a := ts.fromECEF.Mul(toECEF)
+	if !a.IsFinite() {
+		return origin, local, errors.New("nt3dtiles3dscene: transform is too large to place")
+	}
+	origin = [3]float64{a[12], a[13], a[14]}
+	a[12], a[13], a[14] = 0, 0, 0
+	return origin, a.Mat4(), nil
 }
 
 // describe builds the record a tile's node carries.

@@ -125,8 +125,21 @@ type Asset struct {
 	Extras json.RawMessage
 }
 
+// Georeferenced reports whether the tileset is placed on the Earth: whether
+// the middle of its root bounds, in Earth-centered meters, is anywhere near
+// the surface, no more than 100 km below it or 1000 km above. A tileset
+// written in coordinates of its own, with no transform that carries them to
+// the Earth, has its middle near the Earth's center instead; its Center is
+// then latitude and longitude zero, far underground, and not a place to
+// draw it around.
+func (t *Tileset) Georeferenced() bool {
+	center, err := t.Center()
+	return err == nil && center.Height >= -100e3 && center.Height <= 1000e3
+}
+
 // Center returns where the middle of the tileset's root bounds is on the
-// Earth: the place to draw the tileset around when nothing else says.
+// Earth: the place to draw the tileset around when nothing else says. It
+// means that only for a tileset that is Georeferenced.
 func (t *Tileset) Center() (nt3dgeo.Geodetic, error) {
 	box, err := t.Root.Bounds.World(t.Root.Transform)
 	if err != nil {

@@ -43,7 +43,11 @@ type Options struct {
 	// AtCenter draws the scene around the tileset itself instead: Frame is
 	// ignored, and the frame's origin is the middle of the root tile's
 	// bounds. It is for showing a tileset whose place is not known ahead.
-	// Tileset.Frame says which frame was used.
+	// Tileset.Frame says which frame was used. A tileset that is not placed
+	// on the Earth at all (nt3dtiles3d.Tileset.Georeferenced), a model in
+	// coordinates of its own, is drawn in those coordinates about its
+	// middle, its x, y and z as east, north and up; Tileset.Georeferenced
+	// says which it was.
 	AtCenter bool
 	// Parent is the node the tileset's nodes are added under: nt3d.Root
 	// when zero. The tileset is drawn, and its tiles chosen, where Parent
@@ -173,8 +177,11 @@ type Tileset struct {
 	scene *nt3d.Scene
 	fetch nt3dtiles3d.Fetcher
 	o     Options
-	// fromECEF carries Earth-centered meters into the scene's frame.
+	// fromECEF carries Earth-centered meters into the scene's frame. For a
+	// tileset drawn in its own coordinates (local) it only moves the
+	// tileset's middle to the origin.
 	fromECEF nt3dmath.Mat4d
+	local    bool
 	group    nt3d.NodeID
 	root     *tile
 
@@ -309,12 +316,27 @@ func Open(ctx context.Context, scene *nt3d.Scene, fetch nt3dtiles3d.Fetcher, uri
 	if err != nil {
 		return nil, err
 	}
+	fromECEF, local := nt3dmath.IdentityD(), false
 	if o.AtCenter {
 		center, err := parsed.Center()
 		if err != nil {
 			return nil, err
 		}
 		o.Frame = nt3dgeo.ENU{Origin: center}
+		if !parsed.Georeferenced() {
+			// Not on the Earth: its coordinates are its own, and already
+			// east, north and up. Standing it at the latitude and longitude
+			// its middle happens to have would turn it on its side.
+			box, err := parsed.Root.Bounds.World(parsed.Root.Transform)
+			if err != nil {
+				return nil, err
+			}
+			o.Frame, local = nt3dgeo.ENU{}, true
+			fromECEF = nt3dmath.TRSd(box.Center.Scale(-1), nt3dmath.Quatd{W: 1}, nt3dmath.Vec3d{X: 1, Y: 1, Z: 1})
+		}
+	}
+	if !local {
+		fromECEF = o.Frame.FromECEF()
 	}
 	parent := o.Parent
 	if parent == 0 {
@@ -328,7 +350,7 @@ func Open(ctx context.Context, scene *nt3d.Scene, fetch nt3dtiles3d.Fetcher, uri
 	if err != nil {
 		return nil, err
 	}
-	ts := &Tileset{scene: scene, fetch: fetch, o: o, fromECEF: o.Frame.FromECEF(), group: group, loaded: map[*tile]struct{}{}, coarsen: 1, levelCap: -1}
+	ts := &Tileset{scene: scene, fetch: fetch, o: o, fromECEF: fromECEF, local: local, group: group, loaded: map[*tile]struct{}{}, coarsen: 1, levelCap: -1}
 	ts.ctx, ts.cancel = context.WithCancel(context.Background())
 	ts.results = make(chan result, o.workers())
 	doc := &document{uri: uri, credits: parsed.Asset.Credits(), metadata: parsed.Metadata, groups: parsed.Groups, scalesError: parsed.Asset.Version != "1.0"}
@@ -496,7 +518,15 @@ func (ts *Tileset) Close() {
 
 // Frame returns the east-north-up frame the scene is drawn in: the one
 // given to Open, or with Options.AtCenter the one at the tileset's middle.
+// For a tileset that is not Georeferenced it is the zero frame and means
+// nothing: the scene's coordinates are the tileset's own, less its middle.
 func (ts *Tileset) Frame() nt3dgeo.ENU { return ts.o.Frame }
+
+// Georeferenced reports whether the scene's coordinates are a frame on the
+// Earth, which Frame returns. It is false only for a tileset opened with
+// Options.AtCenter that is not placed on the Earth: a model in coordinates
+// of its own, drawn in them.
+func (ts *Tileset) Georeferenced() bool { return !ts.local }
 
 // MaxScreenSpaceError returns the error, in pixels, past which a tile's
 // children are wanted.

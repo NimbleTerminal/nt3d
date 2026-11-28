@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- **A tileset that is not placed on the Earth opens upright.** With `Options.AtCenter`, a tileset in coordinates of its own, with no transform onto the Earth, was stood at latitude and longitude zero, 6,378 km down, where its middle happens to convert to, which turned a Z-up model on its side. It is now drawn in its own coordinates about its middle. `nt3dtiles3d.Tileset.Georeferenced` says whether a tileset's middle is anywhere near the Earth's surface, and `nt3dtiles3dscene.Tileset.Georeferenced` whether the scene's coordinates are a frame on the Earth; when they are not, `Frame()` is the zero frame and means nothing.
 - **Errors do not say a URL's query or fragment.** `HTTP.Fetch` reported a status with only a password masked, and passed on the standard library's errors, which quote the whole URL; a tile's error named its content URI whole. A key in `?key=…` therefore reached every error string. A status other than 200 is now a `*nt3dtiles3d.StatusError` naming the URL without query or fragment, request errors are rewritten the same way and still unwrap to what failed, `Resolve` no longer quotes a malformed reference, and tile errors name content through `nt3dtiles3d.Redact`, which is exported for a `Fetcher` of your own.
 
 ### Faster

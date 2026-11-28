@@ -56,3 +56,24 @@ func TestFetchErrorsLeaveOutTheQuery(t *testing.T) {
 		t.Errorf("Redact of a malformed URI is %q", got)
 	}
 }
+
+// A tileset written in coordinates of its own, with no transform that puts
+// it on the Earth, has its middle near the Earth's center, which is nowhere
+// a tileset is. It says so, so that it is not drawn as though it stood at
+// latitude and longitude zero six thousand kilometers down.
+func TestATilesetOffTheEarthIsNotGeoreferenced(t *testing.T) {
+	local, err := ParseTileset([]byte(`{"asset":{"version":"1.1"},"geometricError":10,"root":{"boundingVolume":{"box":[0,0,0,5,0,0,0,5,0,0,0,5]},"geometricError":0,"refine":"REPLACE"}}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local.Georeferenced() {
+		t.Fatal("a tileset about the origin of its own coordinates says it is on the Earth")
+	}
+	placed, err := ParseTileset([]byte(explicitTileset), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !placed.Georeferenced() {
+		t.Fatal("a tileset with a transform onto the Earth says it is not on it")
+	}
+}
