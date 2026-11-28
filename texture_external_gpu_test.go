@@ -395,7 +395,7 @@ func TestGPUExternalTextureCreateFault(t *testing.T) {
 				return nil
 			}
 			partial = e
-			made = e.sampler != nil && (step != "decode" || e.decoded != nil && e.decoded.texture != nil && e.decode != nil)
+			made = e.sampler != nil && (step != "decode" || e.decoded != nil && e.decoded.texture != nil && e.decoded.bind != nil)
 			return injected
 		}
 		f := externalScene(t, external, size, false)
@@ -412,7 +412,7 @@ func TestGPUExternalTextureCreateFault(t *testing.T) {
 		if *partial != (externalTexture{}) {
 			t.Fatalf("step %s: partial entry not released: %+v", step, *partial)
 		}
-		if len(session.g.externals) != 0 {
+		if len(session.g.externals) != 0 || len(session.g.externalCopies) != 0 {
 			t.Fatalf("step %s: failed entry cached", step)
 		}
 		// Without the fault, the session recovers.
@@ -427,4 +427,63 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
+}
+
+// A unorm view sampled both repeated and clamped (two materials over one
+// external texture) is decoded into one copy, once a frame: the two
+// sampler entries share it, and both draws show the pattern.
+func TestGPUExternalTextureDecodeShared(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+	const size = 16
+	enc, err := dev.CreateCommandEncoder(nil)
+	check(t, err)
+	view := hostExternal(t, dev, enc, size, size, 2, gputypes.TextureFormatRGBA8Unorm)
+	submit(t, dev, enc)
+	external, err := NewExternalTexture(view, gputypes.TextureFormatRGBA8Unorm, externalPattern(size, size, 2))
+	check(t, err)
+	s, camera, _ := externalSceneCamera(t, external, size, false)
+	g := Geometry{ // The quad again, behind the first, repeated.
+		Vertices: []Vertex{
+			{Position: nt3dmath.Vec3{X: -1, Y: 1, Z: -2}, Normal: nt3dmath.Vec3{Z: 1}, Color: white},
+			{Position: nt3dmath.Vec3{X: 1, Y: 1, Z: -2}, Normal: nt3dmath.Vec3{Z: 1}, Color: white},
+			{Position: nt3dmath.Vec3{X: 1, Y: -1, Z: -2}, Normal: nt3dmath.Vec3{Z: 1}, Color: white},
+			{Position: nt3dmath.Vec3{X: -1, Y: -1, Z: -2}, Normal: nt3dmath.Vec3{Z: 1}, Color: white},
+		},
+		Indices:  []uint32{3, 2, 1, 3, 1, 0},
+		UV:       []UV{{0, 0}, {1, 0}, {1, 1}, {0, 1}},
+		Material: &Material{Texture: external, Shading: ShadeUnlit, Repeat: true},
+	}
+	g.Bounds = GeometryBounds(g)
+	repeated, err := s.SetGeometry("repeated", g)
+	check(t, err)
+	f, err := s.Frame(camera, size, size)
+	check(t, err)
+	comparePattern(t, "shared decode", encodeExternal(t, dev, session, f, nil), externalPattern(size, size, 2))
+	repeats := map[bool]bool{}
+	for key := range session.g.externals {
+		repeats[key.repeat] = true
+	}
+	if len(session.g.externals) != 2 || !repeats[true] || !repeats[false] {
+		t.Fatalf("external entries %d (repeat %v), want a clamped and a repeated one", len(session.g.externals), repeats)
+	}
+	if len(session.g.externalCopies) != 1 {
+		t.Fatalf("decoded copies = %d, want 1", len(session.g.externalCopies))
+	}
+	for _, e := range session.g.externals {
+		if e.decoded == nil || e.decoded != session.g.externalCopies[decodeKey{src: external, view: view, format: gputypes.TextureFormatRGBA8Unorm}] {
+			t.Fatal("an entry does not sample the shared copy")
+		}
+	}
+	// A frame without the repeated draw keeps the copy; one without the
+	// texture releases it.
+	check(t, s.Remove(repeated))
+	f, err = s.Frame(camera, size, size)
+	check(t, err)
+	comparePattern(t, "clamped only", encodeExternal(t, dev, session, f, nil), externalPattern(size, size, 2))
+	if len(session.g.externals) != 1 || len(session.g.externalCopies) != 1 {
+		t.Fatalf("after dropping the repeated draw: %d entries, %d copies", len(session.g.externals), len(session.g.externalCopies))
+	}
 }

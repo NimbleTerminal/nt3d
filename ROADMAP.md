@@ -103,6 +103,12 @@ move to Done with their commit; git history has the details.
   `ReflectionProbe.Off`, `PBR.NoOcclusion`, and `PBR.Specular.Off` say none,
   but the caller has to set them; `Material.BaseColor` has the same shape
   for transparent black.
+- [ ] **Check an external view's texture beyond its format.**
+  `NewExternalTexture` and `SetExternalView` should refuse, as
+  `ErrExternalTexture`, a texture without `TextureUsageTextureBinding`,
+  multisampled or not 2D, and a decoded unorm view not the fallback's size.
+  `gogpu/wgpu` v0.34.5's `Texture` reports only its format; ask upstream for
+  size, usage, sample count and dimension accessors, then check them.
 - [ ] **Test a real GPU running out of memory**; failure reporting is only
   tested with a fake renderer.
 ## Web demos

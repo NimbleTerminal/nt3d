@@ -81,11 +81,15 @@ func checkExternalView(view *wgpu.TextureView, format gputypes.TextureFormat) er
 // format: nt3d checks it against the view's texture where it can, but a
 // view labelled as its sRGB or non-sRGB sibling cannot be told apart, and
 // samples with the wrong transfer curve. Its texture needs
-// TextureUsageTextureBinding. A view of RGBA8Unorm or BGRA8Unorm, which
-// nt3d decodes into a copy it sizes from the fallback, must be the size of
-// fallback. A view sampled in place (the sRGB formats and RGBA16Float) may
-// be any size: the session samples it by texture coordinate, and its size
-// is the caller's business.
+// TextureUsageTextureBinding, one sample, and the 2D dimension. A view of
+// RGBA8Unorm or BGRA8Unorm, which nt3d decodes into a copy it sizes from
+// the fallback, must be the size of fallback. A view sampled in place (the
+// sRGB formats and RGBA16Float) may be any size: the session samples it by
+// texture coordinate, and its size is the caller's business. gogpu/wgpu
+// reports only a texture's format, so the format is all nt3d checks: a view
+// that breaks the other rules fails device validation when a frame binds
+// it, and a decoded view of another size is cropped, or read past its
+// edge, into the copy.
 //
 // Colors follow NewTexture's convention, sRGB-encoded texels filtered in
 // linear light: an sRGB format decodes as it is sampled, as nt3d's own
@@ -164,6 +168,19 @@ type externalKey struct {
 	repeat bool
 }
 
+// decodeKey is a unorm view's decoded copy in a GPUSession: by the texture,
+// view and format, and not the sampler's addressing, so a view sampled both
+// repeated and clamped is decoded once a frame.
+type decodeKey struct {
+	src    *Texture
+	view   *wgpu.TextureView
+	format gputypes.TextureFormat
+}
+
+func (k externalKey) decodeKey() decodeKey {
+	return decodeKey{src: k.src, view: k.view, format: k.format}
+}
+
 // externalTexture is what a GPUSession binds for an external view: its
 // sampler, and the view sampled in place, or, for a unorm view, decoded, an
 // sRGB copy of its texels that the frame's decode pass refills. A material
@@ -173,20 +190,30 @@ type externalTexture struct {
 	view    *wgpu.TextureView // The caller's; never released here.
 	sampler *wgpu.Sampler
 	sprite  *wgpu.BindGroup
-	decoded *externalCopy   // Nil when the view is sampled in place.
-	decode  *wgpu.BindGroup // The caller's view, read by the decode pass.
+	decoded *externalCopy // Nil when the view is sampled in place; shared, not owned.
 }
 
-// externalCopy is the nt3d-owned sRGB copy of a unorm external view.
+// externalCopy is the nt3d-owned sRGB copy of a unorm external view, which
+// every entry of its decodeKey samples: the copy, and the decode pass's bind
+// group over the caller's view, with a sampler of its own the layout needs
+// (the pass loads texels and samples nothing).
 type externalCopy struct {
 	texture *wgpu.Texture
 	view    *wgpu.TextureView
-	written bool // Decoded into, and so sampled, at least once.
+	sampler *wgpu.Sampler
+	bind    *wgpu.BindGroup // The caller's view, read by the decode pass.
+	written bool            // Decoded into, and so sampled, at least once.
 }
 
 func (c *externalCopy) release() {
 	if c == nil {
 		return
+	}
+	if c.bind != nil {
+		c.bind.Release()
+	}
+	if c.sampler != nil {
+		c.sampler.Release()
 	}
 	if c.view != nil {
 		c.view.Release()
@@ -218,12 +245,11 @@ func (e *externalTexture) ensureSpriteBind(dev *wgpu.Device, layout *wgpu.BindGr
 	return err
 }
 
+// release releases the entry's own resources; its decoded copy, which
+// other entries may share, is released by pruneExternalCopies.
 func (e *externalTexture) release() {
 	if e == nil {
 		return
-	}
-	if e.decode != nil {
-		e.decode.Release()
 	}
 	if e.sprite != nil {
 		e.sprite.Release()
@@ -231,7 +257,6 @@ func (e *externalTexture) release() {
 	if e.sampler != nil {
 		e.sampler.Release()
 	}
-	e.decoded.release()
 	*e = externalTexture{}
 }
 
@@ -274,10 +299,13 @@ func (g *gpuRenderer) prepareExternal(dev *wgpu.Device, key textureKey, ext *ext
 }
 
 func (g *gpuRenderer) newExternal(dev *wgpu.Device, key externalKey) (_ *externalTexture, err error) {
-	// e is released, whatever of it was made, when any step fails.
+	// e, and a copy made for it, are released, whatever of them was made,
+	// when any step fails.
 	e := &externalTexture{view: key.view}
+	var fresh *externalCopy
 	defer func() {
 		if err != nil {
+			fresh.release()
 			e.release()
 		}
 	}()
@@ -285,7 +313,35 @@ func (g *gpuRenderer) newExternal(dev *wgpu.Device, key externalKey) (_ *externa
 	if key.repeat {
 		addr = gputypes.AddressModeRepeat
 	}
-	e.sampler, err = dev.CreateSampler(&wgpu.SamplerDescriptor{
+	if e.sampler, err = externalSampler(dev, addr); err != nil {
+		return nil, err
+	}
+	if err = externalStep("sampler", e); err != nil {
+		return nil, err
+	}
+	if externalDecode(key.format) {
+		dk := key.decodeKey()
+		if e.decoded = g.externalCopies[dk]; e.decoded == nil {
+			if fresh, err = g.newExternalCopy(dev, dk); err != nil {
+				return nil, err
+			}
+			e.decoded = fresh
+		}
+		if err = externalStep("decode", e); err != nil {
+			return nil, err
+		}
+		if fresh != nil {
+			if g.externalCopies == nil {
+				g.externalCopies = make(map[decodeKey]*externalCopy)
+			}
+			g.externalCopies[dk] = fresh
+		}
+	}
+	return e, nil
+}
+
+func externalSampler(dev *wgpu.Device, addr gputypes.AddressMode) (*wgpu.Sampler, error) {
+	return dev.CreateSampler(&wgpu.SamplerDescriptor{
 		Label:        "nt3d external sampler",
 		AddressModeU: addr,
 		AddressModeV: addr,
@@ -297,46 +353,64 @@ func (g *gpuRenderer) newExternal(dev *wgpu.Device, key externalKey) (_ *externa
 		LodMaxClamp:  32,
 		Anisotropy:   1,
 	})
+}
+
+// newExternalCopy makes a unorm view's decoded copy, the fallback's size,
+// and the decode pass's bind group over the view.
+func (g *gpuRenderer) newExternalCopy(dev *wgpu.Device, key decodeKey) (_ *externalCopy, err error) {
+	c := &externalCopy{}
+	defer func() {
+		if err != nil {
+			c.release()
+		}
+	}()
+	if err = g.ensureExternalDecode(dev); err != nil {
+		return nil, err
+	}
+	w, h := key.src.width, key.src.height
+	c.texture, err = dev.CreateTexture(&wgpu.TextureDescriptor{
+		Label:         "nt3d external decoded",
+		Size:          wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
+		MipLevelCount: 1,
+		SampleCount:   1,
+		Dimension:     gputypes.TextureDimension2D,
+		Format:        gputypes.TextureFormatRGBA8UnormSrgb,
+		Usage:         gputypes.TextureUsageTextureBinding | gputypes.TextureUsageRenderAttachment,
+	})
 	if err != nil {
 		return nil, err
 	}
-	if err = externalStep("sampler", e); err != nil {
+	if c.view, err = dev.CreateTextureView(c.texture, nil); err != nil {
 		return nil, err
 	}
-	if externalDecode(key.format) {
-		if err = g.ensureExternalDecode(dev); err != nil {
-			return nil, err
-		}
-		w, h := key.src.width, key.src.height
-		e.decoded = &externalCopy{}
-		e.decoded.texture, err = dev.CreateTexture(&wgpu.TextureDescriptor{
-			Label:         "nt3d external decoded",
-			Size:          wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
-			MipLevelCount: 1,
-			SampleCount:   1,
-			Dimension:     gputypes.TextureDimension2D,
-			Format:        gputypes.TextureFormatRGBA8UnormSrgb,
-			Usage:         gputypes.TextureUsageTextureBinding | gputypes.TextureUsageRenderAttachment,
-		})
-		if err != nil {
-			return nil, err
-		}
-		if e.decoded.view, err = dev.CreateTextureView(e.decoded.texture, nil); err != nil {
-			return nil, err
-		}
-		e.decode, err = dev.CreateBindGroup(&wgpu.BindGroupDescriptor{
-			Label:   "nt3d external decode bind",
-			Layout:  g.externalBindLayout,
-			Entries: []wgpu.BindGroupEntry{{Binding: 0, TextureView: key.view}, {Binding: 1, Sampler: e.sampler}},
-		})
-		if err != nil {
-			return nil, err
-		}
-		if err = externalStep("decode", e); err != nil {
-			return nil, err
+	if c.sampler, err = externalSampler(dev, gputypes.AddressModeClampToEdge); err != nil {
+		return nil, err
+	}
+	c.bind, err = dev.CreateBindGroup(&wgpu.BindGroupDescriptor{
+		Label:   "nt3d external decode bind",
+		Layout:  g.externalBindLayout,
+		Entries: []wgpu.BindGroupEntry{{Binding: 0, TextureView: key.view}, {Binding: 1, Sampler: c.sampler}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// pruneExternalCopies releases the decoded copies no cached entry samples.
+func (g *gpuRenderer) pruneExternalCopies() {
+	live := make(map[*externalCopy]bool, len(g.externals))
+	for _, e := range g.externals {
+		if e.decoded != nil {
+			live[e.decoded] = true
 		}
 	}
-	return e, nil
+	for key, c := range g.externalCopies {
+		if !live[c] {
+			c.release()
+			delete(g.externalCopies, key)
+		}
+	}
 }
 
 // externalFault, when set (by tests), runs after each step of newExternal,
@@ -386,13 +460,10 @@ func (g *gpuRenderer) ensureExternalDecode(dev *wgpu.Device) (err error) {
 
 // drawExternal refills the frame's decoded copies of unorm views, ahead of
 // the passes that sample them: every frame, since the caller may have
-// rewritten the view.
+// rewritten the view, and once a frame for each view, however many
+// samplers read it.
 func (g *gpuRenderer) drawExternal(enc *wgpu.CommandEncoder) error {
-	for _, e := range g.externals {
-		t := e.decoded
-		if t == nil {
-			continue
-		}
+	for _, t := range g.externalCopies {
 		old := gputypes.TextureUsageNone
 		if t.written {
 			old = gputypes.TextureUsageTextureBinding
@@ -409,7 +480,7 @@ func (g *gpuRenderer) drawExternal(enc *wgpu.CommandEncoder) error {
 			return err
 		}
 		pass.SetPipeline(g.externalPipeline)
-		pass.SetBindGroup(0, e.decode, nil)
+		pass.SetBindGroup(0, t.bind, nil)
 		pass.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: 1})
 		if err := pass.End(); err != nil {
 			return err
@@ -437,6 +508,7 @@ func (g *gpuRenderer) releaseExternals() {
 		e.release()
 		delete(g.externals, key)
 	}
+	g.pruneExternalCopies()
 	clear(g.externalSlots)
 	if g.externalPipeline != nil {
 		g.externalPipeline.Release()

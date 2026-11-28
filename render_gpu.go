@@ -474,6 +474,7 @@ type gpuRenderer struct {
 	// each key whose texture is external (see prepareExternal), with the
 	// pipeline that decodes unorm views.
 	externals          map[externalKey]*externalTexture
+	externalCopies     map[decodeKey]*externalCopy
 	externalSlots      map[textureKey]*externalTexture
 	externalShader     *wgpu.ShaderModule
 	externalBindLayout *wgpu.BindGroupLayout

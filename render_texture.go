@@ -517,6 +517,7 @@ func (g *gpuRenderer) prepareTextures(dev *wgpu.Device, f Frame) error {
 			delete(g.externals, key)
 		}
 	}
+	g.pruneExternalCopies()
 	return nil
 }
 
