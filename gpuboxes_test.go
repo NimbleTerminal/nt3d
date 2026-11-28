@@ -40,6 +40,8 @@ func placeholderGPUBoxes(t *testing.T, capacity uint32) *GPUBoxes {
 	return &GPUBoxes{Records: records, Indirect: indirect, Capacity: capacity, Bounds: boxBounds(nt3dmath.Vec3{X: -1, Y: -1, Z: -1}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1})}
 }
 
+// Validate takes GPU boxes whose buffers, usages, sizes, capacity and bounds
+// are right, and returns ErrGPUBoxes for each one that is wrong.
 func TestGPUBoxesValidate(t *testing.T) {
 	records, indirect, small, plain := new(wgpu.Buffer), new(wgpu.Buffer), new(wgpu.Buffer), new(wgpu.Buffer)
 	storage := gputypes.BufferUsageStorage

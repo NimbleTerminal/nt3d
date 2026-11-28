@@ -62,6 +62,9 @@ func externalSceneCamera(t *testing.T, tex *Texture, size int, cutout bool) (*Sc
 	return s, camera, f
 }
 
+// NewExternalTexture refuses a nil view, a format a session cannot sample,
+// and a fallback image that is missing, empty or too large, each with
+// ErrExternalTexture.
 func TestExternalTextureValidate(t *testing.T) {
 	view := new(wgpu.TextureView)
 	fallback := externalPattern(4, 4, 0)
