@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/gogpu/gputypes"
@@ -399,6 +400,59 @@ func TestGPUPickOcclusionAndMiss(t *testing.T) {
 			if !pickCulled(f, d, [2]int{1, 1}) || pickCulled(f, d, [2]int{32, 32}) {
 				t.Fatalf("farFirst=%v: draw of %d culled at the corner %v, at the centre %v", farFirst, d.index, pickCulled(f, d, [2]int{1, 1}), pickCulled(f, d, [2]int{32, 32}))
 			}
+		}
+	}
+}
+
+// A hidden instance is neither reported nor occluding: with the near cube
+// of an instanced pair hidden, the centre pick passes through it to the far
+// cube, as Scene.Pick does; with both hidden it misses; shown again, the
+// near cube is picked.
+func TestGPUPickHidden(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+	cube, err := BuildCuboid(Cuboid{Size: nt3dmath.Vec3{X: .6, Y: .6, Z: .6}, Color: color.RGBA{255, 255, 255, 255}})
+	check(t, err)
+	camera := DefaultCamera()
+	camera.Projection = Perspective
+	camera.Elevation, camera.Azimuth = 0, 0
+	s := NewScene()
+	ids := map[string]NodeID{}
+	for name, x := range map[string]float32{"near": 1, "far": -1} {
+		id, err := s.SetGeometry(name, cube)
+		check(t, err)
+		check(t, s.SetTransform(id, nt3dmath.Translation(nt3dmath.Vec3{X: x})))
+		ids[name] = id
+	}
+	for _, c := range []struct {
+		hidden []string
+		want   string // "" for a miss
+	}{
+		{[]string{"near"}, "far"},
+		{[]string{"near", "far"}, ""},
+		{nil, "near"},
+	} {
+		for name, id := range ids {
+			check(t, s.SetVisible(id, !slices.Contains(c.hidden, name)))
+		}
+		f, err := s.Frame(camera, 64, 64)
+		check(t, err)
+		target := pickTarget(t, dev, f.Width, f.Height, image.Rectangle{})
+		g := gpuPick(t, dev, session, f, target, [][2]int{{32, 32}}, nil)[0]
+		cpu := s.Pick(camera, f, 32.5, 32.5, 0)
+		if c.want == "" {
+			if g.Hit || cpu != nil {
+				t.Fatalf("hidden %v: gpu %+v cpu %+v, want a miss", c.hidden, g, cpu)
+			}
+			continue
+		}
+		if !g.Hit || g.Node != ids[c.want] || g.Name != c.want || g.Stale {
+			t.Fatalf("hidden %v: gpu %+v, want the %s cube", c.hidden, g, c.want)
+		}
+		if why := samePick(g, cpu, .01); why != "" {
+			t.Fatalf("hidden %v: %s: gpu %+v cpu %+v", c.hidden, why, g, cpu)
 		}
 	}
 }
