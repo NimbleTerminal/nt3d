@@ -70,6 +70,9 @@ type CellText struct {
 // Scene.Frame orders the draws by Scene.SetNodeDrawOrder, and fills
 // Background, Lighting, Fog, the Environment fields, and PostProcess from the
 // scene's Look; change them on the Scene rather than on each frame.
+// One narrow exception to read-only: a Geometry's GPUBoxes are held by
+// reference to the caller's buffers, whose contents a GPUSession reads when
+// the frame's command buffer runs, not when the frame is made (see GPUBoxes).
 // Revision identifies geometry across scenes; transforms and overlays can change
 // without it. TextureRevision changes when texture bindings need refreshing.
 type Frame struct {

@@ -55,7 +55,8 @@ func (s *Scene) Pick(camera Camera, f Frame, x, y, tolerance float32) *Hit {
 	for i := range f.Draws {
 		g := f.Draws[i].Geometry
 		inst := &f.Draws[i]
-		if !drawn[i] || edgeOn(g) || g.Billboard != nil && (g.Billboard.NoPick || len(g.Vertices) > 0 && g.Vertices[0].Color.A == 0) {
+		// GPU boxes' records are on the GPU, out of a CPU pick's reach.
+		if !drawn[i] || g.GPUBoxes != nil || edgeOn(g) || g.Billboard != nil && (g.Billboard.NoPick || len(g.Vertices) > 0 && g.Vertices[0].Color.A == 0) {
 			continue // Edge-on geometry shows only at silhouettes; the surface beneath is picked.
 		}
 		inv, ok := inst.world().InverseAffine()

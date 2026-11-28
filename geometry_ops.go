@@ -22,6 +22,9 @@ func TransformGeometry(g Geometry, m nt3dmath.Mat4) (Geometry, error) {
 	if !ok {
 		return Geometry{}, errors.New("nt3d: transform must be finite, invertible, and affine")
 	}
+	if g.GPUBoxes != nil {
+		return Geometry{}, fmt.Errorf("%w: GPU boxes cannot be transformed on the CPU; transform their node", ErrGPUBoxes)
+	}
 	if len(g.Boxes) != 0 && (m[1] != 0 || m[2] != 0 || m[4] != 0 || m[6] != 0 || m[8] != 0 || m[9] != 0) {
 		return Geometry{}, errors.New("nt3d: boxes accept only scale and translation")
 	}
@@ -119,6 +122,11 @@ func sameMaterial(a, b *Material) bool {
 // it; if any other SH is present, the palettes are expanded first.
 func MergeGeometry(gs ...Geometry) (Geometry, error) {
 	var out Geometry
+	for _, g := range gs {
+		if g.GPUBoxes != nil {
+			return Geometry{}, fmt.Errorf("%w: GPU boxes cannot be merged", ErrGPUBoxes)
+		}
+	}
 	gs, err := unifySHPalettes(gs)
 	if err != nil {
 		return Geometry{}, err

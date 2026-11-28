@@ -153,6 +153,10 @@ type Geometry struct {
 	Bounds     nt3dmath.AABB
 	DropShadow DropShadow
 	Outline    OutlineStyle
+	// GPUBoxes optionally draws boxes from caller-owned GPU buffers, through
+	// a GPUSession only (see GPUBoxes). A geometry with them holds nothing
+	// else, and its bounds include GPUBoxes.Bounds.
+	GPUBoxes *GPUBoxes
 }
 
 // MaxMeshIndices is the most indices one geometry's mesh may have, three to a
@@ -256,6 +260,11 @@ func validateClusterBounds(s *nt3dclod.Set, n int) error {
 func validateGeometry(g Geometry) error { return validateGeometryCert(g, false) }
 
 func validateGeometryCert(g Geometry, certifiedMesh bool) error {
+	if g.GPUBoxes != nil {
+		if err := validateGPUBoxGeometry(&g); err != nil {
+			return err
+		}
+	}
 	if g.Displacement != nil && !g.Displacement.valid() {
 		return fmt.Errorf("nt3d: invalid vertex displacement")
 	}

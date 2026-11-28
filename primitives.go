@@ -3,6 +3,7 @@
 package nt3d
 
 import (
+	"fmt"
 	"image/color"
 	"nimbleterminal.dev/nt3d/math"
 	"slices"
@@ -69,6 +70,10 @@ func (g Geometry) Clone() Geometry {
 		b := *g.Billboard
 		g.Billboard = &b
 	}
+	if g.GPUBoxes != nil {
+		b := *g.GPUBoxes // The value, not the caller's struct; the buffers are shared.
+		g.GPUBoxes = &b
+	}
 	return g
 }
 
@@ -102,6 +107,10 @@ func geometryBoundsPair(g Geometry) (padded, rest nt3dmath.AABB) {
 		rest.Include(v.Min)
 		rest.Include(v.Min.Add(v.Size))
 	}
+	if g.GPUBoxes != nil && g.GPUBoxes.Bounds.IsValid() {
+		rest.Include(g.GPUBoxes.Bounds.Min)
+		rest.Include(g.GPUBoxes.Bounds.Max)
+	}
 	padded = rest
 	if mesh.IsValid() {
 		rest.Include(mesh.Min)
@@ -118,6 +127,9 @@ func geometryBoundsPair(g Geometry) (padded, rest nt3dmath.AABB) {
 func Clip(g Geometry, b nt3dmath.AABB) (Geometry, error) {
 	if err := g.Validate(); err != nil {
 		return Geometry{}, err
+	}
+	if g.GPUBoxes != nil {
+		return Geometry{}, fmt.Errorf("%w: GPU boxes cannot be clipped on the CPU", ErrGPUBoxes)
 	}
 	if !b.IsValid() || !finiteVec(b.Min) || !finiteVec(b.Max) || b.Min.X > b.Max.X || b.Min.Y > b.Max.Y || b.Min.Z > b.Max.Z {
 		return Geometry{}, errBounds

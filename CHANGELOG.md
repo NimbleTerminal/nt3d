@@ -6,6 +6,8 @@
 
 - External textures (`NewExternalTexture`, `Texture.SetExternalView`, `ErrExternalTexture`) let a `GPUSession` sample a caller-owned `*wgpu.TextureView` on its device, such as a compute shader's output, in place of uploaded pixels, in `RGBA8Unorm`, `RGBA8UnormSrgb`, `BGRA8Unorm`, `BGRA8UnormSrgb`, or `RGBA16Float`, with `NewTexture`'s sRGB convention (unorm views are decoded into an sRGB copy each frame). Replacing the view releases the old bind group only at the next frame's encode, after the frame that used it was submitted. A required fallback image supplies the size, the software and wireframe renderers, `AlphaCutout` picking, and `NewGPURenderer`, which cannot see the host's device. nt3d makes no mipmaps for them.
 
+- GPU boxes (`Geometry.GPUBoxes`, `GPUBoxes`, `GPUBoxRecordBytes`, `GPUBoxIndirectBytes`, `GPUBoxRecordWGSL`, `ErrGPUBoxes`) let a `GPUSession` draw boxes from a caller-owned storage buffer of 48-byte box records and an indirect count, both written by the caller's compute shaders, through the box pipeline with no CPU copy. Each frame a small compute pass writes `{36, min(count, Capacity), 0, 0}` into an nt3d-owned indirect buffer, reading only the caller's instance count, so a count past capacity never reads past the records. Caller-declared bounds drive culling, camera fit, and shadow fitting; GPU boxes are opaque and lit, cast no shadows, and take no outline, drop shadow, or transparency. `NewGPURenderer`, the software and wireframe renderers, and `Scene.Pick` draw and pick none of them, though their bounds still count in camera and shadow fitting there.
+
 ## v0.14.0 (2026-11-27)
 
 nt3d can now show a piece of the Earth. A scene can stream an OGC 3D Tiles

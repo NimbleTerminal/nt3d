@@ -475,8 +475,11 @@ type gpuRenderer struct {
 	externalLayout     *wgpu.PipelineLayout
 	externalPipeline   *wgpu.RenderPipeline
 	// session marks a GPUSession's renderer, on the host's device, the
-	// only one that samples external textures' views.
+	// only one that samples external textures' views and draws GPU boxes.
 	session bool
+	// The pass that clamps GPU box draws' counts (see clampGPUBoxes).
+	boxClampLayout   *wgpu.BindGroupLayout
+	boxClampPipeline *wgpu.ComputePipeline
 }
 
 // deviceBinding is the bytes one storage binding may hold on a device with
@@ -929,6 +932,9 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 	if err = g.skinGeometry(dev, encoder, f); err != nil {
 		return err
 	}
+	if err = g.clampGPUBoxes(encoder); err != nil {
+		return err
+	}
 	if err = g.encodeSort(dev, encoder, f, &g.plan, &g.lod); err != nil {
 		return err
 	}
@@ -1171,6 +1177,10 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 			for _, d := range g.draws {
 				geom := &f.Draws[d.index].Geometry
 				for _, i := range geometrySlots {
+					if i == slotBox && d.set.gpuBoxes != nil {
+						g.drawGPUBoxes(pass, d)
+						continue
+					}
 					if i == slotBox && mapped(*geom) && !transparent(geom) && !transmitting(geom) && d.geom.batches[slotTextured].count > 0 {
 						if geom.Material != nil && geom.Material.cutout() {
 							g.setHookOrScenePipeline(pass, geom, g.cutoutPipeline, hookPipeCutout)
@@ -1476,6 +1486,7 @@ func (g *gpuRenderer) releaseResources() {
 		delete(g.textures, src)
 	}
 	g.releaseExternals()
+	g.releaseGPUBoxClamp()
 	if g.environmentBind != nil {
 		g.environmentBind.Release()
 		g.environmentBind = nil

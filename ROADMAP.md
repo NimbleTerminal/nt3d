@@ -25,9 +25,10 @@ move to Done with their commit; git history has the details.
   failing package). Ordinary Linux CI and the Metal GPU suites pass.
 
 - [ ] **Clustered LOD follow-ups**: draw points straight from `nt3dclod.GPU`'s
-  item and indirect buffers; hierarchical levels that draw an interior node
-  as one aggregate (a preprocessing tool's job); per-frame rebuilds cheap
-  enough for moving particles.
+  item and indirect buffers (GPU boxes now draw from caller buffers with a
+  sanitised indirect count, the pattern points would follow); hierarchical
+  levels that draw an interior node as one aggregate (a preprocessing
+  tool's job); per-frame rebuilds cheap enough for moving particles.
 - [ ] **Gaussian splatting follow-ups**: streaming and partial loading. Measured and
   dropped (2026-10-26): storing points in cluster order so budgeted gathers
   are contiguous saved only 0.5 ms of the budgeted 2.5M frame's 12 ms

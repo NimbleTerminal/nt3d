@@ -200,6 +200,8 @@ type instanceSet struct {
 	// generation it was made in, or the stand-ins.
 	order, runs *wgpu.Buffer
 	generation  uint64
+	// gpuBoxes is the set's GPU box draw, for a geometry with GPUBoxes.
+	gpuBoxes *gpuBoxDraw
 }
 
 func (s *instanceSet) release() {
@@ -215,6 +217,7 @@ func (s *instanceSet) release() {
 	if s.transform != nil {
 		s.transform.Release()
 	}
+	s.gpuBoxes.release()
 }
 
 // Two matrices, outline color/width, two optical parameter vectors, two toon
@@ -587,7 +590,9 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, drawn []bool) e
 			node.shared.meshRevision = node.meshRevision
 		}
 		g.nodes[i] = node
-		if !drawn[i] {
+		// Only a session, on the device of the caller's buffers, draws GPU
+		// boxes; a renderer with a device of its own skips them.
+		if !drawn[i] || geom.GPUBoxes != nil && !g.session {
 			continue
 		}
 		if transparent(&f.Draws[i].Geometry) || blendedPoints(&f.Draws[i].Geometry) {
@@ -641,6 +646,11 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, drawn []bool) e
 		sorted := grp.blended && g.plan.points > 0 && blendedPoints(geom) && geom.PointStyle.Blend == AlphaBlend
 		if err := g.bindPoints(dev, node, set, sorted); err != nil {
 			return err
+		}
+		if geom.GPUBoxes != nil {
+			if err := g.bindGPUBoxes(dev, set, geom.GPUBoxes); err != nil {
+				return err
+			}
 		}
 		if err := writeTransforms(dev, set, f, grp.members); err != nil {
 			return err

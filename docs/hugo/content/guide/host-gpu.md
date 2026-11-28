@@ -5,7 +5,7 @@ weight: 75
 
 # Host GPU data
 
-A [`GPUSession`](../rendering/#host-owned-gpu-targets-gpusession) draws on a device its host owns, so it can draw what the host's own shaders make, with no copy through the CPU: a texture the host computes or draws, sampled in place.
+A [`GPUSession`](../rendering/#host-owned-gpu-targets-gpusession) draws on a device its host owns, so it can draw what the host's own shaders make, with no copy through the CPU: a texture the host computes or draws, sampled in place, and boxes whose records and count the host's compute shaders write.
 
 ## External textures
 
@@ -38,6 +38,32 @@ Compute shaders cannot store to sRGB formats, so a host computing a texture writ
 
 **When the view is read.** Each `Encode` reads the texture's current view, so a frame shows the view current when it is encoded, not when `Scene.Frame` made it. A session keeps a sampler (and, for a unorm view, the decoded copy) for each texture, view, format and addressing it draws, and the material bind groups over them, keyed by the views they hold.
 
+## GPU boxes
+
+`Geometry.GPUBoxes` draws boxes whose records live in a host-owned storage buffer on the session's device, with their count in a host-owned indirect buffer, both written by the host's compute shaders. The session draws them through its ordinary box pipeline, binding `Records` in place of the geometry's uploaded items, with no copy.
+
+```go
+gb := &nt3d.GPUBoxes{
+    Records:  records,  // BufferUsageStorage; at least Capacity·GPUBoxRecordBytes bytes
+    Indirect: indirect, // BufferUsageStorage; {vertexCount, instanceCount, firstVertex, firstInstance} at offset 0
+    Capacity: 4096,
+    Bounds:   nt3dmath.AABB{Min: lo, Max: hi}, // every box the buffers may hold, in local space
+}
+id, err := scene.SetGeometry("boxes", nt3d.Geometry{GPUBoxes: gb})
+```
+
+**Records.** A record is nt3d's own box record, `GPUBoxRecordBytes` (48) bytes: `a = (min.xyz, 1.0)`, `b = (size.xyz, bitcast<f32>(datum))`, `color = (r, g, b, 0)`, the color sRGB-encoded in 0..1 (as `Box.Color`'s bytes over 255; the shader decodes it). The box shader ignores `b.w`; the datum is kept there, bit for bit, NaN patterns included. `color.w` must be 0: the box shader reads it as the index of the record's instance transform slot (as for every nt3d box record), and a GPU box draw binds one slot, the node's, at index 0; any other value reads past the transforms. `GPUBoxRecordWGSL` declares `struct GPUBoxRecord` and `pack_gpu_box(min, size, rgba_srgb, datum) -> GPUBoxRecord`, which writes `color.w = 0`, for host shaders to include; it declares no other names, so a host shader may have its own `Item`.
+
+**The count.** The host's `Indirect` buffer holds draw arguments at offset 0, but the session never draws from it. Each frame, before its shadow and scene passes, one compute pass writes, for every GPU box draw, the whole tuple `{36, min(instanceCount, Capacity), 0, 0}` into an indirect buffer the session owns (one per draw, reused across frames), reading only `instanceCount` (word 1) of the host's. A count past `Capacity` draws `Capacity` boxes, so the draw never reads past the records bound; a wrong vertex count, or a nonzero first vertex or first instance, which would break the shader's fixed corner indexing or shift records past the capacity, is ignored. `Indirect` therefore needs only `BufferUsageStorage` (for that pass to read it), and `Records` `BufferUsageStorage`; `GPUBoxes.Validate` checks those usages, `Records` holding `Capacity·48` bytes, `Indirect` 16, `Capacity ≥ 1`, and finite bounds, and returns `ErrGPUBoxes`.
+
+**Ordering.** Host compute recorded into the frame's encoder before `Encode` is ordered before the session's clamp and draw passes, which see its writes; so are earlier submissions.
+
+**Bounds and drawing.** `GPUBoxes.Bounds` is the host's promise of the local bounds of every box the buffers may hold. It is the geometry's `Bounds` (`GeometryBounds` includes it), so the node's transform carries it to world space for frustum culling, camera fit, and shadow fitting, as any geometry's bounds. GPU boxes are opaque and lit as `Geometry.Boxes` are, at the node's transform; they receive shadows but cast none, and take no outline, drop shadow, material, or transparency. A `Geometry` with `GPUBoxes` and any other content is `ErrGPUBoxes`, so it stays one draw, and `TransformGeometry`, `MergeGeometry`, `Clip` and `NewSharedGeometry` refuse it: transform its node instead.
+
+**Renderers.** Only `GPUSession` draws GPU boxes. `NewGPURenderer` owns a device of its own and cannot see the host's buffers; it, the software and wireframe renderers, and `Scene.Pick` have no records to read, and draw or pick none of the boxes. The geometry is not absent there: its `Bounds` still feed camera fit, shadow fitting, and culling, so those renderers may frame the view or fit a shadow map around boxes they do not show.
+
+**Bind groups.** A session keeps each GPU box draw's bind groups (the scene's, over `Records`, and the clamp pass's, over `Indirect`) with the draw's instance set, keyed by the buffers and capacity, made again when they change and otherwise reused. Replaced groups, and those of a draw that is gone, are released by the next `Encode`, after the frame that used them was submitted (see [Lifetimes](#lifetimes)).
+
 ## Lifetimes
 
 A session encodes at most one frame per submitted command buffer: the host submits the encoder a frame was recorded into before it calls `Encode` (or `Render`) on that session again. Use one session per viewport, as a picture-in-picture inset does with `NewView`, to draw several frames into one encoder.
@@ -45,3 +71,5 @@ A session encodes at most one frame per submitted command buffer: the host submi
 Each `Encode` releases the cached textures and bind groups the previous frame used and this one does not. By the rule above that frame has been submitted, and the device keeps what a submitted command buffer references alive until it completes. (Releasing them before submission instead would fail the submission: `gogpu/wgpu` validates that a command buffer references no released bind group.)
 
 So `SetExternalView` releases nothing: a frame recorded with the old view, not yet submitted, still submits and shows it, and the next `Encode` samples the new view and releases what the old view's draws held. The host owns the views: it keeps each one alive, and its contents written (by earlier submissions, or by passes recorded earlier into the frame's encoder), until the frames that sample it are submitted, and may release a replaced view after that.
+
+GPU boxes are held the same way: a `Frame` holds the `GPUBoxes` value, references to the host's buffers, whose contents the session reads when the frame's command buffer runs, not when the frame is made; the host keeps both buffers alive, and their contents written, until the frames that draw them are submitted.
