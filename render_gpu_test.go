@@ -1154,7 +1154,19 @@ func TestGPUSceneAssetSharedGeometryAndOriginInstancing(t *testing.T) {
 	if !bytes.Equal(sharedBytes, gpuCopiesImg.(*image.NRGBA).Pix) {
 		t.Fatal("GPU SceneAsset SharedGeometry render differs from individual copies")
 	}
-	if n := changed(gpuSharedImg, softwareRender(fShared), 0, 2); n > fShared.Width*fShared.Height/100 {
+	// A hardware color attachment can round a channel one level differently
+	// from software. The two GPU draws above must still agree byte for byte.
+	software := softwareRender(fShared)
+	n := 0
+	for y := range fShared.Height {
+		for x := range fShared.Width {
+			gpu, sw := at(gpuSharedImg, x, y), at(software, x, y)
+			if gpu.A != sw.A || !closeRGB(gpu, sw, 1) {
+				n++
+			}
+		}
+	}
+	if n > fShared.Width*fShared.Height/100 {
 		t.Fatalf("GPU and software differ in %d pixels", n)
 	}
 }
