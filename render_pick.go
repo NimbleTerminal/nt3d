@@ -153,13 +153,6 @@ func (g *gpuRenderer) initDepthPick(dev *wgpu.Device) error {
 			p.pipelines[idx] = pipeline
 			g.shared.mu.Unlock()
 		}
-	} else {
-		layout, pipeline, err := createDepthPickPipeline(dev, msaa)
-		if err != nil {
-			return err
-		}
-		p.layouts[idx] = layout
-		p.pipelines[idx] = pipeline
 	}
 	p.pipeline = p.pipelines[idx]
 	if p.uniform == nil {

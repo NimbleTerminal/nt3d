@@ -861,6 +861,8 @@ func TestGPUSessionReadDepthAndPick(t *testing.T) {
 			t.Fatalf("ss=%d: ReadDepth on background = (ok=%v, err=%v), want (false, nil)", ss, ok, err)
 		}
 
+		pipeline := sess.g.depthPick.pipeline
+
 		// 2. Center of sphere should report a valid depth and world position matching CPU Pick.
 		sx, sy, _, ok := f.Matrix.Project(nt3dmath.Vec3{}, w, h)
 		if !ok {
@@ -868,6 +870,9 @@ func TestGPUSessionReadDepthAndPick(t *testing.T) {
 		}
 		world, depth, ok, err := sess.ReadDepth(f, sx, sy, 2)
 		check(t, err)
+		if pipeline == nil || sess.g.depthPick.pipeline != pipeline {
+			t.Fatalf("ss=%d: consecutive depth reads did not reuse the pipeline", ss)
+		}
 		if !ok || depth <= 0 || depth >= 1 {
 			t.Fatalf("ss=%d: ReadDepth on sphere = (world=%v, depth=%v, ok=%v)", ss, world, depth, ok)
 		}
