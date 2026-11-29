@@ -4,18 +4,35 @@
 
 package demo
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/gogpu/gputypes"
+	gpuimage "nimbleterminal.dev/ntgpuimage"
+)
 
 // Every demo draws, on the GPU, the picture it drew when its reference was
 // recorded. The software references cannot see a fault that is the GPU's
 // alone, such as the order it draws in or a pass that never runs.
 //
-// The references were recorded on Apple Metal. Another adapter filters and
-// rounds a little differently, which the allowance covers; if one differs by
-// more without a fault, record references for it rather than widening the
-// allowance:
+// Metal provides the shared references. On GB10 Vulkan the fur cutout and
+// anisotropic checker floor have their own references at the same tolerance.
 //
 //	go -C examples/demos test -tags webgpu ./internal/demo -run TestGPUDemosMatchReference -update-reference
 func TestGPUDemosMatchReference(t *testing.T) {
-	matchReference(t, "gpu", "reference-gpu")
+	// Use the renderer's adapter preference when selecting the reference set.
+	probe, err := gpuimage.New(t.Context(), gpuimage.Options{PowerPreference: gputypes.PowerPreferenceHighPerformance})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := probe.AdapterInfo()
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var overrides map[string]string
+	if info.Backend == gputypes.BackendVulkan && info.Name == "NVIDIA GB10" {
+		overrides = map[string]string{"fur": "reference-gpu-gb10", "mipmaps": "reference-gpu-gb10"}
+	}
+	t.Logf("GPU reference adapter: %s (%v)", info.Name, info.Backend)
+	matchReference(t, "gpu", "reference-gpu", overrides)
 }

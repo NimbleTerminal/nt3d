@@ -144,10 +144,14 @@ func writePNG(t *testing.T, path string, img image.Image) {
 }
 
 // matchReference holds every demo, drawn in mode, to the pictures in dir.
-func matchReference(t *testing.T, mode, dir string) {
+func matchReference(t *testing.T, mode, defaultDir string, overrides map[string]string) {
 	for _, d := range referenceDemos {
 		t.Run(d.name, func(t *testing.T) {
 			got := demoSnapshot(t, mode, d.procedural, d.kind, d.files)
+			dir := defaultDir
+			if override, ok := overrides[d.name]; ok {
+				dir = override
+			}
 			path := filepath.Join("testdata", dir, d.name+".png")
 			if *updateReference {
 				writePNG(t, path, got)
@@ -195,7 +199,7 @@ func TestDemosMatchReference(t *testing.T) {
 	if testing.Short() {
 		t.Skip("draws every demo")
 	}
-	matchReference(t, "software", "reference")
+	matchReference(t, "software", "reference", nil)
 }
 
 // A demo draws the same picture twice. A reference is only worth keeping if
