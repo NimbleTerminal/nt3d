@@ -5,13 +5,13 @@ go 1.26.8
 require (
 	charm.land/bubbles/v2 v2.2.1
 	charm.land/bubbletea/v2 v2.1.1
-	github.com/gogpu/gputypes v0.8.2
+	github.com/gogpu/gputypes v0.9.2
 	github.com/lrstanley/bubblezone/v2 v2.0.1
 	github.com/qmuntal/gltf v0.29.0
 	github.com/spf13/pflag v1.1.0
 	nimbleterminal.dev/booba v0.13.0
 	nimbleterminal.dev/nt3d v0.12.0
-	nimbleterminal.dev/ntgpuimage v0.6.0
+	nimbleterminal.dev/ntgpuimage v0.6.1-0.20261130045320-0ec4d099b33d
 	nimbleterminal.dev/ntpicture v0.2.0
 )
 
@@ -27,9 +27,9 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/go-webgpu/goffi v0.6.8 // indirect
 	github.com/go-webgpu/webgpu v0.5.5 // indirect
-	github.com/gogpu/gpucontext v0.32.0 // indirect
-	github.com/gogpu/naga v0.20.4 // indirect
-	github.com/gogpu/wgpu v0.34.5 // indirect
+	github.com/gogpu/gpucontext v0.32.1 // indirect
+	github.com/gogpu/naga v0.22.7 // indirect
+	github.com/gogpu/wgpu v0.35.6 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/mattn/go-runewidth v0.0.31 // indirect
@@ -47,3 +47,7 @@ replace nimbleterminal.dev/nt3d => ../..
 replace charm.land/bubbletea/v2 => github.com/neomantra/bubbletea/v2 v2.0.0-20261020122444-536722b0bdb6
 
 tool nimbleterminal.dev/booba/cmd/booba-assets
+
+replace github.com/gogpu/naga => github.com/neomantra/naga v0.0.0-20261129190434-4d541ee4fc51
+
+replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261130033724-7106b541f68b
