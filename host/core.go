@@ -101,9 +101,11 @@ func (h *Host) Fail(err error) {
 	h.show(err.Error())
 }
 
-// begin starts the frame arriving at now over a display: it reports the
-// time to move by, and whether the surface must be configured again. With
-// no area to draw into the size is empty and there is no frame to draw.
+// begin starts the frame arriving at now over a display, sizing the target
+// to it within the render scale, the pixel budget and the device's largest
+// texture: it reports the time to move by, and whether the target's size
+// changed. With no area to draw into the size is empty and there is no
+// frame to draw.
 func (h *Host) begin(now time.Duration, v Viewport, insets Insets) (step time.Duration, resized bool, err error) {
 	v.RenderScale, v.PixelBudget = h.opt.RenderScale, h.opt.PixelBudget
 	if side := int(h.limits.MaxTextureDimension2D); side > 0 {
@@ -113,6 +115,13 @@ func (h *Host) begin(now time.Duration, v Viewport, insets Insets) (step time.Du
 	if err != nil {
 		return 0, false, err
 	}
+	step, resized = h.beginSized(now, size, insets)
+	return step, resized, nil
+}
+
+// beginSized starts the frame arriving at now into a target of a size
+// already decided, as a native window's surface is.
+func (h *Host) beginSized(now time.Duration, size Size, insets Insets) (step time.Duration, resized bool) {
 	if h.timed {
 		h.meter.Record(now - h.last)
 	}
@@ -130,7 +139,7 @@ func (h *Host) begin(now time.Duration, v Viewport, insets Insets) (step time.Du
 			}
 		}
 	}
-	return step, resized, nil
+	return step, resized
 }
 
 // pointer takes one pointer event, positions in CSS pixels.

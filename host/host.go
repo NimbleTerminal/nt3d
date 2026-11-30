@@ -26,7 +26,9 @@ type App struct {
 	// host.
 	Frame func(f *Frame) error
 	// Submitted is called after the host has submitted a frame's encoder:
-	// the moment for what must follow a submit.
+	// the moment for what must follow a submit. A native window submits
+	// after its draw returns and says nothing when it has, so there
+	// Submitted is called as the next frame begins.
 	Submitted func()
 	// Gesture is called for each gesture recognized, between frames.
 	Gesture func(g Gesture)
@@ -38,7 +40,8 @@ type App struct {
 // display at its full resolution.
 type Options struct {
 	// RenderScale and PixelBudget are the Viewport's, and can be changed
-	// while running (Host.SetRenderScale, Host.SetPixelBudget).
+	// while running (Host.SetRenderScale, Host.SetPixelBudget). A native
+	// window draws at its surface's size whatever they say.
 	RenderScale float64
 	PixelBudget int
 	// MaxStep is the longest time step a frame is handed; zero means 100 ms.
@@ -48,10 +51,14 @@ type Options struct {
 	Gestures nt3dgesture.Config
 	// DefaultLimits asks for a device with WebGPU's default limits. Unset,
 	// the host asks for every limit the adapter offers, which on a phone is
-	// several times the defaults.
+	// several times the defaults. A native window's device is the window
+	// library's, with the default limits, whatever this says.
 	DefaultLimits bool
 	// Title names the window or the page; empty leaves the page's alone.
 	Title string
+	// Width and Height are a native window's size when it opens, in points;
+	// zero means 1024 by 720. A page's canvas fills its viewport.
+	Width, Height int
 	// Canvas is a CSS selector for the canvas to draw into, in a browser.
 	// Empty means the page's first canvas, or one the host adds. The host
 	// makes it fill the viewport.
