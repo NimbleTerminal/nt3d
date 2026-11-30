@@ -3,8 +3,8 @@ module nimbleterminal.dev/nt3d/examples/gogpu
 go 1.26.8
 
 require (
-	github.com/gogpu/gogpu v0.54.0
-	github.com/gogpu/gpucontext v0.32.0
+	github.com/gogpu/gogpu v0.56.0
+	github.com/gogpu/gpucontext v0.32.1
 	nimbleterminal.dev/nt3d v0.12.0
 	nimbleterminal.dev/nt3d/examples/demos v0.0.0
 )
@@ -23,9 +23,9 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/go-webgpu/goffi v0.6.8 // indirect
 	github.com/go-webgpu/webgpu v0.5.5 // indirect
-	github.com/gogpu/gputypes v0.8.2 // indirect
-	github.com/gogpu/naga v0.20.4 // indirect
-	github.com/gogpu/wgpu v0.34.5 // indirect
+	github.com/gogpu/gputypes v0.9.2 // indirect
+	github.com/gogpu/naga v0.22.7 // indirect
+	github.com/gogpu/wgpu v0.35.6 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/lrstanley/bubblezone/v2 v2.0.1 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
@@ -40,7 +40,7 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	nimbleterminal.dev/booba v0.13.0 // indirect
 	nimbleterminal.dev/ntcanvas v0.2.0 // indirect
-	nimbleterminal.dev/ntgpuimage v0.6.0 // indirect
+	nimbleterminal.dev/ntgpuimage v0.6.1-0.20261130045320-0ec4d099b33d // indirect
 	nimbleterminal.dev/ntpicture v0.2.0 // indirect
 )
 
@@ -49,3 +49,7 @@ replace nimbleterminal.dev/nt3d => ../..
 replace nimbleterminal.dev/nt3d/examples/demos => ../demos
 
 replace charm.land/bubbletea/v2 => github.com/neomantra/bubbletea/v2 v2.0.0-20261020122444-536722b0bdb6
+
+replace github.com/gogpu/naga => github.com/neomantra/naga v0.0.0-20261129190434-4d541ee4fc51
+
+replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261130033724-7106b541f68b
