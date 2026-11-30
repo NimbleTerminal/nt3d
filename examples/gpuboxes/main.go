@@ -1,21 +1,22 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-// Command gpuboxes shows nt3d's GPU-resident primitives together in a GoGPU
-// window: a compute shader animates a grid of GPU boxes (a heightfield
-// wave) in a buffer nt3d draws in place (Geometry.GPUBoxes), another
-// writes a pattern into a texture a ground quad samples in place
-// (NewExternalTexture), and clicks pick asynchronously on the GPU
-// (GPUSession.RequestPick, polled each frame, never waited on).
+// Command gpuboxes shows nt3d's GPU-resident primitives together, in a
+// native window and, built for the browser, on a page, through the host
+// module (nimbleterminal.dev/nt3d/host): a compute shader animates a grid
+// of GPU boxes (a heightfield wave) in a buffer nt3d draws in place
+// (Geometry.GPUBoxes), another writes a pattern into a texture a ground
+// quad samples in place (NewExternalTexture), and taps pick asynchronously
+// on the GPU (GPUSession.RequestPick, polled each frame, never waited on).
+// The app's compute passes and nt3d's go into the one command encoder the
+// host hands each frame.
 //
-// Controls:
-//   - Left-mouse drag: orbit; right-mouse drag: pan
-//   - Mouse wheel: zoom
-//   - Left-mouse click: pick; the window title shows the box's datum, and
-//     the compute shader highlights it
-//   - V: toggle the picture-in-picture top view (a second GPUSession drawing
-//     a sub-viewport); clicks inside it pick through it
-//   - R: recreate the box buffers and the texture at the next size
-//   - Escape: quit
+// Controls, by mouse or by touch:
+//   - Drag: orbit
+//   - Pinch, or the mouse wheel: zoom
+//   - Tap or click: pick; the title shows the box's datum, and the compute
+//     shader highlights it. A tap inside the picture-in-picture top view (a
+//     second GPUSession drawing a sub-viewport) picks through it
+//   - Long press: recreate the box buffers and the texture at the next size
 package main
 
 import (
@@ -28,12 +29,13 @@ import (
 	"log"
 	"math"
 	"slices"
+	"time"
 
-	"github.com/gogpu/gogpu"
-	"github.com/gogpu/gpucontext"
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
 	"nimbleterminal.dev/nt3d"
+	nt3dhost "nimbleterminal.dev/nt3d/host"
+	nt3dgesture "nimbleterminal.dev/nt3d/host/gesture"
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
 
@@ -225,33 +227,31 @@ func main() {
 	maxFrames := flag.Int("frames", 0, "exit after N frames (0 = interactive)")
 	flag.Parse()
 
-	app := gogpu.NewApp(gogpu.DefaultConfig().WithTitle("nt3d GPU boxes").WithSize(*width, *height).WithContinuousRender(true))
 	camera := nt3d.DefaultCamera()
 	camera.Elevation, camera.Azimuth, camera.Distance = 35, -40, 3.4
 
 	var (
-		g                   *gpu
-		session, pip        *nt3d.GPUSession
-		cur                 *field
-		retired             []*field // Replaced; released once no session holds them.
-		mainHeld, pipHeld   *field   // The field each session's last Encode drew.
-		scene               *nt3d.Scene
-		boxID, groundID     nt3d.NodeID
-		sizeIndex           int
-		wantResize, pipOn   = false, true
-		elapsed             float64
-		frames              int
-		leftDown, rightDown bool
-		lastX, lastY, drag  float64
-		surfW, surfH        int // The last frame's surface, in pixels.
-		pipRect             image.Rectangle
-		gen                 uint64
-		selected            = ^uint32(0)
-		pickText            = "click a box"
+		host              *nt3dhost.Host
+		g                 *gpu
+		session, pip      *nt3d.GPUSession
+		cur               *field
+		retired           []*field // Replaced; released once no session holds them.
+		mainHeld, pipHeld *field   // The field each session's last Encode drew.
+		scene             *nt3d.Scene
+		boxID, groundID   nt3d.NodeID
+		sizeIndex         int
+		wantResize        bool
+		elapsed           time.Duration
+		frames            int
+		surfW, surfH      int // The last frame's target, in pixels.
+		pipRect           image.Rectangle
+		gen               uint64
+		selected          = ^uint32(0)
+		pickText          = "tap a box"
 	)
 	title := func() { // The HUD.
 		if cur != nil {
-			app.SetTitle(fmt.Sprintf("nt3d GPU boxes: %d×%d boxes, %d² texture, PiP %v | %s", cur.grid, cur.grid, cur.texSize, pipOn, pickText))
+			host.SetTitle(fmt.Sprintf("nt3d GPU boxes: %d×%d boxes, %d² texture | %s", cur.grid, cur.grid, cur.texSize, pickText))
 		}
 	}
 	moved := func() { // The camera changed: picks in flight describe another view.
@@ -263,79 +263,17 @@ func main() {
 		}
 	}
 
-	events := app.EventSource()
-	events.OnMousePress(func(b gpucontext.MouseButton, x, y float64) {
-		leftDown = leftDown || b == gpucontext.MouseButtonLeft
-		rightDown = rightDown || b == gpucontext.MouseButtonRight
-		lastX, lastY, drag = x, y, 0
-	})
-	events.OnMouseRelease(func(b gpucontext.MouseButton, x, y float64) {
-		rightDown = rightDown && b != gpucontext.MouseButtonRight
-		if b != gpucontext.MouseButtonLeft {
-			return
-		}
-		leftDown = false
-		if drag >= 4 || session == nil || surfW == 0 {
-			return
-		}
-		// Events are in logical points; frames in surface pixels.
-		lw, _ := app.Size()
-		scale := float64(surfW) / float64(max(lw, 1))
-		px, py := int(x*scale), int(y*scale)
-		// A nil Color matches the swapchain's view, which changes each frame.
-		s, target := session, nt3d.GPUTarget{Width: surfW, Height: surfH}
-		if pipOn && pip != nil && image.Pt(px, py).In(pipRect) {
-			s, target.Viewport = pip, pipRect
-		}
-		if _, err := s.RequestPick(target, px, py); err != nil {
-			pickText = err.Error()
-			title()
-		}
-	})
-	events.OnMouseMove(func(x, y float64) {
-		if !leftDown && !rightDown {
-			return
-		}
-		dx, dy := x-lastX, y-lastY
-		lastX, lastY = x, y
-		drag += math.Hypot(dx, dy)
-		if drag < 4 {
-			return
-		}
-		if rightDown {
-			lw, lh := app.Size()
-			camera = camera.Pan(float32(dx), float32(dy), lw, lh)
-		} else {
-			camera = camera.Orbit(-dx*.4, dy*.4)
-		}
-		moved()
-	})
-	events.OnScroll(func(_, dy float64) {
-		camera = camera.Zoom(math.Pow(.92, dy))
-		moved()
-	})
-	events.OnKeyPress(func(key gpucontext.Key, _ gpucontext.Modifiers) {
-		switch key {
-		case gpucontext.KeyEscape:
-			app.Quit()
-		case gpucontext.KeyV:
-			pipOn = !pipOn
-			title()
-		case gpucontext.KeyR:
-			wantResize = true
-		}
-	})
-	app.OnUpdate(func(dt float64) { elapsed += dt })
-
-	app.OnDraw(func(dc *gogpu.Context) {
-		if session == nil {
-			provider := app.GPUContextProvider()
-			if provider == nil {
-				return
+	err := nt3dhost.Run(nt3dhost.App{
+		Setup: func(h *nt3dhost.Host) error {
+			host = h
+			var err error
+			if session, err = nt3d.NewGPUSession(h.Device()); err != nil {
+				return err
 			}
-			session = must(nt3d.NewGPUSessionFromProvider(provider))
-			pip = must(nt3d.NewGPUSessionFromProvider(provider))    // The PiP's own session: one viewport each.
-			g = newGPU((*wgpu.Device)(provider.Device().Pointer())) // The window's device, for the example's compute.
+			if pip, err = nt3d.NewGPUSession(h.Device()); err != nil { // The PiP's own session: one viewport each.
+				return err
+			}
+			g = newGPU(h.Device()) // The host's device, for the example's compute.
 			cur = g.newField(sizes[0].grid, sizes[0].tex)
 			scene = nt3d.NewScene()
 			scene.SetEnvironment(nt3d.GradientEnvironment(color.RGBA{30, 40, 70, 255}, color.RGBA{110, 130, 165, 255}, color.RGBA{20, 22, 28, 255}))
@@ -343,100 +281,121 @@ func main() {
 			boxID = must(scene.SetGeometry("boxes", boxes))
 			groundID = must(scene.SetGeometry("ground", ground))
 			title()
-		}
-		// gogpu submitted the last frame's encoder after its OnDraw: report
-		// it, so the picks that frame extracted start their readback.
-		// gogpu has no post-submit hook, so this assumes that submit happened;
-		// had it failed, these picks would decode stale staging bytes.
-		for _, s := range []*nt3d.GPUSession{session, pip} {
-			if err := s.MarkSubmitted(); err != nil {
-				log.Printf("MarkSubmitted: %v", err)
-			}
-		}
-		// A replaced field is released once each session has encoded a
-		// frame without it, and that frame was submitted: the Encode
-		// released nt3d's bind groups over it. A session that sat frames
-		// out (the PiP while hidden) holds its last field until it draws
-		// again, so the field waits for it.
-		var free []*field
-		free, retired = unheld(retired, mainHeld, pipHeld)
-		for _, f := range free {
-			f.release()
-		}
-		// Picks are polled, never waited on.
-		for _, s := range []*nt3d.GPUSession{session, pip} {
-			for _, h := range s.PollPick() {
-				switch {
-				case h.Stale: // Of another view or grid: its datum may name another cell.
-					pickText = "pick stale (view changed); click again"
-				case h.Hit && h.Name == "boxes":
-					selected = uint32(h.Datum) // A GPU box's datum is its record's bits.
-					n := cur.grid
-					pickText = fmt.Sprintf("box datum %d (cell %d,%d), depth %.3f", h.Datum, h.Datum%n, h.Datum/n, h.Depth)
-				case h.Hit:
-					pickText = fmt.Sprintf("%s at (%.2f, %.2f)", h.Name, h.Position.X, h.Position.Y)
-				default:
-					selected, pickText = ^uint32(0), "nothing there"
+			return nil
+		},
+		// The host has submitted the frame's encoder: report it, so the
+		// picks that frame extracted start their readback.
+		Submitted: func() {
+			for _, s := range []*nt3d.GPUSession{session, pip} {
+				if err := s.MarkSubmitted(); err != nil {
+					log.Printf("MarkSubmitted: %v", err)
 				}
+			}
+		},
+		Gesture: func(gs nt3dhost.Gesture) {
+			switch gs.Type {
+			case nt3dgesture.Drag:
+				camera = camera.Orbit(-gs.DX*.4, gs.DY*.4)
+				moved()
+			case nt3dgesture.Pinch:
+				camera = camera.Zoom(1 / gs.Scale)
+				moved()
+			case nt3dgesture.LongPress:
+				wantResize = true
+			case nt3dgesture.Tap:
+				if session == nil || surfW == 0 {
+					return
+				}
+				// The gesture carries the target pixel under it. A nil Color
+				// matches the target's view, which changes each frame.
+				s, target := session, nt3d.GPUTarget{Width: surfW, Height: surfH}
+				if image.Pt(gs.PX, gs.PY).In(pipRect) {
+					s, target.Viewport = pip, pipRect
+				}
+				if _, err := s.RequestPick(target, gs.PX, gs.PY); err != nil {
+					pickText = err.Error()
+					title()
+				}
+			}
+		},
+		Frame: func(f *nt3dhost.Frame) error {
+			elapsed += f.Step
+			// A replaced field is released once each session has encoded a
+			// frame without it, and that frame was submitted: the Encode
+			// released nt3d's bind groups over it. A session that sat frames
+			// out (the PiP while too small to draw) holds its last field
+			// until it draws again, so the field waits for it.
+			var free []*field
+			free, retired = unheld(retired, mainHeld, pipHeld)
+			for _, f := range free {
+				f.release()
+			}
+			// Picks are polled, never waited on.
+			for _, s := range []*nt3d.GPUSession{session, pip} {
+				for _, h := range s.PollPick() {
+					switch {
+					case h.Stale: // Of another view or grid: its datum may name another cell.
+						pickText = "pick stale (view changed); tap again"
+					case h.Hit && h.Name == "boxes":
+						selected = uint32(h.Datum) // A GPU box's datum is its record's bits.
+						n := cur.grid
+						pickText = fmt.Sprintf("box datum %d (cell %d,%d), depth %.3f", h.Datum, h.Datum%n, h.Datum/n, h.Depth)
+					case h.Hit:
+						pickText = fmt.Sprintf("%s at (%.2f, %.2f)", h.Name, h.Position.X, h.Position.Y)
+					default:
+						selected, pickText = ^uint32(0), "nothing there"
+					}
+					title()
+				}
+			}
+			if wantResize {
+				// The frame in flight holds the old buffers and view; nt3d
+				// reads the new ones from the next Encode.
+				wantResize = false
+				sizeIndex = (sizeIndex + 1) % len(sizes)
+				next := g.newField(sizes[sizeIndex].grid, sizes[sizeIndex].tex)
+				boxes, ground := geometries(next)
+				must(0, errors.Join(scene.SetNodeGeometry(boxID, boxes), scene.SetNodeGeometry(groundID, ground)))
+				retired, cur, selected = append(retired, cur), next, ^uint32(0)
+				moved() // Picks in flight name the old boxes.
 				title()
 			}
-		}
-		if wantResize {
-			// The frame in flight holds the old buffers and view; nt3d
-			// reads the new ones from the next Encode.
-			wantResize = false
-			sizeIndex = (sizeIndex + 1) % len(sizes)
-			next := g.newField(sizes[sizeIndex].grid, sizes[sizeIndex].tex)
-			boxes, ground := geometries(next)
-			must(0, errors.Join(scene.SetNodeGeometry(boxID, boxes), scene.SetNodeGeometry(groundID, ground)))
-			retired, cur, selected = append(retired, cur), next, ^uint32(0)
-			moved() // Picks in flight name the old boxes.
-			title()
-		}
 
-		w, h := dc.SurfaceSize()
-		if w == 0 || h == 0 {
-			return
-		}
-		surfW, surfH = int(w), int(h)
-		enc := dc.CommandEncoder()
-		if enc == nil {
-			return
-		}
-		if err := g.compute(enc, cur, elapsed, selected); err != nil {
-			log.Printf("compute: %v", err)
-			return
-		}
-		f, err := scene.Frame(camera, surfW, surfH)
-		if err != nil {
-			log.Printf("frame: %v", err)
-			return
-		}
-		if err := session.Encode(f, enc, nt3d.GPUTarget{Color: dc.SurfaceView(), Format: dc.Format(), Width: surfW, Height: surfH}); err != nil {
-			log.Printf("encode: %v", err)
-			return
-		}
-		mainHeld = cur
-		if pipOn && surfW >= 320 && surfH >= 240 {
-			pw, ph := surfW/3, surfH/3
-			pipRect = image.Rect(surfW-pw-16, 16, surfW-16, 16+ph)
-			top := camera
-			top.Elevation, top.Distance = 85, camera.Distance*1.2
-			if pf, err := scene.Frame(top, pw, ph); err == nil {
-				if err := pip.Encode(pf, enc, nt3d.GPUTarget{Color: dc.SurfaceView(), Format: dc.Format(), Width: surfW, Height: surfH, Viewport: pipRect}); err != nil {
-					log.Printf("PiP encode: %v", err)
-				} else {
-					pipHeld = cur
+			surfW, surfH = f.Size.Width, f.Size.Height
+			// The app's own passes first, into the frame's encoder, then
+			// nt3d's, which read what they wrote.
+			if err := g.compute(f.Encoder, cur, elapsed.Seconds(), selected); err != nil {
+				return fmt.Errorf("compute: %w", err)
+			}
+			frame, err := scene.Frame(camera, surfW, surfH)
+			if err != nil {
+				return fmt.Errorf("frame: %w", err)
+			}
+			if err := session.Encode(frame, f.Encoder, nt3d.GPUTarget{Color: f.Target, Format: f.Format, Width: surfW, Height: surfH}); err != nil {
+				return fmt.Errorf("encode: %w", err)
+			}
+			mainHeld = cur
+			pipRect = image.Rectangle{}
+			if surfW >= 320 && surfH >= 240 {
+				pw, ph := surfW/3, surfH/3
+				pipRect = image.Rect(surfW-pw-16, 16, surfW-16, 16+ph)
+				top := camera
+				top.Elevation, top.Distance = 85, camera.Distance*1.2
+				if pf, err := scene.Frame(top, pw, ph); err == nil {
+					if err := pip.Encode(pf, f.Encoder, nt3d.GPUTarget{Color: f.Target, Format: f.Format, Width: surfW, Height: surfH, Viewport: pipRect}); err != nil {
+						log.Printf("PiP encode: %v", err)
+					} else {
+						pipHeld = cur
+					}
 				}
 			}
-		}
-		dc.MarkPreserveContent()
-		if frames++; *maxFrames > 0 && frames >= *maxFrames {
-			app.Quit()
-		}
-	})
+			if frames++; *maxFrames > 0 && frames >= *maxFrames {
+				host.Stop()
+			}
+			return nil
+		},
+	}, nt3dhost.Options{Title: "nt3d GPU boxes", Width: *width, Height: *height})
 
-	err := app.Run()
 	// The sessions first, whose bind groups name the buffers and views.
 	for _, s := range []*nt3d.GPUSession{pip, session} {
 		if s != nil {

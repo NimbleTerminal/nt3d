@@ -34,7 +34,7 @@ err := nt3dhost.Run(nt3dhost.App{
 }, nt3dhost.Options{})
 ```
 
-`examples/canvas` is this, complete: `task canvas` runs it in a window, `task build-canvas-web` builds it for a page, and [On a phone](../development/#on-a-phone) says how to get it onto one.
+`examples/gpuboxes` goes further, in a window (`task gpuboxes`) and in a page (`task build-gpuboxes-web`): its own compute passes write boxes and a texture into the frame's encoder ahead of nt3d's passes, which draw and sample them in place, and a tap picks on the GPU with the gesture's target pixel. `examples/canvas` is the least there can be, complete: `task canvas` runs it in a window, `task build-canvas-web` builds it for a page, and [On a phone](../development/#on-a-phone) says how to get it onto one.
 
 ## What the app is given
 

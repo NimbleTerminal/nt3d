@@ -56,6 +56,7 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 - `nimbleterminal.dev/nt3d/host/gesture` recognizes taps, long presses, drags and pinches from pointer events, in plain Go, with the mouse making the same gestures; it allocates nothing once made and has a fuzz target.
 - `Clock` and `Meter` give steps an app can move by and running frame-time figures (median, 95th percentile, worst, the display's period, missed slots) at any display rate.
 - Natively it runs on the GoGPU window library, where the render scale and pixel budget change nothing and the device has the default limits.
+- `examples/gpuboxes` now runs on the host, in a window as before and in a page (`task build-gpuboxes-web`): its compute passes and nt3d's share the frame's encoder there too, and a tap picks on the GPU. Its keys are gone with the window library's events: a long press takes the place of `R`, and the picture-in-picture view is always shown.
 
 ### On a phone
 

@@ -137,9 +137,11 @@ move to Done with their commit; git history has the details.
 
 - [ ] **The host (`nt3d/host`): what is left.** A splat test app through it,
   with the phone's numbers at 100 thousand to 2 million splats and its
-  memory ceiling; `examples/gpuboxes`, cut down, in a page, and whether
-  `gogpu/wgpu`'s browser backend lets a host reach the page's own device,
-  queue and texture objects (a video frame as a texture needs them); a
+  memory ceiling; a way to the page's own device, queue and texture
+  objects, which `gogpu/wgpu`'s browser backend keeps to itself (its
+  `HAL()` reports only that the backend is the browser's), and without
+  which a video frame cannot be copied into a texture
+  (`GPUQueue.copyExternalImageToTexture`); a
   home-screen manifest; the render scale natively, which needs the host to
   draw into a texture of its own; a TinyGo build in `task ci`; and its
   first tag, `host/v0.1.0`.

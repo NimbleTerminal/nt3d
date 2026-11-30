@@ -69,6 +69,7 @@ tasks:
       - go -C examples/demos vet -mod=readonly ./...
       - go -C examples/gogpu vet -mod=readonly ./...
       - go -C examples/gpuboxes vet -mod=readonly ./...
+      - GOOS=js GOARCH=wasm go -C examples/gpuboxes vet -mod=readonly ./...
       - go -C examples/canvas vet -mod=readonly ./...
       - go -C host vet -mod=readonly ./...
       - GOOS=js GOARCH=wasm go -C host vet -mod=readonly ./...
@@ -354,7 +355,7 @@ tasks:
       - go -C examples/gpuboxes build -mod=readonly -o ../../bin/nt3d-gpuboxes .
 
   gpuboxes:
-    desc: Run the GoGPU window example of GPU boxes, an external texture and GPU picking (examples/gpuboxes)
+    desc: Run the example of GPU boxes, an external texture and GPU picking in a native window (examples/gpuboxes)
     deps: [build:gpuboxes]
     cmds:
       - bin/nt3d-gpuboxes {{.CLI_ARGS}}
@@ -381,6 +382,18 @@ tasks:
       - go -C examples/canvas build -mod=readonly -o ../../dist/canvas/app.wasm .
       - cp examples/canvas/web/index.html examples/canvas/web/canvas.js dist/canvas/
       - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/canvas/wasm_exec.js
+
+  build-gpuboxes-web:
+    desc: Build examples/gpuboxes for the browser into dist/gpuboxes, its compute passes and nt3d's in the host's frame
+    env:
+      GOOS: js
+      GOARCH: wasm
+      CGO_ENABLED: '0'
+    cmds:
+      - mkdir -p dist/gpuboxes
+      - go -C examples/gpuboxes build -mod=readonly -o ../../dist/gpuboxes/app.wasm .
+      - cp examples/gpuboxes/web/index.html dist/gpuboxes/
+      - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/gpuboxes/wasm_exec.js
 
   build-canvas-tinygo:
     desc: Build examples/canvas for the browser with TinyGo and its Boehm collector into dist/canvas-tiny (needs tinygo; not part of ci)
