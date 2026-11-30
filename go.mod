@@ -15,7 +15,7 @@ require (
 	github.com/rivo/uniseg v0.4.7
 	golang.org/x/image v0.48.0
 	nimbleterminal.dev/ntcanvas v0.2.0
-	nimbleterminal.dev/ntgpuimage v0.6.1-0.20261130050527-2f4a47e05df9
+	nimbleterminal.dev/ntgpuimage v0.6.1-0.20261130053512-9a9455b2ce00
 	nimbleterminal.dev/ntpicture v0.2.0
 )
 
@@ -38,6 +38,4 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 )
 
-replace github.com/gogpu/naga => github.com/neomantra/naga v0.0.0-20261129190434-4d541ee4fc51
-
-replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261130033724-7106b541f68b
+replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261130033321-a5928139318c
