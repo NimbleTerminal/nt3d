@@ -364,6 +364,9 @@ func (h *Host) close() {
 	}
 }
 
+// SetTitle names the page.
+func (h *Host) SetTitle(title string) { js.Global().Get("document").Set("title", title) }
+
 // show writes a failure over the page: on a phone nobody can open a
 // console to find out why the canvas is blank.
 func (h *Host) show(text string) {
