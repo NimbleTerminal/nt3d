@@ -87,12 +87,8 @@ func (g *gpuRenderer) shadowPipeline(dev *wgpu.Device, layout *wgpu.PipelineLayo
 	return dev.CreateRenderPipeline(d)
 }
 func (g *gpuRenderer) setupShadowPipelines(dev *wgpu.Device) (err error) {
-	for i, vertex := range []string{"vs_shadow_mesh", "vs_shadow_box"} {
-		g.shadowPipelines[i], err = g.shadowPipeline(dev, g.layout, vertex, "")
-		if err != nil {
-			return
-		}
-	}
+	// The mesh and box shadow pipelines are made when a shadow pass first
+	// draws with them (shadowScenePipeline).
 	return g.clearNoShadow(dev)
 }
 
@@ -177,14 +173,14 @@ func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face
 					}
 				}
 			} else if b := d.geom.batches[slotMesh]; b.count > 0 {
-				pass.SetPipeline(g.shadowPipelines[0])
+				pass.SetPipeline(g.shadowScenePipeline(0))
 				pass.SetBindGroup(1, g.noShadow.bind, nil)
 				pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: uint32(face) << 28})
 			}
 		}
 		if b := d.geom.batches[slotBox]; b.count > 0 {
-			pass.SetPipeline(g.shadowPipelines[1])
+			pass.SetPipeline(g.shadowScenePipeline(1))
 			pass.SetBindGroup(1, g.noShadow.bind, nil)
 			pass.SetBindGroup(0, d.set.binds[slotBox], nil)
 			pass.Draw(gputypes.DrawArgs{VertexCount: 36, InstanceCount: b.count, FirstVertex: uint32(face) << 28})

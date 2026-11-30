@@ -22,6 +22,7 @@ fragment (see [Fixed](#fixed)).
 | External textures | `NewExternalTexture`, `Texture.SetExternalView` | A session samples a host's texture view in place of uploaded pixels |
 | GPU boxes | `Geometry.GPUBoxes` | Boxes drawn from a host's record buffer and count, clamped on the GPU |
 | GPU picking | `GPUSession.RequestPick`, `PollPick` | What a frame shows at a pixel, asked and answered without waiting |
+| Warming up | `GPUSession.Warm` | Compiles and uploads what a frame needs at a time the host chooses |
 | An example | `task gpuboxes` | The three together in a window, with a picture-in-picture view |
 | Splats across clouds | both renderers | Overlapping Gaussian clouds blended in depth order, splat by splat |
 | Tile retries | `nt3d/tiles3d/scene` | `Options.MaxRetries`, `Options.RetryDelay`, `Stats.Failing` |
@@ -41,6 +42,8 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 
 - `examples/gpuboxes` (`task gpuboxes`) shows the three together in a GoGPU window: a compute shader animates a grid of GPU boxes and writes the ground's external texture each frame, clicks pick through `RequestPick` and are polled each frame without waiting, V toggles a picture-in-picture top view drawn by a second session into a sub-viewport, and R replaces the box buffers and the texture at a new size while a frame is in flight. Lifecycle tests cover replacing buffers and views mid-flight, `Close` with picks queued, extracted, or mapping, two sessions sharing one view, and resizing. The guide's Host GPU data page (`docs/hugo/content/guide/host-gpu.md`) documents the three for hosts: formats and usages, the indirect-argument and record rules, pick coverage and staleness, and the lifetime rules (one Encode per submission per session; the host owns its views and buffers, and the bind groups over them are released only by the next Encode, after the frame that used them was submitted).
 
+- Warming up (`GPUSession.Warm`) draws a frame into a target of the session's own and discards the picture, so the pipelines the frame draws with are compiled, and its geometry and textures uploaded, before a frame that is shown needs them. What is made depends on what the frame holds and its look, not its size; the format given is the one later frames resolve into (zero is `RGBA8Unorm`). See [Warming up](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/#warming-up).
+
 ### WebXR
 
 - WebXR eye cameras preserve full headset projection matrices, including shear and tilted clip planes, for rendering, picking, and sky directions. The browser adapter in `webxr` presents stereo frames through an immersive WebXR session. Each eye's render target fits the frame-area and texture limits while the compositor draws it across the full viewport. Its two WebGPU views share uploaded scene geometry. A smaller software render is available when the browser cannot supply a GPU adapter.
@@ -50,6 +53,8 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 - `examples/canvas` is the smallest windowed app: one torus drawn by a `GPUSession` into a GoGPU window's surface, natively (`task canvas`) and in a browser (`task build-canvas-web`), where its page fills the viewport, shows what it observes over the canvas, and posts it back to its server. `cmd/nt3d-serve` (`task serve-tls CERT=… KEY=…`) serves a built example over HTTPS, as a phone requires before it offers WebGPU, and appends each report to a file. See [On a phone](https://nimbleterminal.github.io/nt3d/docs/guide/development/#on-a-phone).
 
 ### Changed
+
+- **The GPU renderer makes a pipeline when a frame first draws with it.** A session, and `NewGPURenderer`, used to make all 19 of the scene shader's pipelines up front. A browser compiles every pipeline it is asked for before it shows another frame: measured on an iPhone in Safari, a first visit showed one frame of a single mesh and then nothing for 11.6 s (2.7 s in Chrome on a desktop), and twice the pipelines took 31 s. Now a frame pays only for the kinds of thing it draws, and views of one device share what any of them made. Pictures are unchanged. The first frame to draw a new kind of thing (the first transparent mesh, the first Gaussian cloud) now compiles its pipeline then; `GPUSession.Warm` does it earlier.
 
 - **Gaussian clouds blend splat by splat across clouds.** Every untextured Gaussian cloud of a frame is now keyed as one, so overlapping clouds, such as neighboring tiles of a streamed capture, are blended in depth order where they meet instead of one cloud after the other within each of the 64 depth slices. In the measurement this was judged by, two overlapping tiles 20 to 50 m off were blended up to 0.9 depth units out of order, and up to 12 with one blended draw 10 km behind; they are now within 0.001 and 0.02. Both renderers follow the same plan, and a frame with a single cloud draws the picture it did.
 

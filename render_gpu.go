@@ -462,6 +462,8 @@ type gpuRenderer struct {
 	initErr         error
 	r               *gpuimage.Renderer
 	shader          *wgpu.ShaderModule
+	dev             *wgpu.Device // The device of the frame being encoded, for pipelines made as they are first drawn with.
+	pipelineErr     error        // The first such pipeline that could not be made this frame.
 	bindLayout      *wgpu.BindGroupLayout
 	layout          *wgpu.PipelineLayout
 	uniform         *wgpu.Buffer
@@ -547,6 +549,7 @@ func (g *gpuRenderer) setupDevice(dev *wgpu.Device) (err error) {
 			g.releaseResources()
 		}
 	}()
+	g.dev = dev
 	g.deviceLimit = deviceBinding(dev.Limits())
 	g.sort.deviceLimit = g.deviceLimit
 	g.shader, err = dev.CreateShaderModule(&wgpu.ShaderModuleDescriptor{Label: "nt3d", WGSL: sceneShaderSource()})
@@ -592,12 +595,9 @@ func (g *gpuRenderer) setupDevice(dev *wgpu.Device) (err error) {
 	if err != nil {
 		return err
 	}
-	g.msaaSets[0], err = g.createCorePipelineSet(dev, 1)
-	if err != nil {
-		return err
-	}
+	// The scene's pipelines are made when a frame first draws with them
+	// (render_pipelines.go).
 	g.sampleIdx = 0
-	g.applyPipelineSet(g.msaaSets[0])
 	if g.zeros, err = dev.CreateBuffer(&wgpu.BufferDescriptor{Size: 4 * shHeaderFloats, Usage: wgpu.BufferUsageStorage | wgpu.BufferUsageCopyDst}); err != nil {
 		return err
 	}
@@ -632,6 +632,7 @@ func (g *gpuRenderer) setupView(dev *wgpu.Device, parent *gpuRenderer) (err erro
 			g.releaseResources()
 		}
 	}()
+	g.dev = dev
 	g.deviceLimit = parent.deviceLimit
 	g.sort.deviceLimit = g.deviceLimit
 	g.uniform, err = dev.CreateBuffer(&wgpu.BufferDescriptor{Size: uniformSize, Usage: wgpu.BufferUsageUniform | wgpu.BufferUsageCopyDst})
@@ -754,7 +755,13 @@ func (g *gpuRenderer) Render(f Frame) (image.Image, error) {
 
 func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f Frame, target GPUTarget) (err error) {
 	g.releaseAOPrepassBinds()
+	g.dev = dev
 	defer func() {
+		// A pipeline a draw could not make: the draw was skipped.
+		if err == nil {
+			err = g.pipelineErr
+		}
+		g.pipelineErr = nil
 		if err != nil {
 			for _, node := range g.geometries {
 				if node.skin != nil {
@@ -1084,7 +1091,7 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 				}
 				for _, d := range g.draws {
 					if d.geom.batches[slotDrop].count > 0 {
-						g.setScenePipeline(pass, g.dropPipeline)
+						g.setScenePipeline(pass, g.dropScenePipeline())
 						pass.SetBindGroup(0, d.set.binds[slotDrop], nil)
 						pass.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: d.count})
 					}
@@ -1114,7 +1121,7 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 								g.drawTextured(pass, f, d)
 							}
 						} else if b := d.geom.batches[slotMesh]; b.count > 0 {
-							g.setScenePipeline(pass, g.pipelines[slotMesh])
+							g.setScenePipeline(pass, g.slotPipeline(slotMesh))
 							pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 							pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count})
 						}
@@ -1210,9 +1217,11 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 					case i == slotPoint && geom.PointStyle.Texture != nil:
 						g.drawSprite(pass, f, d)
 					case i == slotMesh:
-						pipe := g.pipelines[slotMesh]
+						var pipe *wgpu.RenderPipeline
 						if holdout(geom) {
-							pipe = g.holdoutPipeline
+							pipe = g.holdoutScenePipeline()
+						} else {
+							pipe = g.slotPipeline(slotMesh)
 						}
 						g.setScenePipeline(pass, pipe)
 						pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
@@ -1244,7 +1253,7 @@ func (g *gpuRenderer) drawBlended(pass *wgpu.RenderPassEncoder, f Frame, d gpuDr
 					g.drawTextured(pass, f, d)
 				}
 			} else if b := d.geom.batches[slotMesh]; b.count > 0 {
-				g.setScenePipeline(pass, g.blendPipelines[side])
+				g.setScenePipeline(pass, g.blendPipeline(side))
 				pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count})
 			}
@@ -1258,7 +1267,7 @@ func (g *gpuRenderer) drawBlended(pass *wgpu.RenderPassEncoder, f Frame, d gpuDr
 			g.drawSprite(pass, f, d)
 			return
 		}
-		g.setScenePipeline(pass, g.pointBlends[1][geom.PointStyle.Shape])
+		g.setScenePipeline(pass, g.pointBlendPipeline(1, int(geom.PointStyle.Shape)))
 		pass.SetBindGroup(0, d.set.binds[slotPoint], noRunOffset)
 		pass.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: d.geom.batches[slotPoint].count})
 	}
@@ -1287,7 +1296,7 @@ func (g *gpuRenderer) resolveSortedRuns(f Frame) {
 			// The clouds of the shared slot are drawn as one, from their
 			// resolved splats, by the slot they share; the rest have no run.
 			if slot == g.plan.shared && g.sort.splatBind != nil {
-				run.pipeline, run.bind = g.pointBlends[0][resolvedSplats], g.sort.splatBind
+				run.pipeline, run.bind = g.pointBlendPipeline(0, resolvedSplats), g.sort.splatBind
 			}
 		} else if d.geom.batches[slotPoint].count > 0 {
 			style := f.Draws[d.index].Geometry.PointStyle
@@ -1295,7 +1304,7 @@ func (g *gpuRenderer) resolveSortedRuns(f Frame) {
 				run.pipeline = g.spritePipelines[style.Blend]
 				run.texture = g.spriteBind(textureKey{src: style.Texture, aniso: f.anisotropy()})
 			} else {
-				run.pipeline = g.pointBlends[0][style.Shape]
+				run.pipeline = g.pointBlendPipeline(0, int(style.Shape))
 			}
 		}
 		g.sortedRuns = append(g.sortedRuns, run)
@@ -1364,77 +1373,13 @@ func (g *gpuRenderer) applyPipelineSet(ps scenePipelineSet) {
 	g.environmentPipeline = ps.environmentPipeline
 }
 
-func (g *gpuRenderer) createCorePipelineSet(dev *wgpu.Device, samples int) (ps scenePipelineSet, err error) {
-	defer func() {
-		if err != nil {
-			ps.release()
-		}
-	}()
-	ms := multisampleState(samples)
-	for i, entry := range slotEntryPoints {
-		primitive := gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeBack}
-		if i == slotPoint || i == slotLine || i >= slotUI {
-			primitive.CullMode = gputypes.CullModeNone
-		}
-		fragment := "fs_main"
-		if i == slotUI {
-			fragment = "fs_overlay" // Overlays: no highlight or fog.
-		}
-		layout := g.layout
-		if i == slotPoint {
-			layout = g.pointLayout
-		}
-		ps.pipelines[i], err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{Label: entry, Layout: layout, Vertex: wgpu.VertexState{Module: g.shader, EntryPoint: entry}, Primitive: primitive, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: ms, Fragment: &wgpu.FragmentState{Module: g.shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}}})
-		if err != nil {
-			return ps, err
-		}
-	}
-	if ps.holdoutPipeline, err = holdoutPipelineMS(dev, g.layout, g.shader, ms); err != nil {
-		return ps, err
-	}
-	for i, entry := range []string{"vs_mesh_back", "vs_mesh"} {
-		if ps.blendPipelines[i], err = blendPipelineMS(dev, g.layout, g.shader, entry, "fs_main", i, ms); err != nil {
-			return ps, err
-		}
-	}
-	for blend, vertex := range [2]string{"vs_point_sorted", "vs_point"} {
-		for shape, fragment := range [2][3]string{{"fs_point_alpha", "fs_point_alpha_soft", "fs_gaussian"}, {"fs_point_add", "fs_point_add_soft", "fs_gaussian"}}[blend] {
-			if blend == 1 && shape == int(GaussianPoint) {
-				continue
-			} // Gaussians require alpha blending.
-			entry := vertex
-			if shape == int(GaussianPoint) {
-				entry = "vs_gaussian"
-			}
-			if ps.pointBlends[blend][shape], err = pointPipelineMS(dev, g.pointLayout, g.shader, entry, fragment, blend == 1, ms); err != nil {
-				return ps, err
-			}
-		}
-	}
-	if ps.pointBlends[0][resolvedSplats], err = pointPipelineMS(dev, g.pointLayout, g.shader, "vs_gaussian_resolved", "fs_gaussian", false, ms); err != nil {
-		return ps, err
-	}
-	if ps.dropPipeline, err = pointPipelineMS(dev, g.layout, g.shader, "vs_drop", "fs_point_alpha_soft", false, ms); err != nil {
-		return ps, err
-	}
-	return ps, nil
-}
-
 func (g *gpuRenderer) activateSampleCount(dev *wgpu.Device, msaa bool) error {
 	g.msaaSets[g.sampleIdx] = g.currentPipelineSet()
-	idx, samples := 0, 1
+	idx := 0
 	if msaa {
-		idx, samples = 1, 4
+		idx = 1
 	}
 	g.shared.mu.Lock()
-	if g.shared.msaaSets[idx].pipelines[slotPoint] == nil {
-		ps, err := g.createCorePipelineSet(dev, samples)
-		if err != nil {
-			g.shared.mu.Unlock()
-			return err
-		}
-		g.shared.msaaSets[idx] = ps
-	}
 	g.msaaSets[idx] = g.shared.msaaSets[idx]
 	g.shared.mu.Unlock()
 	g.sampleIdx = idx
@@ -1635,7 +1580,7 @@ func (g *gpuRenderer) drawBatch(pass *wgpu.RenderPassEncoder, kind int, b gpuBat
 	if b.count == 0 {
 		return
 	}
-	g.setScenePipeline(pass, g.pipelines[kind])
+	g.setScenePipeline(pass, g.slotPipeline(kind))
 	if kind == slotPoint {
 		pass.SetBindGroup(0, bind, noRunOffset) // Opaque points: the empty run.
 	} else {

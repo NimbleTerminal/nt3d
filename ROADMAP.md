@@ -135,6 +135,14 @@ move to Done with their commit; git history has the details.
 
 ## Housekeeping
 
+- [ ] **Pipelines still compile while the page waits.** Scene pipelines are
+  now made on first use, which cut a cold start in Chrome from 22 pipelines
+  to 4, but each one a frame needs is still compiled before the browser
+  shows another frame (about half a second apiece in iPhone Safari on a
+  first visit). `gogpu/wgpu`'s browser backend has no
+  `createRenderPipelineAsync`; with it, `GPUSession.Warm` could compile
+  without holding frames back. The post, outline, texture and sort
+  pipelines were already made on first use and are untouched.
 - [ ] **Per-view copies of the GPU pipelines are kept in step by hand.**
   Each `gpuRenderer` copies the shared pipelines so it can read them without
   the lock; a field added to one and not the other is caught by nothing.

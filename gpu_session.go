@@ -190,6 +190,73 @@ func (s *GPUSession) Render(f Frame, target GPUTarget) error {
 	return s.picks.submitted()
 }
 
+// Warm draws f into a target of the session's own and throws the picture
+// away, so that everything f needs exists before a frame that is shown needs
+// it: the pipelines it draws with, compiled, and its geometry and textures,
+// uploaded. A session makes each pipeline when a frame first draws with it,
+// and a browser compiles pipelines before it shows another frame, which on a
+// phone takes seconds; Warm spends that time when the host chooses, behind a
+// loading screen say, and not in the first frame or in the frame that first
+// shows a new kind of thing.
+//
+// What is made depends on what f holds and on its Look, not on its size: a
+// small frame of the scene warms as much as a large one. format is the
+// format of the target later frames resolve into (GPUTarget.Format), whose
+// resolve pipeline is made too; zero is RGBA8Unorm. A kind of geometry f
+// does not hold stays unmade until a frame draws it.
+//
+// Warm submits its own command buffer, like Render, and extracts no picks.
+func (s *GPUSession) Warm(f Frame, format gputypes.TextureFormat) error {
+	s.g.mu.Lock()
+	defer s.g.mu.Unlock()
+	if s.g.closed || s.dev == nil {
+		return fmt.Errorf("%w: session closed", ErrGPUUnavailable)
+	}
+	if err := validateFrame(f); err != nil {
+		return err
+	}
+	if format == gputypes.TextureFormatUndefined {
+		format = gputypes.TextureFormatRGBA8Unorm
+	}
+	tex, err := s.dev.CreateTexture(&wgpu.TextureDescriptor{
+		Label:         "nt3d warm",
+		Size:          wgpu.Extent3D{Width: uint32(f.Width), Height: uint32(f.Height), DepthOrArrayLayers: 1},
+		MipLevelCount: 1,
+		SampleCount:   1,
+		Dimension:     gputypes.TextureDimension2D,
+		Format:        format,
+		Usage:         wgpu.TextureUsageRenderAttachment,
+	})
+	if err != nil {
+		return err
+	}
+	defer tex.Release()
+	view, err := s.dev.CreateTextureView(tex, nil)
+	if err != nil {
+		return err
+	}
+	defer view.Release()
+	enc, err := s.dev.CreateCommandEncoder(&wgpu.CommandEncoderDescriptor{Label: "nt3d warm"})
+	if err != nil {
+		return err
+	}
+	if err := s.g.encode(s.dev, enc, f, GPUTarget{Color: view, Format: format, Width: f.Width, Height: f.Height}); err != nil {
+		enc.DiscardEncoding()
+		return err
+	}
+	cmd, err := enc.Finish()
+	if err != nil {
+		return err
+	}
+	if _, err := s.dev.Queue().Submit(cmd); err != nil {
+		cmd.Release()
+		return err
+	}
+	s.dev.Poll(wgpu.PollWait)
+	s.dev.FreeCommandBuffer(cmd)
+	return nil
+}
+
 // Close releases all GPU buffers, textures, bind groups, and pipelines
 // retained by the session. Close is idempotent and does not close the caller's
 // Device.

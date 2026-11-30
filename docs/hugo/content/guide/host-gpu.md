@@ -99,6 +99,21 @@ An `Encode` into a target that does not match a queued pick strands it: a sessio
 
 **Generations.** `SetPickGeneration(gen)` sets the session's pick generation, which a host changes when what a pick means changes (camera, scene, the interpretation of its data). A request records it; the `Encode` that extracts it records it again, and `GPUHit.Generation` reports that extraction generation, which the result describes, whatever the generation is by delivery; a result whose two differ is `Stale`: it describes the later frame, not the one the request was made against. A host that reinterprets data after extraction compares `Generation` with its own.
 
+## Warming up
+
+A session makes each of its pipelines when a frame first draws with it, not when the session is created: a scene of opaque meshes never pays for the pipelines that draw Gaussian splats, transparent meshes or lines. This matters most in a browser, which compiles every pipeline it has been asked for before it shows another frame. On an iPhone that is about half a second a pipeline, and the page shows nothing new meanwhile; the browser keeps what it compiled, so the cost is a first visit's, and comes back when a release changes the shader.
+
+The cost that remains lands in the first frame that draws each kind of thing. `Warm` moves it to a time the host chooses:
+
+```go
+small, _ := scene.Frame(camera, 16, 16)
+err := session.Warm(small, target.Format) // behind a loading screen
+```
+
+`Warm` draws the frame into a target of the session's own and throws the picture away, so everything the frame needs exists afterwards: its pipelines, compiled, and its geometry and textures, uploaded. What is made depends on what the frame holds and on its look (antialiasing, shadows, post-processing), not on its size, so a small frame warms as much as a large one. The format is the one later frames resolve into. A kind of geometry the warmed frame did not hold is made when a frame first draws it; to have no late frame when, say, a transparent panel first appears, warm with a frame of a scene that holds one.
+
+`Warm` submits its own command buffer, as `Render` does, so the rule of [Lifetimes](#lifetimes) applies: submit the encoder of the last `Encode` first.
+
 ## Lifetimes
 
 A session encodes at most one frame per submitted command buffer: the host submits the encoder a frame was recorded into before it calls `Encode`, `Render`, `RenderToImage` or `RenderToImageInto` on that session again (each runs the same encode, which releases the previous frame's resources and rewrites the uniform). Use one session per viewport, as a picture-in-picture inset does with `NewView`, to draw several frames into one encoder.

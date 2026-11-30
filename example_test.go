@@ -479,6 +479,21 @@ func ExampleGPUSession_RequestPick() {
 	}
 }
 
+// A session compiles each pipeline when a frame first draws with it, and a
+// browser compiles before it shows another frame. Warm pays that at a time
+// the host chooses: here, behind a loading screen, with a small frame of the
+// scene about to be shown, so the first frame the viewer sees is not late.
+func ExampleGPUSession_Warm() {
+	small, err := hostScene.Frame(nt3d.DefaultCamera(), 16, 16)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := hostSession.Warm(small, hostTarget.Format); err != nil {
+		log.Fatal(err)
+	}
+	// Later frames of this scene, at any size, find their pipelines made.
+}
+
 // A picker of your own, one that answers in your application's terms,
 // can skip the clouds a pixel cannot reach, as Scene.Pick does: PointsReach
 // tests a draw's bounds, grown by how large its points look and by the
