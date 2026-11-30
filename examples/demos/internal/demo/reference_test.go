@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/pflag"
@@ -83,12 +84,29 @@ func demoSnapshot(t *testing.T, mode string, procedural bool, kind sceneMode, fi
 	os.Args = []string{"demo", "--render-mode", mode, "--snapshot", path}
 	pflag.CommandLine = pflag.NewFlagSet("demo", pflag.ContinueOnError)
 	SampleFiles, snapshotSize = files, [2]int{referenceWidth, referenceHeight}
-	if null, err := os.Open(os.DevNull); err == nil {
-		defer null.Close()
-		os.Stdout, _ = os.OpenFile(os.DevNull, os.O_WRONLY, 0) // The command reports what it wrote.
-	}
-	if err := run(procedural, kind); err != nil {
+	// The snapshot command can recover from a GPU error by drawing in software.
+	// Verify the renderer it actually used before reading or recording the PNG.
+	output, err := os.CreateTemp(t.TempDir(), "snapshot-output")
+	if err != nil {
 		t.Fatal(err)
+	}
+	os.Stdout = output
+	runErr := run(procedural, kind)
+	os.Stdout = stdout
+	if err := output.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	if mode == "gpu" {
+		log, err := os.ReadFile(output.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(string(log), fmt.Sprintf("rendered %s with WebGPU\n", path)) {
+			t.Fatalf("GPU snapshot used an unexpected renderer: %s", log)
+		}
 	}
 	f, err := os.Open(path)
 	if err != nil {
