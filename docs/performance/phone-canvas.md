@@ -100,6 +100,26 @@ The adapter lists 21 features, among them `float16-renderable`,
 `bgra8unorm-storage`, `timestamp-query`, and the ASTC, BC and ETC2
 compressed texture sets. The full list and every limit are in the reports.
 
+## Without the window library
+
+The same example built with `-tags thin` leaves the window library out of
+the browser build: it asks for the device itself, configures the page's
+canvas as a surface, and draws a frame for each one the browser offers.
+
+| | Window library | Thin |
+| --- | --- | --- |
+| WebAssembly, Go 1.26.8 | 7.96 MB (2.14 MB gzip, 1.57 MB Brotli) | 6.70 MB (1.82 MB gzip, 1.34 MB Brotli) |
+| iPhone, frames a second | 60 | 56–60 |
+| iPad, frames a second | 120 | 113–120 |
+| Drawing fewer pixels than the screen has | the canvas is reset to the full size every frame | `?scale=0.5` drew 660×1113 on the iPhone and 1194×702 on the iPad, scaled up by the browser |
+| Device limits | the defaults | `?limits` asks for all the adapter offers: granted on the iPhone (16384 texture, 44 storage buffers per stage, 1 GB buffers), and accepted on the iPad, whose adapter offers the defaults |
+
+Built with Go 1.27.4 the same two binaries are 9.37 MB and 8.11 MB.
+
+Most loads on both devices, in both builds, and in desktop Chrome show one
+wait of 100 to 125 ms between frames some three to eight seconds after
+starting; what causes it was not found here.
+
 ## Touch, and what Safari does with it
 
 The window library forwards pointer events from the canvas. With only
