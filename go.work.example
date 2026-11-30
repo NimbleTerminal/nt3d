@@ -4,6 +4,8 @@ use (
  .
  ./examples/demos
  ./examples/gogpu
+ ./examples/gpuboxes
+ ./examples/canvas
 )
 
 replace nimbleterminal.dev/ntpicture => ../ntpicture

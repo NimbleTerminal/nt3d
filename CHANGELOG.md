@@ -45,6 +45,10 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 
 - WebXR eye cameras preserve full headset projection matrices, including shear and tilted clip planes, for rendering, picking, and sky directions. The browser adapter in `webxr` presents stereo frames through an immersive WebXR session. Each eye's render target fits the frame-area and texture limits while the compositor draws it across the full viewport. Its two WebGPU views share uploaded scene geometry. A smaller software render is available when the browser cannot supply a GPU adapter.
 
+### On a phone
+
+- `examples/canvas` is the smallest windowed app: one torus drawn by a `GPUSession` into a GoGPU window's surface, natively (`task canvas`) and in a browser (`task build-canvas-web`), where its page fills the viewport, shows what it observes over the canvas, and posts it back to its server. `cmd/nt3d-serve` (`task serve-tls CERT=… KEY=…`) serves a built example over HTTPS, as a phone requires before it offers WebGPU, and appends each report to a file. See [On a phone](https://nimbleterminal.github.io/nt3d/docs/guide/development/#on-a-phone).
+
 ### Changed
 
 - **Gaussian clouds blend splat by splat across clouds.** Every untextured Gaussian cloud of a frame is now keyed as one, so overlapping clouds, such as neighboring tiles of a streamed capture, are blended in depth order where they meet instead of one cloud after the other within each of the 64 depth slices. In the measurement this was judged by, two overlapping tiles 20 to 50 m off were blended up to 0.9 depth units out of order, and up to 12 with one blended draw 10 km behind; they are now within 0.001 and 0.02. Both renderers follow the same plan, and a frame with a single cloud draws the picture it did.

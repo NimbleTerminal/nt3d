@@ -27,6 +27,7 @@ The library is one module. The demos in `examples/demos` are a second module, so
 | `task test-gpu` | the GPU tests, which need a real WebGPU adapter and fail without one |
 | `task fuzz-smoke` | run every decoder, math, and geometry fuzz target briefly on one CPU |
 | `task build-web`, `task serve` | build the browser gallery, and serve it at http://localhost:8768 |
+| `task build-canvas-web`, `task serve-tls` | build the smallest windowed example for the browser, and serve it over HTTPS to a phone (see [On a phone](#on-a-phone)) |
 | `task terrain`, `task fur`, … | run a [demo](../demos/) |
 | `task gogpu` | run the native desktop WebGPU window viewer (`examples/gogpu`) |
 | `task models-generate` | regenerate the sample models the models demo embeds |
@@ -34,6 +35,19 @@ The library is one module. The demos in `examples/demos` are a second module, so
 | `task docs:hugo:serve` | serve this guide while editing it |
 
 GPU tests check, among other things, that changing one node uploads only that node, that buffers survive other nodes coming and going, and that old frames replay to identical pixels. The GPU path is tested on Metal; ntgpuimage itself has been checked on Vulkan, but these demos haven't. CI compiles the WebAssembly build.
+
+## On a phone
+
+A phone offers a page WebGPU only over HTTPS, and has no console to read when something fails. `examples/canvas` is the smallest windowed app there is (one torus, drawn by a `GPUSession` into a GoGPU window's surface), with a page that fills the viewport, shows what it observes over the canvas, and posts it back to the server:
+
+```sh
+task build-canvas-web                         # dist/canvas: app.wasm and its page
+task serve-tls CERT=cert.pem KEY=key.pem      # https://<this machine>:8443/
+```
+
+`serve-tls` needs a certificate and key the phone trusts, for the name or address the phone will open; it prints the addresses it answers at. Open one on the phone. The page sends a report once the first frame is drawn, again after ten and sixty seconds, whenever something fails, and when **Send report** is pressed. Each report is appended to `dist/reports.jsonl` as one line of JSON: the adapter's limits and features, the limits of the device the app was given, the size and load time of the WebAssembly, the time to the first frame, frame rates and frame times, whether the picture is blank, the pointer events that reached the canvas, and every error, including shader messages and a lost device.
+
+`DIR`, `ADDR` and `REPORT` change what is served, where, and the report file. Any page can use the channel: `POST` one JSON value of up to 1 MB to `/report`. The server behind the task is `cmd/nt3d-serve`, which serves plain HTTP when given no certificate; that is enough for a browser on the same machine. `task canvas` runs the same app in a native window.
 
 ## Recording the demos
 

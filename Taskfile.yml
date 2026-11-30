@@ -8,7 +8,7 @@ vars:
   # Every demo: a command in examples/demos/cmd, built to bin/nt3d-NAME.
   DEMOS: terrain procedural dynamic shapes meshes models large fur mipmaps forest lights particles gaussians animation animate characters cloud aabb water toon campath room tiles
   # Every tool: a command in cmd/nt3d-NAME, built to bin/nt3d-NAME.
-  TOOLS: palette
+  TOOLS: palette serve
   # Every fuzz target, as package:Function; fuzz-smoke runs each briefly, and
   # the NimbleTerminal fuzzing fleet (fuzz.nimbleterminal.com) runs them continuously.
   FUZZ_TARGETS: .:FuzzCamera .:FuzzClipLine .:FuzzNewHDREnvironment .:FuzzNewHDRLightMap .:FuzzSceneFrame .:FuzzSceneAssetLOD cam/spec:FuzzParse aabbtree:FuzzTreeOperations collide:FuzzRayCast collide:FuzzMoveCapsule geo:FuzzGeodetic geo:FuzzRegionBox tiles3d:FuzzParseTileset tiles3d:FuzzParseSubtree tiles3d:FuzzUnwrapB3DM tiles3d:FuzzResolve tiles3d/scene:FuzzStream sh:FuzzRotateEvaluate mesh:FuzzDecodeSTL mesh:FuzzDecodeOBJ mesh:FuzzDecodePLY mesh:FuzzDecode3MF mesh:FuzzDecodeConf mesh:FuzzTriangulate mesh/gltf:FuzzDecode mesh/gltf:FuzzDecodeKTX2 mesh/gltf:FuzzDecodeMeshopt mesh/sog:FuzzDecode mesh/spz:FuzzDecode
@@ -62,16 +62,20 @@ tasks:
       - go -C examples/demos vet -mod=readonly ./...
       - go -C examples/gogpu vet -mod=readonly ./...
       - go -C examples/gpuboxes vet -mod=readonly ./...
+      - go -C examples/canvas vet -mod=readonly ./...
+      - GOOS=js GOARCH=wasm go -C examples/canvas vet -mod=readonly ./...
       - go vet -mod=readonly -tags webgpu ./...
       - go -C examples/demos vet -mod=readonly -tags webgpu ./...
       - go -C examples/gogpu vet -mod=readonly -tags webgpu ./...
       - go -C examples/gpuboxes vet -mod=readonly -tags webgpu ./...
+      - go -C examples/canvas vet -mod=readonly -tags webgpu ./...
   build:
     desc: Build the library, every tool, and every demo; Go's cache rebuilds only what changed
     deps:
       - build:lib
       - build:gogpu
       - build:gpuboxes
+      - build:canvas
       - for: {var: TOOLS}
         task: build:tool
         vars: {NAME: '{{.ITEM}}'}
@@ -269,6 +273,7 @@ tasks:
       - task: vet
       - task: build
       - task: build-web
+      - task: build-canvas-web
 
   animation:
     desc: Play a generated glTF with joints, morphs, and transform tracks
@@ -344,6 +349,40 @@ tasks:
     deps: [build:gpuboxes]
     cmds:
       - bin/nt3d-gpuboxes {{.CLI_ARGS}}
+
+  build:canvas:
+    internal: true
+    cmds:
+      - go -C examples/canvas build -mod=readonly -o ../../bin/nt3d-canvas .
+
+  canvas:
+    desc: Run the smallest windowed example, one torus in a GoGPU window (examples/canvas)
+    deps: [build:canvas]
+    cmds:
+      - bin/nt3d-canvas {{.CLI_ARGS}}
+
+  build-canvas-web:
+    desc: Build examples/canvas for the browser into dist/canvas, a page that fills the viewport and reports what it observes
+    env:
+      GOOS: js
+      GOARCH: wasm
+      CGO_ENABLED: '0'
+    cmds:
+      - mkdir -p dist/canvas
+      - go -C examples/canvas build -mod=readonly -o ../../dist/canvas/app.wasm .
+      - cp examples/canvas/web/index.html examples/canvas/web/canvas.js dist/canvas/
+      - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/canvas/wasm_exec.js
+
+  serve-tls:
+    desc: "Serve a built browser example over HTTPS and record what its page reports: task serve-tls CERT=cert.pem KEY=key.pem [DIR=dist/canvas] [ADDR=:8443] [REPORT=dist/reports.jsonl]"
+    deps: [{task: build:tool, vars: {NAME: serve}}]
+    requires: {vars: [CERT, KEY]}
+    vars:
+      DIR: '{{.DIR | default "dist/canvas"}}'
+      ADDR: '{{.ADDR | default ":8443"}}'
+      REPORT: '{{.REPORT | default "dist/reports.jsonl"}}'
+    cmds:
+      - bin/nt3d-serve -dir {{.DIR}} -addr {{.ADDR}} -cert {{.CERT}} -key {{.KEY}} -report {{.REPORT}}
 
   room:
     desc: Compare authored local reflections and HDR irradiance lightmaps
