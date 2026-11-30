@@ -1,0 +1,108 @@
+---
+title: "A window or a page"
+weight: 78
+---
+
+# A window or a page
+
+`nimbleterminal.dev/nt3d/host` is what an app drawing with a [`GPUSession`](../rendering/#host-owned-gpu-targets-gpusession) needs around it: a target sized to the display, a frame loop with a steady clock, gestures, and failures a person can read. The same app runs full screen in a page, on a phone above all, and in a native window on a desk, without a line of difference between them.
+
+It is a module of its own, so the engine links no window library, and it does not import the engine: the host hands the app a device, and the app makes its own session on it.
+
+```go
+var session *nt3d.GPUSession
+err := nt3dhost.Run(nt3dhost.App{
+	Setup: func(h *nt3dhost.Host) (err error) {
+		session, err = nt3d.NewGPUSession(h.Device())
+		return err
+	},
+	Frame: func(f *nt3dhost.Frame) error {
+		camera.Azimuth += f.Step.Seconds() * 30
+		frame, err := scene.Frame(camera, f.Size.Width, f.Size.Height)
+		if err != nil {
+			return err
+		}
+		return session.Encode(frame, f.Encoder, nt3d.GPUTarget{
+			Color: f.Target, Format: f.Format, Width: f.Size.Width, Height: f.Size.Height,
+		})
+	},
+	Gesture: func(g nt3dhost.Gesture) {
+		if g.Type == nt3dgesture.Pinch {
+			camera.Distance /= g.Scale
+		}
+	},
+}, nt3dhost.Options{})
+```
+
+`examples/canvas` is this, complete: `task canvas` runs it in a window, `task build-canvas-web` builds it for a page, and [On a phone](../development/#on-a-phone) says how to get it onto one.
+
+## What the app is given
+
+Every function of `App` is optional, and all are called on one goroutine.
+
+| | When | For |
+| --- | --- | --- |
+| `Setup(h)` | once, when the device exists | making what lasts: the session, on `h.Device()` |
+| `Frame(f)` | once for each frame the display offers while the app is shown | recording the frame into `f.Encoder`, drawing into `f.Target` |
+| `Submitted()` | after the host has submitted that encoder | what must follow a submit, `GPUSession.MarkSubmitted` among it |
+| `Gesture(g)` | for each gesture recognized | input |
+| `Event(e)` | when the host changes | `Resized`, `Hidden`, `Shown`, `DeviceLost` |
+
+A `Frame` carries the time to move by (`Step`), the target view with its format and size in pixels, the scale from CSS pixels to target pixels, the safe-area insets, and the frame's command encoder. The app's own compute and render passes go into that encoder beside nt3d's, in the order recorded, so a texture a compute pass writes can be [sampled in the same frame](../host-gpu/#external-textures).
+
+`Step` is the time since the frame before, never more than `Options.MaxStep` (100 ms unless set), and zero for the first frame and for the first after the app was hidden: a late frame slows motion for a moment, and time away is not handed to the app.
+
+## Sizing
+
+In a page the canvas fills the viewport, through Safari's toolbars showing and hiding and through rotation, and its target has every pixel the display has unless told otherwise. A phone has three pixels to a CSS pixel, some three million upright, which is more than a heavy scene can fill at 60 frames a second, so two settings draw fewer and let the browser scale the picture up:
+
+- `Options.RenderScale`, or `Host.SetRenderScale` while running, draws that fraction of the pixels each way: 0.5 draws a quarter of them.
+- `Options.PixelBudget`, or `Host.SetPixelBudget`, is the most pixels a target may have.
+
+Either takes hold at the next frame, with a `Resized` event first. No side is ever longer than the device's largest texture. `Fit` is the arithmetic, for an app that wants it.
+
+`Frame.Insets` are how far the display's edges are obstructed (a notch, a home indicator), in CSS pixels: keep what must be seen or touched inside them. The page needs `viewport-fit=cover` in its `viewport` meta tag for them to be anything but zero.
+
+The device is asked for every limit its adapter offers. On an iPhone that is a 16384 pixel texture, 1 GB buffers and 44 storage buffers a shader stage, where WebGPU's defaults (which an older iPad offers and no more) are 8192, 256 MB and 8. `Options.DefaultLimits` asks for the defaults. The target's format is the browser's preferred one, `BGRA8Unorm` in Safari and Chrome on Apple hardware, which `GPUSession` draws into as it does `RGBA8Unorm`.
+
+## Gestures
+
+`nimbleterminal.dev/nt3d/host/gesture` recognizes a tap, a long press, a one-finger drag, and a two-finger pinch with its center and scale, from pointer events. It imports nothing of a browser or a window, so anything that delivers pointer events can drive it. The mouse makes the same gestures (a click is a tap, a held click a long press, a wheel step a pinch about the cursor), so an app has one input path on a desk and on a phone.
+
+A drag and a pinch each come as a start, steps, and an end. A step carries the movement since the one before, and a pinch step its `Scale` since the one before, so an app multiplies and adds without keeping state. An end is marked `Canceled` when the system took the touch away. Thresholds are in CSS pixels (`Config`): a pointer may move 10 before it drags, and holds 500 ms for a long press.
+
+The host's `Gesture` adds the target pixel under the position (`PX`, `PY`), at the current render scale, which goes straight into [`GPUSession.RequestPick`](../host-gpu/#gpu-picking).
+
+Three things it decides that an app might otherwise have to:
+
+- After a pinch, the finger still down can drag, but its lift is not a tap.
+- After a long press, the same finger can drag, but its lift is not a tap.
+- A third finger takes no part until one of the first two lifts.
+
+In a page the host stops the browser answering touches for itself: the page does not scroll, zoom or select, and each touch on the canvas is refused where it starts, which is what keeps Safari's magnifier and its back swipe away. The pointer events still arrive. A control laid over the canvas should set `touch-action: manipulation` in CSS, or two quick taps on it zoom the page.
+
+## Frame times
+
+`Host.FrameTimes` reports, over the last 240 frames, the median, the 95th percentile and the worst time between frames, the display's period, and how many of its slots went by without a frame. The period is measured, so the figures mean the same at 60 Hz and at 120.
+
+A display that offers fewer frames, as a phone in Low Power Mode or one that has grown warm does, cannot be told from an app that takes two slots every frame: both show as a longer period with nothing missed. Time the app's own work to tell which it is.
+
+## Failure
+
+No WebGPU, an adapter or a device refused, a shader the browser rejects, a device lost: each ends `Run` with an error an app can test for (`ErrNoWebGPU`, `ErrNoAdapter`, `ErrNoDevice`, `ErrGPU`, `ErrDeviceLost`), and in a page each is also written over the canvas, with the browser's own message, since nobody can open a console on a phone. `Host.Fail` does the same with an error of the app's.
+
+There is no fallback to a software renderer: whether one is acceptable is the app's to decide, with the error in hand.
+
+A lost device is not recovered. The app gets a `DeviceLost` event, `Run` returns `ErrDeviceLost`, and the page says so; everything made on the device is gone with it, so carrying on means running again.
+
+## In a window
+
+Natively the host runs on the GoGPU window library, for development. Three things differ, none of them in the app's code:
+
+- The window's surface is the size the window is, so the render scale and pixel budget change nothing.
+- The device is the window library's, with the default limits.
+- The library submits a frame after its draw returns without saying so, so `Submitted` is called as the next frame begins.
+
+## Size
+
+Built for the browser with Go 1.26.8, `examples/canvas` is 6.9 MB, 1.4 MB compressed with Brotli. [TinyGo](https://tinygo.org) builds the same source, with `-gc=boehm -no-debug`, to 2.1 MB, in a quarter of the memory; `task build-canvas-tinygo` does it. That build is not yet part of `task ci`, and has been run only with this small scene.

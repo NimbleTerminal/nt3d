@@ -135,6 +135,21 @@ move to Done with their commit; git history has the details.
 
 ## Housekeeping
 
+- [ ] **The host (`nt3d/host`): what is left.** A splat test app through it,
+  with the phone's numbers at 100 thousand to 2 million splats and its
+  memory ceiling; `examples/gpuboxes`, cut down, in a page, and whether
+  `gogpu/wgpu`'s browser backend lets a host reach the page's own device,
+  queue and texture objects (a video frame as a texture needs them); a
+  home-screen manifest; the render scale natively, which needs the host to
+  draw into a texture of its own; a TinyGo build in `task ci`; and its
+  first tag, `host/v0.1.0`.
+- [ ] **Waits of 100 to 190 ms between frames in a page,** every few
+  seconds, on an iPhone, an iPad and in desktop Chrome. They do not line
+  up with Go's garbage collector (measured on the iPhone). Unexplained;
+  the page's own collector, fed by each call from Go into the page, is the
+  next thing to measure. `examples/canvas` allocates about 20 KB a frame
+  in Go; the host's own Go work allocates none of it (a test holds that),
+  and what its calls into the page cost there is unmeasured.
 - [ ] **Pipelines still compile while the page waits.** Scene pipelines are
   now made on first use, which cut a cold start in Chrome from 22 pipelines
   to 4, but each one a frame needs is still compiled before the browser

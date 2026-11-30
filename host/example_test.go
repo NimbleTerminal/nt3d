@@ -7,6 +7,7 @@ import (
 	"time"
 
 	nt3dhost "nimbleterminal.dev/nt3d/host"
+	nt3dgesture "nimbleterminal.dev/nt3d/host/gesture"
 )
 
 // A phone has three pixels to a CSS pixel, some three million upright. Fit
@@ -70,4 +71,30 @@ func ExampleMeter() {
 	fmt.Println("median", f.Median, "worst", f.Worst, "missed", f.Missed)
 	// Output:
 	// median 16.667ms worst 50ms missed 2
+}
+
+// An app is a few functions handed to Run, which calls them in a page and
+// in a native window alike: here Setup keeps the device to draw with, Frame
+// would record its passes into the frame's encoder, and a pinch changes how
+// far away the app's camera is.
+func ExampleRun() {
+	distance := 4.0
+	err := nt3dhost.Run(nt3dhost.App{
+		Setup: func(h *nt3dhost.Host) error {
+			_ = h.Device() // Make what lasts here: a renderer's session, on this device.
+			return nil
+		},
+		Frame: func(f *nt3dhost.Frame) error {
+			_ = f.Step // Move by this much, and draw into f.Target through f.Encoder.
+			return nil
+		},
+		Gesture: func(g nt3dhost.Gesture) {
+			if g.Type == nt3dgesture.Pinch {
+				distance /= g.Scale
+			}
+		},
+	}, nt3dhost.Options{Title: "an app"})
+	if err != nil {
+		fmt.Println(err) // Also written over the page, where a phone's user can read it.
+	}
 }

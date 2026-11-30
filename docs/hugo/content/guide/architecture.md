@@ -55,6 +55,7 @@ Dependencies point one way: everything builds on `math`, the engine builds on a 
 | `nt3dgltf`, `nt3dspz`, `nt3dsog` | `nt3d/mesh/…` | Formats that register themselves with `nt3dmesh`. `gltf` builds on `spz`, for splat primitives compressed with it, so importing `gltf` registers `.spz` too | `mesh` |
 | `nt3dwater`, `nt3dfur` | `nt3d/water`, `nt3d/fur` | Geometry builders for particular effects | the engine |
 | `nt3dwidget` | `nt3d/widget` | Bubble Tea widget, Kitty graphics | the engine, Bubble Tea |
+| `nt3dhost`, `nt3dgesture` | `nt3d/host`, `nt3d/host/gesture` | A module of its own: a target, a frame loop and gestures for an app drawing with WebGPU, in a page and in a native window. `gesture` imports only the standard library | `gogpu/wgpu`, the GoGPU window library (natively); not the engine |
 
 Only `widget` imports the terminal UI stack. A test (`TestEngineLinksNoTerminalUI`) fails if the engine or anything built on it does. The demos are a separate module (`examples/demos`), so that what the browser build needs never becomes a requirement of the library.
 

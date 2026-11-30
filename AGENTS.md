@@ -35,6 +35,13 @@ packages and files and explains what holds the three renderers together.
   `aabbtree`, `geo`, `tiles3d`, or `math` does.
 - **The engine knows nothing of camera paths.** `nt3d/cam` does not import the
   engine and the engine does not import it; `nt3d/cam/scene` joins them.
+- **The engine and the host do not know each other.** `nt3d/host` is a
+  module of its own: it hands an app a device, a target and gestures, and
+  the app makes its own `GPUSession`. Neither imports the other, the page's
+  build of the host links no window library, and `host/gesture` imports only
+  the standard library; tests in `host` hold all three. What a page and a
+  native window cannot do alike is said in `Run`'s documentation, never
+  worked around in an app.
 - **Shading is written twice,** in Go and in WGSL. Change both, and add or
   extend a `_gpu_test.go` that compares them.
 - **Go and WGSL layouts are mirrored by hand.** A layout test compares byte
@@ -62,6 +69,16 @@ packages and files and explains what holds the three renderers together.
   what each demo draws with `examples/demos/internal/demo/testdata`. When a
   picture changes on purpose, look at the pictures the failure writes, then
   record again with `-update-reference`; never to make a failure go away.
+- **The page's half of the host is tested in a browser.**
+  `TestBrowserDrawsAFrameThatIsNotBlank` (in `task ci`) loads
+  `examples/canvas` in a headless Chrome and holds that it draws. It is
+  skipped where no Chrome offers WebGPU, so after touching `host`'s browser
+  code run it with `NT3D_BROWSER_TEST=required`, which fails there instead.
+- **What only a device can show is asked of a device.** `task
+  build-canvas-web` and `task serve-tls` put `examples/canvas` on a phone,
+  and its page posts back what it observed (see the guide's Development
+  page). Record what is learned in `docs/performance/`, with nothing of the
+  machine or network that served it.
 - `task fuzz-smoke` runs every fuzz target briefly. The targets also run on
   the NimbleTerminal fuzzing fleet, where a seed over about 1 KB stalls
   minimization: keep seeds small.
@@ -76,6 +93,8 @@ packages and files and explains what holds the three renderers together.
 - Every Go file starts with `// Copyright (c) 2026 Neomantra Corp.`
 - Packages are named for the module: `nt3dmath` at `nt3d/math`, `nt3dmesh` at
   `nt3d/mesh`, and so on.
+- A module added to the repository is added to `go.work.example`, and to the
+  `test`, `test-race` and `vet` tasks.
 - Name a file for what it holds, and put a declaration where its name says it
   is. Per-node scene methods are `SetNodeX` and `NodeX`.
 - Scene methods address a node by `NodeID`. One that reaches a whole subtree

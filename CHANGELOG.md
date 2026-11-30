@@ -24,6 +24,7 @@ fragment (see [Fixed](#fixed)).
 | GPU picking | `GPUSession.RequestPick`, `PollPick` | What a frame shows at a pixel, asked and answered without waiting |
 | Warming up | `GPUSession.Warm` | Compiles and uploads what a frame needs at a time the host chooses |
 | An example | `task gpuboxes` | The three together in a window, with a picture-in-picture view |
+| A host | `nimbleterminal.dev/nt3d/host` | One app, full screen in a page and in a native window, with gestures |
 | Splats across clouds | both renderers | Overlapping Gaussian clouds blended in depth order, splat by splat |
 | Tile retries | `nt3d/tiles3d/scene` | `Options.MaxRetries`, `Options.RetryDelay`, `Stats.Failing` |
 | Point reach | `Frame.PointsReach` | Whether a draw's points can be picked at a pixel, to skip the clouds that cannot |
@@ -47,6 +48,14 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 ### WebXR
 
 - WebXR eye cameras preserve full headset projection matrices, including shear and tilted clip planes, for rendering, picking, and sky directions. The browser adapter in `webxr` presents stereo frames through an immersive WebXR session. Each eye's render target fits the frame-area and texture limits while the compositor draws it across the full viewport. Its two WebGPU views share uploaded scene geometry. A smaller software render is available when the browser cannot supply a GPU adapter.
+
+### A window or a page (`nt3d/host`)
+
+- A new module, `nimbleterminal.dev/nt3d/host`, runs an app that draws with a `GPUSession` full screen in a page and in a native window, from one source: `Run(App, Options)` calls the app once to set up on the host's device, once for each frame the display offers (with the time step, the target, its size and scale, the safe-area insets and the frame's encoder), and for each gesture and change. It does not import the engine, and the engine links no window library. See [A window or a page](https://nimbleterminal.github.io/nt3d/docs/guide/host/).
+- In a page it sizes the canvas to the viewport and draws fewer pixels than the display has when asked (`RenderScale`, `PixelBudget`, both changeable while running, and `Fit` for the arithmetic), asks the device for every limit the adapter offers, uses the browser's preferred format, stops the browser answering touches for itself, and writes a failure over the canvas. A lost device ends `Run` with `ErrDeviceLost`.
+- `nimbleterminal.dev/nt3d/host/gesture` recognizes taps, long presses, drags and pinches from pointer events, in plain Go, with the mouse making the same gestures; it allocates nothing once made and has a fuzz target.
+- `Clock` and `Meter` give steps an app can move by and running frame-time figures (median, 95th percentile, worst, the display's period, missed slots) at any display rate.
+- Natively it runs on the GoGPU window library, where the render scale and pixel budget change nothing and the device has the default limits.
 
 ### On a phone
 
