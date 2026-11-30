@@ -15,7 +15,7 @@ require (
 	github.com/rivo/uniseg v0.4.7
 	golang.org/x/image v0.48.0
 	nimbleterminal.dev/ntcanvas v0.2.0
-	nimbleterminal.dev/ntgpuimage v0.6.1-0.20261130045320-0ec4d099b33d
+	nimbleterminal.dev/ntgpuimage v0.6.1-0.20261130050527-2f4a47e05df9
 	nimbleterminal.dev/ntpicture v0.2.0
 )
 

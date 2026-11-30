@@ -11,7 +11,7 @@ require (
 	github.com/spf13/pflag v1.1.0
 	nimbleterminal.dev/booba v0.13.0
 	nimbleterminal.dev/nt3d v0.12.0
-	nimbleterminal.dev/ntgpuimage v0.6.1-0.20261130045320-0ec4d099b33d
+	nimbleterminal.dev/ntgpuimage v0.6.1-0.20261130050527-2f4a47e05df9
 	nimbleterminal.dev/ntpicture v0.2.0
 )
 
