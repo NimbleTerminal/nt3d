@@ -23,7 +23,7 @@ require (
 	golang.org/x/image v0.48.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	nimbleterminal.dev/ntcanvas v0.2.0 // indirect
-	nimbleterminal.dev/ntgpuimage v0.6.1-0.20261130045320-0ec4d099b33d // indirect
+	nimbleterminal.dev/ntgpuimage v0.6.1-0.20261130050527-2f4a47e05df9 // indirect
 )
 
 replace nimbleterminal.dev/nt3d => ../..
