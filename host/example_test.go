@@ -1,0 +1,73 @@
+// Copyright (c) 2026 Neomantra Corp.
+
+package nt3dhost_test
+
+import (
+	"fmt"
+	"time"
+
+	nt3dhost "nimbleterminal.dev/nt3d/host"
+)
+
+// A phone has three pixels to a CSS pixel, some three million upright. Fit
+// sizes the target to draw into: here at half the pixels each way, which
+// the display scales up, and then within a budget of pixels.
+func ExampleFit() {
+	phone := nt3dhost.Viewport{Width: 440, Height: 742, PixelRatio: 3}
+	full, _ := nt3dhost.Fit(phone)
+	fmt.Println(full.Width, full.Height)
+
+	phone.RenderScale = 0.5
+	half, _ := nt3dhost.Fit(phone)
+	fmt.Println(half.Width, half.Height)
+
+	// A touch at a CSS position picks this pixel of the target.
+	fmt.Println(half.TargetPixel(220, 371))
+
+	phone.RenderScale, phone.PixelBudget = 0, 1_000_000
+	budgeted, _ := nt3dhost.Fit(phone)
+	fmt.Println(budgeted.Width, budgeted.Height)
+	// Output:
+	// 1320 2226
+	// 660 1113
+	// 330 556
+	// 770 1298
+}
+
+// A Clock gives each frame the time to move by: nothing for the first
+// frame, never more than its limit, and nothing for the time a page was
+// hidden.
+func ExampleClock() {
+	var clock nt3dhost.Clock
+	fmt.Println(clock.Step(0))
+	fmt.Println(clock.Step(16 * time.Millisecond))
+	fmt.Println(clock.Step(3 * time.Second)) // A long frame.
+
+	clock.Pause() // The page was hidden.
+	fmt.Println(clock.Step(10 * time.Minute))
+	fmt.Println(clock.Step(10*time.Minute + 8*time.Millisecond))
+	// Output:
+	// 0s
+	// 16ms
+	// 100ms
+	// 0s
+	// 8ms
+}
+
+// A Meter is told how long each frame took to arrive and keeps figures
+// over the last of them. Here one frame in a hundred took three slots of a
+// 60 Hz display.
+func ExampleMeter() {
+	var meter nt3dhost.Meter
+	for i := range 100 {
+		if i == 50 {
+			meter.Record(50 * time.Millisecond)
+		} else {
+			meter.Record(16667 * time.Microsecond)
+		}
+	}
+	f := meter.Figures()
+	fmt.Println("median", f.Median, "worst", f.Worst, "missed", f.Missed)
+	// Output:
+	// median 16.667ms worst 50ms missed 2
+}

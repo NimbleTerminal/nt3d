@@ -52,6 +52,7 @@ tasks:
         cmd: GOMAXPROCS=1 go test -mod=readonly -parallel=1 -run='^$' -fuzz='^{{index (splitList ":" .ITEM) 1}}$' -fuzztime={{.FUZZTIME}} ./{{index (splitList ":" .ITEM) 0}}
       # The host module's targets, in their own module.
       - GOMAXPROCS=1 go -C host test -mod=readonly -parallel=1 -run='^$' -fuzz='^FuzzRecognizer$' -fuzztime={{.FUZZTIME}} ./gesture
+      - GOMAXPROCS=1 go -C host test -mod=readonly -parallel=1 -run='^$' -fuzz='^FuzzFit$' -fuzztime={{.FUZZTIME}} .
   test-gpu:
     desc: Explicit hardware GPU tests (fail if no GPU is available)
     cmds:
