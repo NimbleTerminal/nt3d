@@ -68,6 +68,7 @@ tasks:
       - go -C examples/gogpu vet -mod=readonly ./...
       - go -C examples/gpuboxes vet -mod=readonly ./...
       - go -C examples/canvas vet -mod=readonly ./...
+      - GOOS=js GOARCH=wasm go -C examples/canvas vet -mod=readonly -tags thin ./...
       - go -C host vet -mod=readonly ./...
       - GOOS=js GOARCH=wasm go -C host vet -mod=readonly ./...
       - GOOS=js GOARCH=wasm go -C examples/canvas vet -mod=readonly ./...
@@ -379,6 +380,26 @@ tasks:
       - go -C examples/canvas build -mod=readonly -o ../../dist/canvas/app.wasm .
       - cp examples/canvas/web/index.html examples/canvas/web/canvas.js dist/canvas/
       - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/canvas/wasm_exec.js
+
+  build-canvas-host:
+    desc: Build examples/canvas for the browser through the host module, without the window library, into dist/canvas-thin
+    env:
+      GOOS: js
+      GOARCH: wasm
+      CGO_ENABLED: '0'
+    cmds:
+      - mkdir -p dist/canvas-thin
+      - go -C examples/canvas build -mod=readonly -tags thin -o ../../dist/canvas-thin/app.wasm .
+      - cp examples/canvas/web/index.html examples/canvas/web/canvas.js dist/canvas-thin/
+      - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/canvas-thin/wasm_exec.js
+
+  build-canvas-tinygo:
+    desc: Build the same with TinyGo and its Boehm collector into dist/canvas-tiny (needs tinygo; not part of ci)
+    cmds:
+      - mkdir -p dist/canvas-tiny
+      - cd examples/canvas && tinygo build -target wasm -tags thin -no-debug -gc=boehm -o ../../dist/canvas-tiny/app.wasm .
+      - cp examples/canvas/web/index.html examples/canvas/web/canvas.js dist/canvas-tiny/
+      - install -m 644 "$(tinygo env TINYGOROOT)/targets/wasm_exec.js" dist/canvas-tiny/wasm_exec.js
 
   serve-tls:
     desc: "Serve a built browser example over HTTPS and record what its page reports: task serve-tls CERT=cert.pem KEY=key.pem [DIR=dist/canvas] [ADDR=:8443] [REPORT=dist/reports.jsonl]"

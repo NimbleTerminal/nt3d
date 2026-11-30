@@ -229,7 +229,7 @@
       frameMs: frameTimes(),
       pixels: state.pixels,
       timeOrigin: performance.timeOrigin,
-      app: { gc: state.app.gc, surface: state.app.surface, frameTimes: state.app.frameTimes, gestures: state.app.gestures, lifecycle: state.app.lifecycle, stopped: state.app.stopped, deviceLimits: state.app.deviceLimits && parse(state.app.deviceLimits) },
+      app: { gc: state.app.gc, frameCost: state.app.frameCost, surface: state.app.surface, frameTimes: state.app.frameTimes, gestures: state.app.gestures, lifecycle: state.app.lifecycle, stopped: state.app.stopped, deviceLimits: state.app.deviceLimits && parse(state.app.deviceLimits) },
       cold: state.cold,
       appMs: { session: state.app.sessionMs, firstFrame: state.app.firstFrameMs, firstEncode: state.app.firstEncodeMs, startedAt: state.app.startedAt },
       gpuCalls: state.gpuCalls,
@@ -266,7 +266,7 @@
     lines.push(`canvas ${canvas.width}×${canvas.height} px, ${canvas.clientWidth}×${canvas.clientHeight} css, ratio ${devicePixelRatio}`);
     if (state.firstFrameMs) lines.push(`first frame at ${state.firstFrameMs} ms`);
     if (state.app.surface) lines.push('surface ' + state.app.surface);
-    for (const key of ['frameTimes', 'gestures', 'lifecycle', 'stopped']) if (state.app[key]) lines.push(state.app[key]);
+    for (const key of ['frameTimes', 'frameCost', 'gc', 'gestures', 'lifecycle', 'stopped']) if (state.app[key]) lines.push(state.app[key]);
     if (state.pixels) lines.push(state.pixels.colors > 1 ? `picture has ${state.pixels.colors} colors in 256 samples` : 'picture is blank');
     const n = (type) => state.pointers['touch ' + type] || 0;
     lines.push(`touches ${n('pointerdown')} down, ${n('pointerup')} up, ${n('pointercancel')} canceled`);
@@ -329,7 +329,7 @@
     const go = new Go();
     const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
     state.wasm.compileMs = Math.round(performance.now() - t);
-    state.memory = instance.exports.mem;
+    state.memory = instance.exports.mem || instance.exports.memory;
     state.status = 'Starting…';
     show();
     requestAnimationFrame(frame);

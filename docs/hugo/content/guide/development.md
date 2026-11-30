@@ -55,6 +55,8 @@ The page also records what the browser does of its own accord with touches (page
 | `?cold&trace` | also asks for each pipeline a second time, asynchronously, and records when it is ready; Chrome readies them one by one, Safari all at once, later |
 | `?bare` | leaves touches to the browser, to see what it does with them |
 
+`task build-canvas-host` builds the same example through the host module (`nimbleterminal.dev/nt3d/host`) in place of the window library, into `dist/canvas-thin`: there a drag turns the camera, a pinch moves it, and a long press switches between every pixel and half of them each way. `task build-canvas-tinygo` builds that with TinyGo and its Boehm collector into `dist/canvas-tiny`, a binary well under half the size; it needs `tinygo` installed and is not part of `task ci`. Serve either with `task serve-tls DIR=dist/canvas-thin`.
+
 What the first runs on an iPhone and an iPad found is in `docs/performance/phone-canvas.md`.
 
 `DIR`, `ADDR` and `REPORT` change what is served, where, and the report file. Any page can use the channel: `POST` one JSON value of up to 1 MB to `/report`. The server behind the task is `cmd/nt3d-serve`, which serves plain HTTP when given no certificate; that is enough for a browser on the same machine. `task canvas` runs the same app in a native window.

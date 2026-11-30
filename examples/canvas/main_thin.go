@@ -13,7 +13,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"runtime"
 	"time"
 
 	"nimbleterminal.dev/nt3d"
@@ -33,6 +32,7 @@ func main() {
 		frames  int
 		held    bool // A finger is dragging: the camera stops turning by itself.
 		half    bool
+		cost    time.Duration // Spent in Frame since the last readout.
 		counts  = map[nt3dgesture.Type]int{}
 	)
 	err = nt3dhost.Run(nt3dhost.App{
@@ -49,6 +49,8 @@ func main() {
 			return err
 		},
 		Frame: func(f *nt3dhost.Frame) error {
+			began := time.Now()
+			defer func() { cost += time.Since(began) }()
 			if !held {
 				camera.Azimuth += f.Step.Seconds() * 30
 			}
@@ -62,17 +64,12 @@ func main() {
 			frames++
 			note("frames", frames)
 			if frames%60 == 0 {
+				// What the app's own work costs a frame, whatever rate the
+				// display offers: building the frame and encoding it.
+				note("frameCost", fmt.Sprintf("%.2f ms a frame in the app", float64(cost.Microseconds())/60/1000))
+				cost = 0
 				ft := host.FrameTimes()
-				// When the garbage collector last ran, to set against the
-				// waits between frames the page records: in a browser it
-				// runs on the frame's own thread.
-				var mem runtime.MemStats
-				runtime.ReadMemStats(&mem)
-				ends := ""
-				for i := uint32(0); i < min(mem.NumGC, 12); i++ {
-					ends += fmt.Sprintf("%d ", mem.PauseEnd[(mem.NumGC-1-i)%256]/1e6)
-				}
-				note("gc", fmt.Sprintf("%d collections, %.1f ms paused in all, heap %.1f MB, allocated %.1f MB in all; ended at %s", mem.NumGC, float64(mem.PauseTotalNs)/1e6, float64(mem.HeapAlloc)/(1<<20), float64(mem.TotalAlloc)/(1<<20), ends))
+				note("gc", collections())
 				note("frameTimes", fmt.Sprintf("median %v, p95 %v, worst %v, period %v, missed %d of %d", ft.Median.Round(100*time.Microsecond), ft.P95.Round(100*time.Microsecond), ft.Worst.Round(100*time.Microsecond), ft.Period.Round(100*time.Microsecond), ft.Missed, ft.Frames))
 			}
 			return nil
