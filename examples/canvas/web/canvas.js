@@ -3,8 +3,8 @@
 // The page of the canvas example. It loads app.wasm, watches what happens
 // without help from a console (a phone has none to open), shows it over the
 // canvas, and posts it to the server's /report: once the first frame is
-// drawn, again after ten and sixty seconds, whenever something fails, and
-// when the button is pressed.
+// drawn, once the picture has been sampled, again after ten and sixty
+// seconds, whenever something fails, and when the button is pressed.
 'use strict';
 
 (() => {
@@ -133,7 +133,10 @@
     const submit = GPUQueue.prototype.submit;
     GPUQueue.prototype.submit = function (...args) {
       const result = submit.apply(this, args);
-      if (!state.pixels && state.app.frames >= 30) state.pixels = { frame: state.app.frames, ...pixels() };
+      if (!state.pixels && state.app.frames >= 30) {
+        state.pixels = { frame: state.app.frames, ...pixels() };
+        send('picture'); // What a test waits for: the page has drawn, and this is what it drew.
+      }
       return result;
     };
   }
