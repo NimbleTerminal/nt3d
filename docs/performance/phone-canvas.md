@@ -102,8 +102,9 @@ compressed texture sets. The full list and every limit are in the reports.
 
 ## Without the window library
 
-The same example built with `-tags thin` leaves the window library out of
-the browser build: it asks for the device itself, configures the page's
+The same example built without the window library in its browser build
+(`-tags thin` at `aae2790`; since then the example runs on the host
+module, which does the same): it asks for the device itself, configures the page's
 canvas as a surface, and draws a frame for each one the browser offers.
 
 | | Window library | Thin |

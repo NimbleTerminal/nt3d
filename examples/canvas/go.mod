@@ -3,8 +3,6 @@ module nimbleterminal.dev/nt3d/examples/canvas
 go 1.26.8
 
 require (
-	github.com/gogpu/gogpu v0.56.0
-	github.com/gogpu/wgpu v0.35.6
 	nimbleterminal.dev/nt3d v0.12.0
 	nimbleterminal.dev/nt3d/host v0.0.0
 )
@@ -15,9 +13,11 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/go-webgpu/goffi v0.6.8 // indirect
 	github.com/go-webgpu/webgpu v0.5.5 // indirect
+	github.com/gogpu/gogpu v0.56.0 // indirect
 	github.com/gogpu/gpucontext v0.32.1 // indirect
 	github.com/gogpu/gputypes v0.9.2 // indirect
 	github.com/gogpu/naga v0.22.7 // indirect
+	github.com/gogpu/wgpu v0.35.6 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/mattn/go-runewidth v0.0.31 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect

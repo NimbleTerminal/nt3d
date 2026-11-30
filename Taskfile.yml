@@ -68,7 +68,6 @@ tasks:
       - go -C examples/gogpu vet -mod=readonly ./...
       - go -C examples/gpuboxes vet -mod=readonly ./...
       - go -C examples/canvas vet -mod=readonly ./...
-      - GOOS=js GOARCH=wasm go -C examples/canvas vet -mod=readonly -tags thin ./...
       - go -C host vet -mod=readonly ./...
       - GOOS=js GOARCH=wasm go -C host vet -mod=readonly ./...
       - GOOS=js GOARCH=wasm go -C examples/canvas vet -mod=readonly ./...
@@ -364,13 +363,13 @@ tasks:
       - go -C examples/canvas build -mod=readonly -o ../../bin/nt3d-canvas .
 
   canvas:
-    desc: Run the smallest windowed example, one torus in a GoGPU window (examples/canvas)
+    desc: Run the smallest app on the host module in a native window (examples/canvas)
     deps: [build:canvas]
     cmds:
       - bin/nt3d-canvas {{.CLI_ARGS}}
 
   build-canvas-web:
-    desc: Build examples/canvas for the browser into dist/canvas, a page that fills the viewport and reports what it observes
+    desc: Build examples/canvas for the browser into dist/canvas, a page that reports what it observes
     env:
       GOOS: js
       GOARCH: wasm
@@ -381,23 +380,11 @@ tasks:
       - cp examples/canvas/web/index.html examples/canvas/web/canvas.js dist/canvas/
       - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/canvas/wasm_exec.js
 
-  build-canvas-host:
-    desc: Build examples/canvas for the browser through the host module, without the window library, into dist/canvas-thin
-    env:
-      GOOS: js
-      GOARCH: wasm
-      CGO_ENABLED: '0'
-    cmds:
-      - mkdir -p dist/canvas-thin
-      - go -C examples/canvas build -mod=readonly -tags thin -o ../../dist/canvas-thin/app.wasm .
-      - cp examples/canvas/web/index.html examples/canvas/web/canvas.js dist/canvas-thin/
-      - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/canvas-thin/wasm_exec.js
-
   build-canvas-tinygo:
-    desc: Build the same with TinyGo and its Boehm collector into dist/canvas-tiny (needs tinygo; not part of ci)
+    desc: Build examples/canvas for the browser with TinyGo and its Boehm collector into dist/canvas-tiny (needs tinygo; not part of ci)
     cmds:
       - mkdir -p dist/canvas-tiny
-      - cd examples/canvas && tinygo build -target wasm -tags thin -no-debug -gc=boehm -o ../../dist/canvas-tiny/app.wasm .
+      - cd examples/canvas && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/canvas-tiny/app.wasm .
       - cp examples/canvas/web/index.html examples/canvas/web/canvas.js dist/canvas-tiny/
       - install -m 644 "$(tinygo env TINYGOROOT)/targets/wasm_exec.js" dist/canvas-tiny/wasm_exec.js
 

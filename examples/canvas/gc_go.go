@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-//go:build thin && js && wasm && !tinygo
+//go:build !tinygo
 
 package main
 

@@ -38,7 +38,7 @@ GPU tests check, among other things, that changing one node uploads only that no
 
 ## On a phone
 
-A phone offers a page WebGPU only over HTTPS, and has no console to read when something fails. `examples/canvas` is the smallest windowed app there is (one torus, drawn by a `GPUSession` into a GoGPU window's surface), with a page that fills the viewport, shows what it observes over the canvas, and posts it back to the server:
+A phone offers a page WebGPU only over HTTPS, and has no console to read when something fails. `examples/canvas` is the smallest app on the host module (`nimbleterminal.dev/nt3d/host`): a torus and a ball drawn by a `GPUSession` into the target the host hands it each frame, where a drag turns the camera, a pinch moves it, and a long press switches between every pixel and half of them each way. Its page shows what it observes over the canvas and posts it back to the server:
 
 ```sh
 task build-canvas-web                         # dist/canvas: app.wasm and its page
@@ -55,11 +55,11 @@ The page also records what the browser does of its own accord with touches (page
 | `?cold&trace` | also asks for each pipeline a second time, asynchronously, and records when it is ready; Chrome readies them one by one, Safari all at once, later |
 | `?bare` | leaves touches to the browser, to see what it does with them |
 
-`task build-canvas-host` builds the same example through the host module (`nimbleterminal.dev/nt3d/host`) in place of the window library, into `dist/canvas-thin`: there a drag turns the camera, a pinch moves it, and a long press switches between every pixel and half of them each way. `task build-canvas-tinygo` builds that with TinyGo and its Boehm collector into `dist/canvas-tiny`, a binary well under half the size; it needs `tinygo` installed and is not part of `task ci`. Serve either with `task serve-tls DIR=dist/canvas-thin`.
+`task build-canvas-tinygo` builds the same with TinyGo and its Boehm collector into `dist/canvas-tiny`, a binary well under half the size; it needs `tinygo` installed and is not part of `task ci`. Serve it with `task serve-tls DIR=dist/canvas-tiny`.
 
 What the first runs on an iPhone and an iPad found is in `docs/performance/phone-canvas.md`.
 
-`DIR`, `ADDR` and `REPORT` change what is served, where, and the report file. Any page can use the channel: `POST` one JSON value of up to 1 MB to `/report`. The server behind the task is `cmd/nt3d-serve`, which serves plain HTTP when given no certificate; that is enough for a browser on the same machine. `task canvas` runs the same app in a native window.
+`DIR`, `ADDR` and `REPORT` change what is served, where, and the report file. Any page can use the channel: `POST` one JSON value of up to 1 MB to `/report`. The server behind the task is `cmd/nt3d-serve`, which serves plain HTTP when given no certificate; that is enough for a browser on the same machine. `task canvas` runs the same app in a native window, where the mouse makes the gestures.
 
 ## Recording the demos
 
