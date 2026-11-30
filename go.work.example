@@ -6,6 +6,7 @@ use (
  ./examples/gogpu
  ./examples/gpuboxes
  ./examples/canvas
+ ./host
 )
 
 replace nimbleterminal.dev/ntpicture => ../ntpicture
