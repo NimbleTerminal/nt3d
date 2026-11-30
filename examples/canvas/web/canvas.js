@@ -27,6 +27,8 @@
     slow: [],     // Each call that held the main thread 20 ms or more.
     gaps: [],     // Each wait of 100 ms or more between frames the browser offered.
     pointers: {},
+    // What the browser did of its own accord with touches meant for the canvas.
+    browser: { gestures: 0, zoomMin: 1, zoomMax: 1, scrolls: 0, scrollMax: 0, contextMenus: 0, selections: 0, shown: 0, restored: 0 },
     hidden: 0,
     resizes: 0,
     fail(text) { fail('app: ' + text); },
@@ -236,6 +238,7 @@
       shaderModules: state.shaderModules,
       shaderMessages: state.shaderMessages,
       pointers: state.pointers,
+      browser: state.browser,
       hidden: state.hidden,
       resizes: state.resizes,
       exited: state.exited,
@@ -262,6 +265,9 @@
     if (state.firstFrameMs) lines.push(`first frame at ${state.firstFrameMs} ms`);
     if (state.app.surface) lines.push('surface ' + state.app.surface);
     if (state.pixels) lines.push(state.pixels.colors > 1 ? `picture has ${state.pixels.colors} colors in 256 samples` : 'picture is blank');
+    const n = (type) => state.pointers['touch ' + type] || 0;
+    lines.push(`touches ${n('pointerdown')} down, ${n('pointerup')} up, ${n('pointercancel')} canceled`);
+    lines.push(`browser: zoom ${b.zoomMin}–${b.zoomMax}, ${b.gestures} pinches, ${b.scrolls} scrolls, ${b.contextMenus} menus, ${b.selections} selections`);
     lines.push(sent);
     readout.textContent = lines.join('\n');
     for (const e of state.errors) {
@@ -277,8 +283,29 @@
     canvas.addEventListener(type, (e) => {
       const key = e.pointerType + ' ' + type;
       state.pointers[key] = (state.pointers[key] || 0) + 1;
+      if (type !== 'pointermove') show();
     }, { passive: true });
   }
+  // Safari answers a held finger with its magnifier, and takes touches for
+  // itself, unless the touch is refused where it starts; the pointer events
+  // the app reads still arrive. ?bare in the address leaves Safari alone,
+  // to compare.
+  if (!new URLSearchParams(location.search).has('bare')) {
+    canvas.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+  }
+  const b = state.browser;
+  addEventListener('gesturestart', () => { b.gestures++; show(); }); // Safari's own pinch.
+  if (globalThis.visualViewport) {
+    visualViewport.addEventListener('resize', () => { b.zoomMin = Math.min(b.zoomMin, +visualViewport.scale.toFixed(2)); b.zoomMax = Math.max(b.zoomMax, +visualViewport.scale.toFixed(2)); show(); });
+    visualViewport.addEventListener('scroll', () => { b.scrolls++; b.scrollMax = Math.max(b.scrollMax, Math.round(Math.abs(visualViewport.offsetTop))); });
+  }
+  addEventListener('scroll', () => { b.scrolls++; b.scrollMax = Math.max(b.scrollMax, Math.round(Math.abs(scrollY))); });
+  addEventListener('contextmenu', () => { b.contextMenus++; show(); });
+  document.addEventListener('selectionchange', () => { if (String(getSelection())) { b.selections++; show(); } });
+  addEventListener('pageshow', (e) => { b.shown++; if (e.persisted) b.restored++; });
+  // A reload, a swipe back or a closed tab takes the page with it: say so
+  // on the way out, in the one request a leaving page may still send.
+  addEventListener('pagehide', () => { navigator.sendBeacon('report', new Blob([JSON.stringify(report('leaving'))], { type: 'application/json' })); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) state.hidden++; });
   addEventListener('resize', () => { state.resizes++; show(); });
   document.getElementById('send').addEventListener('click', () => send('button'));

@@ -47,6 +47,16 @@ task serve-tls CERT=cert.pem KEY=key.pem      # https://<this machine>:8443/
 
 `serve-tls` needs a certificate and key the phone trusts, for the name or address the phone will open; it prints the addresses it answers at. Open one on the phone. The page sends a report once the first frame is drawn, again after ten and sixty seconds, whenever something fails, and when **Send report** is pressed. Each report is appended to `dist/reports.jsonl` as one line of JSON: the adapter's limits and features, the limits of the device the app was given, the size and load time of the WebAssembly, the time to the first frame, frame rates and frame times, whether the picture is blank, the pointer events that reached the canvas, and every error, including shader messages and a lost device.
 
+The page also records what the browser does of its own accord with touches (page zoom, its own pinch gestures, scrolling, menus, selections), and sends a last report as it is left, since a reload or a swipe back takes the page and its counts with it. It refuses each touch where it starts, which is what keeps Safari's magnifier and its swipe back away; the pointer events still arrive. Three switches in the address change a load:
+
+| Address | Does |
+| --- | --- |
+| `?cold` | makes every shader new to the browser, so the load compiles its pipelines as a first visit does (a browser keeps what it compiled, and Safari keeps it through clearing history) |
+| `?cold&trace` | also asks for each pipeline a second time, asynchronously, and records when it is ready; Chrome readies them one by one, Safari all at once, later |
+| `?bare` | leaves touches to the browser, to see what it does with them |
+
+What the first runs on an iPhone and an iPad found is in `docs/performance/phone-canvas.md`.
+
 `DIR`, `ADDR` and `REPORT` change what is served, where, and the report file. Any page can use the channel: `POST` one JSON value of up to 1 MB to `/report`. The server behind the task is `cmd/nt3d-serve`, which serves plain HTTP when given no certificate; that is enough for a browser on the same machine. `task canvas` runs the same app in a native window.
 
 ## Recording the demos

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>nt3d canvas</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #14161c; overflow: hidden; overscroll-behavior: none; }
+  html, body { margin: 0; height: 100%; background: #14161c; overflow: hidden; overscroll-behavior: none; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   /* The window library sizes its canvas in pixels, inline; fill the viewport instead. */
   canvas { position: fixed; inset: 0; width: 100vw !important; height: 100vh !important; height: 100dvh !important; display: block; touch-action: none; }
   #readout {
@@ -17,7 +17,9 @@
     -webkit-user-select: none; user-select: none;
   }
   #readout .bad { color: #ff8a80; }
+  /* Taps only: two quick taps on the button must not zoom the page. */
   #send {
+    touch-action: manipulation;
     position: fixed; z-index: 1; right: calc(8px + env(safe-area-inset-right)); bottom: calc(8px + env(safe-area-inset-bottom));
     padding: 10px 14px; border: 0; border-radius: 8px; background: #2f6fed; color: #fff; font: 600 14px system-ui, sans-serif;
   }
