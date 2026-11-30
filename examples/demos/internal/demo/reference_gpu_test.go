@@ -29,6 +29,9 @@ func TestGPUDemosMatchReference(t *testing.T) {
 	if err := probe.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if info.DeviceType == gputypes.DeviceTypeCPU {
+		t.Fatalf("GPU reference test selected CPU adapter %q", info.Name)
+	}
 	var overrides map[string]string
 	if info.Backend == gputypes.BackendVulkan && info.Name == "NVIDIA GB10" {
 		overrides = map[string]string{"fur": "reference-gpu-gb10", "mipmaps": "reference-gpu-gb10"}
