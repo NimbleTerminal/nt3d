@@ -2,143 +2,121 @@
 
 //go:build thin && js && wasm
 
-// With the thin tag the browser build leaves the window library out: it
-// asks for the device itself, configures the page's canvas as a surface, and
-// draws one frame for each one the browser offers. It is here to be measured
-// against the window library's build, in size and on a phone.
-//
-// In the page's address, ?scale=0.5 draws half the pixels each way and lets
-// the browser scale the canvas up, and ?limits asks the device for
-// everything the adapter offers.
+// With the thin tag the browser build runs through the host module
+// (nimbleterminal.dev/nt3d/host) and leaves the window library out: the
+// host asks for the device, sizes the page's canvas, runs the frame loop,
+// and turns touches into gestures. A drag turns the camera, a pinch moves
+// it nearer or farther, a tap is counted, and a long press switches between
+// drawing every pixel and half of them each way.
 package main
 
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
-	"syscall/js"
+	"runtime"
 	"time"
 
-	"github.com/gogpu/gputypes"
-	"github.com/gogpu/wgpu"
 	"nimbleterminal.dev/nt3d"
+	nt3dhost "nimbleterminal.dev/nt3d/host"
+	nt3dgesture "nimbleterminal.dev/nt3d/host/gesture"
 )
 
 func main() {
-	if err := run(); err != nil {
-		fail(err)
-	}
-}
-
-func run() error {
 	scene, camera, err := newScene()
 	if err != nil {
-		return err
+		fail(err)
+		return
 	}
-	query := js.Global().Get("URLSearchParams").New(js.Global().Get("location").Get("search"))
-	scale := 1.0
-	if s := query.Call("get", "scale"); s.Truthy() {
-		if v, err := strconv.ParseFloat(s.String(), 64); err == nil && v > 0.05 && v <= 1 {
-			scale = v
-		}
-	}
-
-	inst, err := wgpu.CreateInstance(nil)
-	if err != nil {
-		return fmt.Errorf("instance: %w", err)
-	}
-	adapter, err := inst.RequestAdapter(nil)
-	if err != nil {
-		return fmt.Errorf("adapter: %w", err)
-	}
-	var desc *wgpu.DeviceDescriptor
-	if query.Call("has", "limits").Bool() {
-		desc = &wgpu.DeviceDescriptor{RequiredLimits: adapter.Limits()}
-	}
-	dev, err := adapter.RequestDevice(desc)
-	if err != nil {
-		return fmt.Errorf("device: %w", err)
-	}
-	if limits, err := json.Marshal(dev.Limits()); err == nil {
-		note("deviceLimits", string(limits))
-	}
-	canvas := js.Global().Get("document").Call("querySelector", "canvas")
-	surface, err := inst.CreateSurfaceFromCanvas(canvas)
-	if err != nil {
-		return fmt.Errorf("surface: %w", err)
-	}
-	format := adapter.GetSurfaceCapabilities(surface).Formats[0] // The browser's preferred format.
-	t := time.Now()
-	session, err := nt3d.NewGPUSession(dev)
-	if err != nil {
-		return fmt.Errorf("session: %w", err)
-	}
-	note("sessionMs", ms(t))
-	note("startedAt", time.Now().UnixMilli())
-
 	var (
-		frame         js.Func
-		width, height int
-		frames        int
-		last          float64
-		failed        bool
+		host    *nt3dhost.Host
+		session *nt3d.GPUSession
+		frames  int
+		held    bool // A finger is dragging: the camera stops turning by itself.
+		half    bool
+		counts  = map[nt3dgesture.Type]int{}
 	)
-	draw := func(now float64) error {
-		dt := 0.0
-		if last > 0 {
-			dt = min((now-last)/1000, 0.1)
-		}
-		last = now
-		camera.Azimuth += dt * 30
-		ratio := js.Global().Get("devicePixelRatio").Float() * scale
-		w, h := int(canvas.Get("clientWidth").Float()*ratio), int(canvas.Get("clientHeight").Float()*ratio)
-		if w < 1 || h < 1 {
-			return nil
-		}
-		if w != width || h != height {
-			canvas.Set("width", w)
-			canvas.Set("height", h)
-			if err := surface.Configure(dev, &wgpu.SurfaceConfiguration{Width: uint32(w), Height: uint32(h), Format: format, Usage: gputypes.TextureUsageRenderAttachment, AlphaMode: gputypes.CompositeAlphaModeOpaque}); err != nil {
-				return fmt.Errorf("configure: %w", err)
+	err = nt3dhost.Run(nt3dhost.App{
+		Setup: func(h *nt3dhost.Host) error {
+			host = h
+			if limits, err := json.Marshal(h.Limits()); err == nil {
+				note("deviceLimits", string(limits))
 			}
-			width, height = w, h
-			note("surface", fmt.Sprintf("%dx%d %v, scale %g (thin)", w, h, format, ratio))
-		}
-		tex, _, err := surface.GetCurrentTexture()
-		if err != nil {
-			return fmt.Errorf("surface texture: %w", err)
-		}
-		view, err := tex.CreateView(nil)
-		if err != nil {
-			return fmt.Errorf("surface view: %w", err)
-		}
-		defer view.Release()
-		f, err := scene.Frame(camera, w, h)
-		if err != nil {
-			return fmt.Errorf("frame: %w", err)
-		}
-		t := time.Now()
-		if err := session.Render(f, nt3d.GPUTarget{Color: view, Format: format, Width: w, Height: h}); err != nil {
-			return fmt.Errorf("render: %w", err)
-		}
-		if frames == 0 {
-			note("firstEncodeMs", ms(t))
-		}
-		frames++
-		note("frames", frames)
-		return nil
-	}
-	frame = js.FuncOf(func(_ js.Value, args []js.Value) any {
-		if failed {
+			t := time.Now()
+			var err error
+			session, err = nt3d.NewGPUSession(h.Device())
+			note("sessionMs", ms(t))
+			note("startedAt", time.Now().UnixMilli())
+			return err
+		},
+		Frame: func(f *nt3dhost.Frame) error {
+			if !held {
+				camera.Azimuth += f.Step.Seconds() * 30
+			}
+			frame, err := scene.Frame(camera, f.Size.Width, f.Size.Height)
+			if err != nil {
+				return err
+			}
+			if err := session.Encode(frame, f.Encoder, nt3d.GPUTarget{Color: f.Target, Format: f.Format, Width: f.Size.Width, Height: f.Size.Height}); err != nil {
+				return err
+			}
+			frames++
+			note("frames", frames)
+			if frames%60 == 0 {
+				ft := host.FrameTimes()
+				// When the garbage collector last ran, to set against the
+				// waits between frames the page records: in a browser it
+				// runs on the frame's own thread.
+				var mem runtime.MemStats
+				runtime.ReadMemStats(&mem)
+				ends := ""
+				for i := uint32(0); i < min(mem.NumGC, 12); i++ {
+					ends += fmt.Sprintf("%d ", mem.PauseEnd[(mem.NumGC-1-i)%256]/1e6)
+				}
+				note("gc", fmt.Sprintf("%d collections, %.1f ms paused in all, heap %.1f MB, allocated %.1f MB in all; ended at %s", mem.NumGC, float64(mem.PauseTotalNs)/1e6, float64(mem.HeapAlloc)/(1<<20), float64(mem.TotalAlloc)/(1<<20), ends))
+				note("frameTimes", fmt.Sprintf("median %v, p95 %v, worst %v, period %v, missed %d of %d", ft.Median.Round(100*time.Microsecond), ft.P95.Round(100*time.Microsecond), ft.Worst.Round(100*time.Microsecond), ft.Period.Round(100*time.Microsecond), ft.Missed, ft.Frames))
+			}
 			return nil
-		}
-		js.Global().Call("requestAnimationFrame", frame)
-		if err := draw(args[0].Float()); err != nil {
-			failed = true
-			fail(err)
-		}
-		return nil
-	})
-	js.Global().Call("requestAnimationFrame", frame)
-	select {}
+		},
+		Gesture: func(g nt3dhost.Gesture) {
+			counts[g.Type]++
+			switch g.Type {
+			case nt3dgesture.DragStart:
+				held = true
+			case nt3dgesture.Drag:
+				camera.Azimuth -= g.DX * 0.4
+				camera.Elevation = min(max(camera.Elevation+g.DY*0.4, -85), 85)
+			case nt3dgesture.DragEnd:
+				held = false
+			case nt3dgesture.Pinch:
+				camera.Distance = min(max(camera.Distance/g.Scale, 2), 40)
+			case nt3dgesture.LongPress:
+				half = !half
+				scale := 1.0
+				if half {
+					scale = 0.5
+				}
+				if err := host.SetRenderScale(scale); err != nil {
+					fail(err)
+				}
+			}
+			note("gestures", fmt.Sprintf("%d taps, %d long presses, %d drags, %d pinches; last at css %.0f,%.0f pixel %d,%d",
+				counts[nt3dgesture.Tap], counts[nt3dgesture.LongPress], counts[nt3dgesture.DragStart], counts[nt3dgesture.PinchStart], g.X, g.Y, g.PX, g.PY))
+		},
+		Event: func(e nt3dhost.Event) {
+			switch e.Type {
+			case nt3dhost.Resized:
+				note("surface", fmt.Sprintf("%dx%d, %.2f pixels a css pixel, insets %.0f %.0f %.0f %.0f (host)", e.Size.Width, e.Size.Height, e.Size.ScaleX, e.Insets.Top, e.Insets.Right, e.Insets.Bottom, e.Insets.Left))
+			case nt3dhost.Hidden:
+				note("lifecycle", "hidden")
+			case nt3dhost.Shown:
+				note("lifecycle", "shown again")
+			}
+		},
+	}, nt3dhost.Options{})
+	if session != nil {
+		_ = session.Close()
+	}
+	if err != nil {
+		note("stopped", err.Error()) // The host has already written it over the page.
+	}
 }

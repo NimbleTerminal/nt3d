@@ -21,7 +21,7 @@
     shaderModules: 0,
     shaders: [],
     pipelines: [], // On a cold load: when each pipeline was asked for and ready.
-    gpu: { present: 'gpu' in navigator },
+    gpu: { present: !!navigator.gpu },
     wasm: {},
     gpuCalls: {}, // Per WebGPU call: how many, their total and worst time on the main thread.
     slow: [],     // Each call that held the main thread 20 ms or more.
@@ -81,6 +81,7 @@
       const device = await requestDevice.apply(this, args);
       device.addEventListener('uncapturederror', (e) => fail('gpu: ' + e.error.message));
       device.lost.then((info) => fail('device lost (' + info.reason + '): ' + info.message));
+      Object.defineProperty(state, 'device', { value: device, configurable: true }); // For a test to destroy; not reported.
       return device;
     };
     const createShaderModule = GPUDevice.prototype.createShaderModule;
@@ -227,7 +228,8 @@
       framesPerSecond: rates,
       frameMs: frameTimes(),
       pixels: state.pixels,
-      app: { surface: state.app.surface, deviceLimits: state.app.deviceLimits && parse(state.app.deviceLimits) },
+      timeOrigin: performance.timeOrigin,
+      app: { gc: state.app.gc, surface: state.app.surface, frameTimes: state.app.frameTimes, gestures: state.app.gestures, lifecycle: state.app.lifecycle, stopped: state.app.stopped, deviceLimits: state.app.deviceLimits && parse(state.app.deviceLimits) },
       cold: state.cold,
       appMs: { session: state.app.sessionMs, firstFrame: state.app.firstFrameMs, firstEncode: state.app.firstEncodeMs, startedAt: state.app.startedAt },
       gpuCalls: state.gpuCalls,
@@ -264,6 +266,7 @@
     lines.push(`canvas ${canvas.width}×${canvas.height} px, ${canvas.clientWidth}×${canvas.clientHeight} css, ratio ${devicePixelRatio}`);
     if (state.firstFrameMs) lines.push(`first frame at ${state.firstFrameMs} ms`);
     if (state.app.surface) lines.push('surface ' + state.app.surface);
+    for (const key of ['frameTimes', 'gestures', 'lifecycle', 'stopped']) if (state.app[key]) lines.push(state.app[key]);
     if (state.pixels) lines.push(state.pixels.colors > 1 ? `picture has ${state.pixels.colors} colors in 256 samples` : 'picture is blank');
     const n = (type) => state.pointers['touch ' + type] || 0;
     lines.push(`touches ${n('pointerdown')} down, ${n('pointerup')} up, ${n('pointercancel')} canceled`);
