@@ -135,14 +135,14 @@ move to Done with their commit; git history has the details.
 
 ## Housekeeping
 
-- [ ] **The host (`nt3d/host`): what is left.** A splat test app through it,
-  with the phone's numbers at 100 thousand to 2 million splats and its
-  memory ceiling; a way to the page's own device, queue and texture
+- [ ] **The host (`nt3d/host`): what is left.** The phone's
+  numbers from `examples/splats` (`?bench`, `?grow`, five minutes of
+  flight, from a tab and from the home screen), recorded in
+  `docs/performance/`; a way to the page's own device, queue and texture
   objects, which `gogpu/wgpu`'s browser backend keeps to itself (its
   `HAL()` reports only that the backend is the browser's), and without
   which a video frame cannot be copied into a texture
-  (`GPUQueue.copyExternalImageToTexture`); a
-  home-screen manifest; the render scale natively, which needs the host to
+  (`GPUQueue.copyExternalImageToTexture`); the render scale natively, which needs the host to
   draw into a texture of its own; a TinyGo build in `task ci`; and its
   first tag, `host/v0.1.0`.
 - [ ] **Waits of 100 to 190 ms between frames in a page,** every few

@@ -23,11 +23,12 @@ The library is one module. The demos in `examples/demos` are a second module, so
 
 | Task | Does |
 | --- | --- |
-| `task ci` | format check, race tests (one of which loads `examples/canvas` in a headless Chrome and holds that it draws; it is skipped where there is no Chrome with WebGPU, and fails there with `NT3D_BROWSER_TEST=required`), vet (which also type-checks the GPU tests), native builds, and the complete WebAssembly gallery build |
+| `task ci` | format check, race tests (two of which load `examples/canvas` and `examples/splats` in a headless Chrome and hold that they draw; they are skipped where there is no Chrome with WebGPU, and fail there with `NT3D_BROWSER_TEST=required`), vet (which also type-checks the GPU tests), native builds, and the complete WebAssembly gallery build |
 | `task test-gpu` | the GPU tests, which need a real WebGPU adapter and fail without one |
 | `task fuzz-smoke` | run every decoder, math, and geometry fuzz target briefly on one CPU |
 | `task build-web`, `task serve` | build the browser gallery, and serve it at http://localhost:8768 |
 | `task build-canvas-web`, `task serve-tls` | build the smallest windowed example for the browser, and serve it over HTTPS to a phone (see [On a phone](#on-a-phone)) |
+| `task splats`, `task build-splats-web` | fly around a cloud of Gaussian splats and show what it costs, in a window and built for the browser (see [Measuring a device](#measuring-a-device)) |
 | `task terrain`, `task fur`, … | run a [demo](../demos/) |
 | `task gogpu` | run the native desktop WebGPU window viewer (`examples/gogpu`) |
 | `task models-generate` | regenerate the sample models the models demo embeds |
@@ -58,6 +59,29 @@ The page also records what the browser does of its own accord with touches (page
 `task build-canvas-tinygo` builds the same with TinyGo and its Boehm collector into `dist/canvas-tiny`, a binary well under half the size; it needs `tinygo` installed and is not part of `task ci`. Serve it with `task serve-tls DIR=dist/canvas-tiny`.
 
 What the first runs on an iPhone and an iPad found is in `docs/performance/phone-canvas.md`.
+
+### Measuring a device
+
+`examples/splats` is the app to measure a device with: it flies a camera on a looping path (`nt3d/cam`) around a cloud of Gaussian splats, on the host, and shows what that costs. A drag turns the camera about the cloud, a pinch moves it nearer or farther, a tap picks the splat under it, and a long press opens a panel with the render scale, the splat budget and the size of a synthetic cloud.
+
+```sh
+task build-splats-web                         # dist/splats: app.wasm and its page
+task serve-tls CERT=cert.pem KEY=key.pem DIR=dist/splats
+```
+
+Over the canvas the page shows frames a second, the host's frame times (median, 95th percentile, worst, and frames that missed their slot), the canvas size and render scale, splats loaded and drawn, the WebAssembly memory size, and the time from the page starting to load to its first frame. It posts all of it with the adapter's limits as the canvas page does, and when **Send results** is pressed. The page's address chooses what it draws:
+
+| Address | Does |
+| --- | --- |
+| (nothing) | draws the small cloud bundled with the app |
+| `?splat=URL` | draws a cloud file: a Gaussian PLY, a compressed PLY, an SPZ or a SOG; `&up=y` for a file whose up axis is Y |
+| `?n=500000` | draws a synthetic cloud of that many splats, the same cloud each time, with no file to fetch |
+| `&scale=0.5`, `&budget=250000` | start at that render scale, and draw at most that many splats |
+| `?bench` | measures synthetic clouds of 100 thousand, 500 thousand, 1 million and 2 million splats at render scales 1, 0.75 and 0.5, eight seconds each, reporting after every step |
+| `?grow` | measures a cloud of 500 thousand splats and then ever larger ones, by 500 thousand, until the browser ends the page; the last report says what the device held |
+| `&cold` | makes every shader new to the browser, as on the canvas page |
+
+The page has a web app manifest and the tags that let it be added to a home screen, where it runs without the browser's toolbars; it has no service worker, so it is fetched each time. `task splats -- -n 500000` runs the same app in a window, taking the same settings as flags (`-splat file`, `-budget`, `-bench`); a window has no panel, so there a long press steps the splat budget, and the readout is the window's title.
 
 `DIR`, `ADDR` and `REPORT` change what is served, where, and the report file. Any page can use the channel: `POST` one JSON value of up to 1 MB to `/report`. The server behind the task is `cmd/nt3d-serve`, which serves plain HTTP when given no certificate; that is enough for a browser on the same machine. `task canvas` runs the same app in a native window, where the mouse makes the gestures.
 

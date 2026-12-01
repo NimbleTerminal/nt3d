@@ -1,0 +1,14 @@
+{
+  "name": "nt3d splats",
+  "short_name": "splats",
+  "description": "Flies a camera around a cloud of Gaussian splats and shows what it costs.",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#101218",
+  "theme_color": "#101218",
+  "icons": [
+    { "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
