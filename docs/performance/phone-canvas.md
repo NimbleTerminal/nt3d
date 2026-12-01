@@ -145,3 +145,33 @@ cannot be told from two drags through it.
 - Rotating the phone refits the canvas each way.
 - The page was hidden for 3 minutes 17 seconds and drew again on return, at
   60 frames a second, with the same device and no error.
+
+## The waits between frames, looked at again
+
+On 2026-12-01, at `f00948e`, with `examples/canvas` on the host in Chrome 158
+headless on the same Mac (three loads, 12 to 20 seconds each, a 390×844
+viewport at pixel ratio 3), using Chrome's sampling heap profiler with
+collected objects counted, and its trace of garbage collections:
+
+| | |
+| --- | --- |
+| What JavaScript allocates | 15 KB a frame (14.8 to 15.4) |
+| Where | Go's own bridge: `syscall/js` calls, gets and sets and the table of values behind them (`wasm_exec.js`) make up nearly all of it; the page's own code under 0.5 KB |
+| Collections in 20 s | 10 minor, 10 major |
+| The longest collection | 3.7 ms across the three loads; most under 1 ms |
+| Waits of 100 ms or more between frames | none in any of the three loads |
+
+- In Chrome the page's collector is not the cause: it runs every two
+  seconds or so and never takes a quarter of a frame.
+- The waits were not reproduced in Chrome at this revision, so what caused
+  those recorded above was not found there.
+- On the iPhone, `examples/splats` flew 500 thousand splats for three
+  minutes with no wait of 100 ms or more after its first two seconds (see
+  [phone-splats.md](phone-splats.md)). The waits recorded on the phone all
+  came from this example's page, which wraps every WebGPU call to time it
+  and was being tapped and asked for reports while it ran; whether that
+  page or Safari made them is not settled. Safari's own collector has not
+  been measured: it offers a page no way to.
+- The 15 KB a frame is what calling the browser from Go costs. Fewer calls
+  a frame would lower it, which is the `gogpu/wgpu` browser backend's to
+  do, not the host's.

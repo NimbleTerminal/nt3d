@@ -144,13 +144,17 @@ move to Done with their commit; git history has the details.
   which a video frame cannot be copied into a texture
   (`GPUQueue.copyExternalImageToTexture`); a TinyGo build in `task ci`; and its
   first tag, `host/v0.1.0`.
-- [ ] **Waits of 100 to 190 ms between frames in a page,** every few
-  seconds, on an iPhone, an iPad and in desktop Chrome. They do not line
-  up with Go's garbage collector (measured on the iPhone). Unexplained;
-  the page's own collector, fed by each call from Go into the page, is the
-  next thing to measure. `examples/canvas` allocates about 20 KB a frame
-  in Go; the host's own Go work allocates none of it (a test holds that),
-  and what its calls into the page cost there is unmeasured.
+- [ ] **Waits of 100 to 190 ms between frames in a page** were recorded on
+  an iPhone, an iPad and in desktop Chrome with `examples/canvas`, and are
+  still unexplained, but narrower: not Go's garbage collector (measured on
+  the iPhone), not Chrome's (its longest collection is 3.7 ms), not seen
+  in three later Chrome loads, and not seen in three minutes of
+  `examples/splats` on the iPhone. Next: fly `examples/canvas` and
+  `examples/splats` side by side on the phone without touching either,
+  to tell the canvas page's own instrumentation from Safari. Calls from
+  Go into the page allocate 15 KB a frame in JavaScript; fewer calls a
+  frame is `gogpu/wgpu`'s browser backend's to do. See
+  `docs/performance/phone-canvas.md`.
 - [ ] **Pipelines still compile while the page waits.** Scene pipelines are
   now made on first use, which cut a cold start in Chrome from 22 pipelines
   to 4, but each one a frame needs is still compiled before the browser
