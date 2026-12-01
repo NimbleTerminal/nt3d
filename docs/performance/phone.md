@@ -19,6 +19,7 @@ module (`nimbleterminal.dev/nt3d/host`), measured from 2026-11-30 to
 | Backgrounding and coming back | The device survives and the loop resumes, after 3 and after 15 minutes hidden. Locking the phone was not told apart from hiding the page. | [phone-canvas.md](phone-canvas.md), [phone-splats.md](phone-splats.md) |
 | Minutes of flight | Three minutes measured, not five: the rate falls a seventh in the first minute and then holds. | [phone-splats.md](phone-splats.md) |
 | Low Power Mode | Not measured with it known to be on. A display that offers fewer frames cannot be told from a slow app by frame times alone; the host reports the period it sees, and motion follows the time step either way. | [phone-canvas.md](phone-canvas.md) |
+| A camera's video as a texture | Works on the iPhone with `examples/video`: frames are copied on the GPU with none refused. Copied straight from the video element they arrive without the camera's rotation when the phone is upright; by way of a 2D canvas they are upright. | the guide's Host GPU data page |
 | Size and load time | 9.5 MB of WebAssembly for the splat app (1.9 MB with Brotli), 6.4 MB for the smallest app; fetch 0.3 to 1.9 s, compile 25 to 50 ms, first frame about 1 s warm. TinyGo builds a third of the size. | [phone-splats.md](phone-splats.md) |
 | A first visit | Safari compiles each pipeline before it offers another frame, about half a second apiece on the iPhone, and keeps them afterwards. | [phone-canvas.md](phone-canvas.md), [phone-shaders.md](phone-shaders.md) |
 
@@ -31,6 +32,3 @@ module (`nimbleterminal.dev/nt3d/host`), measured from 2026-11-30 to
 - Low Power Mode, five full minutes of flight, and a captured cloud with
   spherical harmonics.
 - The TinyGo builds on a phone for minutes, or with a large file.
-- Copying a camera's video frame into a texture on a phone. The wgpu nt3d
-  pins can do it (`Queue.CopyExternalImageToTexture`), and did in desktop
-  Chrome and Safari; it has not been tried in iPhone Safari.

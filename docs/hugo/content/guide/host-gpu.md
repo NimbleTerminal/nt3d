@@ -38,6 +38,38 @@ Compute shaders cannot store to sRGB formats, so a host computing a texture writ
 
 **When the view is read.** Each `Encode` reads the texture's current view, so a frame shows the view current when it is encoded, not when `Scene.Frame` made it. A session keeps a sampler (and, for a unorm view, the decoded copy) for each texture, view, format and addressing it draws, and the material bind groups over them, keyed by the views they hold.
 
+### A video
+
+In a page, a video's current frame goes into such a texture on the GPU with `gogpu/wgpu`'s `Queue.CopyExternalImageToTexture`, which is WebGPU's `copyExternalImageToTexture`: the frame never passes through WebAssembly memory. The source is the page's `<video>` element as a `js.Value` (a camera's stream, a file, a canvas, an `ImageBitmap`):
+
+```go
+tex, err := device.CreateTexture(&wgpu.TextureDescriptor{
+    Size:          wgpu.Extent3D{Width: w, Height: h, DepthOrArrayLayers: 1},
+    MipLevelCount: 1, SampleCount: 1, Dimension: wgpu.TextureDimension2D,
+    Format:        gputypes.TextureFormatRGBA8UnormSrgb, // sRGB: sampled in place
+    // The browser draws the frame into the texture, so it is a render
+    // attachment as well as a copy's destination.
+    Usage: wgpu.TextureUsageCopyDst | wgpu.TextureUsageRenderAttachment | wgpu.TextureUsageTextureBinding,
+})
+view, err := device.CreateTextureView(tex, nil)
+texture, err := nt3d.NewExternalTexture(view, gputypes.TextureFormatRGBA8UnormSrgb, fallback)
+
+// Each frame, before the session encodes:
+err = device.Queue().CopyExternalImageToTexture(
+    &wgpu.CopyExternalImageSourceInfo{Source: video},
+    &wgpu.CopyExternalImageDestInfo{Texture: tex},
+    &wgpu.Extent3D{Width: w, Height: h, DepthOrArrayLayers: 1},
+)
+```
+
+- The call exists only in a browser build (`GOOS=js GOARCH=wasm`), as `js.Value` does.
+- A video with no frame to give yet makes the copy an error carrying the browser's exception; skip that frame and draw what the texture holds.
+- A video changes size: a phone's camera turns with the phone. Read `videoWidth` and `videoHeight` each frame and make the texture again when they change, releasing the old one once the frames that drew it are submitted.
+- A phone's camera, copied straight from its video element, arrives turned in Safari: an iPhone held upright reports a 480×640 video and copies the sensor's frame without the rotation the element applies when it shows it (seen on an iPhone 17 Pro Max, Safari 27.2). Draw the video into a 2D canvas its size each frame, which does apply the rotation, and copy from the canvas; it costs one more draw of the frame on the GPU. `examples/video` does this for a camera, and `&direct` in its address copies the element itself, to compare.
+- A file from another origin can be copied only when that origin allows it (`crossOrigin` on the element, and the server's headers).
+
+`examples/video` does all of it on the host: `task build-video-web`, then the page shows a stream it animates itself, the camera with `?camera` (`&front` for the one facing the user), or a file with `?video=URL`; `?canvas` sends any of them through a 2D canvas, as a camera's frames go. `task video` runs the same scene in a window, where there is no video element and the picture is one the app paints and uploads.
+
 ## GPU boxes
 
 `Geometry.GPUBoxes` draws boxes whose records live in a host-owned storage buffer on the session's device, with their count in a host-owned indirect buffer, both written by the host's compute shaders. The session draws them through its ordinary box pipeline, binding `Records` in place of the geometry's uploaded items, with no copy.

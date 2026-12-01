@@ -8,6 +8,7 @@ use (
  ./examples/canvas
  ./examples/splats
  ./examples/shaders
+ ./examples/video
  ./host
 )
 

@@ -41,6 +41,7 @@ tasks:
       - go -C examples/canvas test -mod=readonly ./...
       - go -C examples/splats test -mod=readonly ./...
       - go -C examples/shaders test -mod=readonly ./...
+      - go -C examples/video test -mod=readonly ./...
   test-race:
     cmds:
       - go test -mod=readonly -race ./...
@@ -51,6 +52,7 @@ tasks:
       - go -C examples/canvas test -mod=readonly -race ./...
       - go -C examples/splats test -mod=readonly -race ./...
       - go -C examples/shaders test -mod=readonly -race ./...
+      - go -C examples/video test -mod=readonly -race ./...
   fuzz-smoke:
     desc: Run every fuzz target for FUZZTIME (default 10s) as the fleet does, one process on one CPU
     cmds:
@@ -82,6 +84,8 @@ tasks:
       - GOOS=js GOARCH=wasm go -C examples/splats vet -mod=readonly ./...
       - go -C examples/shaders vet -mod=readonly ./...
       - GOOS=js GOARCH=wasm go -C examples/shaders vet -mod=readonly ./...
+      - go -C examples/video vet -mod=readonly ./...
+      - GOOS=js GOARCH=wasm go -C examples/video vet -mod=readonly ./...
       - go vet -mod=readonly -tags webgpu ./...
       - go -C examples/demos vet -mod=readonly -tags webgpu ./...
       - go -C examples/gogpu vet -mod=readonly -tags webgpu ./...
@@ -89,6 +93,7 @@ tasks:
       - go -C examples/canvas vet -mod=readonly -tags webgpu ./...
       - go -C examples/splats vet -mod=readonly -tags webgpu ./...
       - go -C examples/shaders vet -mod=readonly -tags webgpu ./...
+      - go -C examples/video vet -mod=readonly -tags webgpu ./...
   build:
     desc: Build the library, every tool, and every demo; Go's cache rebuilds only what changed
     deps:
@@ -98,6 +103,7 @@ tasks:
       - build:canvas
       - build:splats
       - build:shaders
+      - build:video
       - for: {var: TOOLS}
         task: build:tool
         vars: {NAME: '{{.ITEM}}'}
@@ -298,6 +304,7 @@ tasks:
       - task: build-canvas-web
       - task: build-splats-web
       - task: build-shaders-web
+      - task: build-video-web
 
   animation:
     desc: Play a generated glTF with joints, morphs, and transform tracks
@@ -442,6 +449,29 @@ tasks:
       - go -C examples/shaders build -mod=readonly -o ../../dist/shaders/app.wasm .
       - cp examples/shaders/web/index.html examples/shaders/web/shaders.js dist/shaders/
       - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/shaders/wasm_exec.js
+
+  build:video:
+    internal: true
+    cmds:
+      - go -C examples/video build -mod=readonly -o ../../bin/nt3d-video .
+
+  video:
+    desc: Draw a moving picture on a screen in a scene, in a native window (examples/video); a page shows a video element there instead
+    deps: [build:video]
+    cmds:
+      - bin/nt3d-video {{.CLI_ARGS}}
+
+  build-video-web:
+    desc: "Build examples/video for the browser into dist/video: a video element's frames copied into a texture nt3d samples (?camera for the camera)"
+    env:
+      GOOS: js
+      GOARCH: wasm
+      CGO_ENABLED: '0'
+    cmds:
+      - mkdir -p dist/video
+      - go -C examples/video build -mod=readonly -o ../../dist/video/app.wasm .
+      - cp examples/video/web/index.html examples/video/web/video.js dist/video/
+      - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/video/wasm_exec.js
 
   build-splats-tinygo:
     desc: Build examples/splats for the browser with TinyGo and its Boehm collector into dist/splats-tiny (needs tinygo; not part of ci)
