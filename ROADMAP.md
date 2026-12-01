@@ -135,10 +135,10 @@ move to Done with their commit; git history has the details.
 
 ## Housekeeping
 
-- [ ] **The host (`nt3d/host`): what is left.** The phone's
-  numbers from `examples/splats` (`?bench`, `?grow`, five minutes of
-  flight, from a tab and from the home screen), recorded in
-  `docs/performance/`; a way to the page's own device, queue and texture
+- [ ] **The host (`nt3d/host`): what is left.** What
+  `examples/splats` has not yet measured on a phone (five minutes of
+  flight, Low Power Mode, an iPad, a captured cloud; the first numbers
+  are in `docs/performance/phone-splats.md`); a way to the page's own device, queue and texture
   objects, which `gogpu/wgpu`'s browser backend keeps to itself (its
   `HAL()` reports only that the backend is the browser's), and without
   which a video frame cannot be copied into a texture
