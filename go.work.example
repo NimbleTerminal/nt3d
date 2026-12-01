@@ -7,6 +7,7 @@ use (
  ./examples/gpuboxes
  ./examples/canvas
  ./examples/splats
+ ./examples/shaders
  ./host
 )
 

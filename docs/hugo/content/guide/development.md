@@ -23,12 +23,13 @@ The library is one module. The demos in `examples/demos` are a second module, so
 
 | Task | Does |
 | --- | --- |
-| `task ci` | format check, race tests (two of which load `examples/canvas` and `examples/splats` in a headless Chrome and hold that they draw; they are skipped where there is no Chrome with WebGPU, and fail there with `NT3D_BROWSER_TEST=required`), vet (which also type-checks the GPU tests), native builds, and the complete WebAssembly gallery build |
+| `task ci` | format check, race tests (three of which load `examples/canvas`, `examples/splats` and `examples/shaders` in a headless Chrome and hold that they draw, the last with every gallery demo's shaders; they are skipped where there is no Chrome with WebGPU, and fail there with `NT3D_BROWSER_TEST=required`), vet (which also type-checks the GPU tests), native builds, and the complete WebAssembly gallery build |
 | `task test-gpu` | the GPU tests, which need a real WebGPU adapter and fail without one |
 | `task fuzz-smoke` | run every decoder, math, and geometry fuzz target briefly on one CPU |
 | `task build-web`, `task serve` | build the browser gallery, and serve it at http://localhost:8768 |
 | `task build-canvas-web`, `task serve-tls` | build the smallest windowed example for the browser, and serve it over HTTPS to a phone (see [On a phone](#on-a-phone)) |
 | `task splats`, `task build-splats-web` | fly around a cloud of Gaussian splats and show what it costs, in a window and built for the browser (see [Measuring a device](#measuring-a-device)) |
+| `task shaders`, `task build-shaders-web` | draw every gallery demo in every variant and list the shaders and pipelines the compiler refused, in a window and built for a browser (see [Every shader through a browser's compiler](#every-shader-through-a-browsers-compiler)) |
 | `task terrain`, `task fur`, … | run a [demo](../demos/) |
 | `task gogpu` | run the native desktop WebGPU window viewer (`examples/gogpu`) |
 | `task models-generate` | regenerate the sample models the models demo embeds |
@@ -86,6 +87,17 @@ The page has a web app manifest and the tags that let it be added to a home scre
 `task build-splats-tinygo` builds it with TinyGo into `dist/splats-tiny`, at about a third of the size (it needs `tinygo` installed and is not part of `task ci`).
 
 What an iPhone made of it, frame rates from 100 thousand to 2 million splats and how many it holds, is in `docs/performance/phone-splats.md`, with what its binary is made of and what makes it smaller.
+
+### Every shader through a browser's compiler
+
+Each browser compiles WGSL with a compiler of its own: Chrome's rejects some shaders the native one accepts, and Safari's is a third. `examples/shaders` draws every demo of the gallery in turn, each plain, multisampled, supersampled and post-processed, on the host, and its page lists what each demo asked for and what the browser said of it: compiler messages with their line, pipelines it would not make, and device errors.
+
+```sh
+task build-shaders-web                        # dist/shaders: app.wasm (about 25 MB) and its page
+task serve-tls CERT=cert.pem KEY=key.pem DIR=dist/shaders
+```
+
+The list is posted when the walk ends, about twenty seconds in desktop Chrome. `?demo=fur,water` draws only those. The host ends an app whose device reports an error, so a demo with a refused shader stops the walk; the page then loads itself again and goes on from the next demo, keeping what it found. A test in `task ci` runs the whole walk in a headless Chrome, so a shader Chrome refuses fails there; `task shaders` does the same in a window, against the native compiler.
 
 `DIR`, `ADDR` and `REPORT` change what is served, where, and the report file. Any page can use the channel: `POST` one JSON value of up to 1 MB to `/report`. The server behind the task is `cmd/nt3d-serve`, which serves plain HTTP when given no certificate; that is enough for a browser on the same machine. `task canvas` runs the same app in a native window, where the mouse makes the gestures.
 

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>nt3d shaders</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101218; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
+  /* The list scrolls over the canvas; the canvas is only something to draw into. */
+  #readout {
+    position: fixed; z-index: 1; margin: 0; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+    padding: calc(8px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) calc(64px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));
+    background: rgba(0, 0, 0, .6); color: #e8e8e8;
+    font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  #readout .bad { color: #ff8a80; }
+  #readout .good { color: #9be29b; }
+  #send { touch-action: manipulation; position: fixed; z-index: 2; right: calc(8px + env(safe-area-inset-right)); bottom: calc(8px + env(safe-area-inset-bottom)); padding: 10px 14px; border: 0; border-radius: 8px; background: #2f6fed; color: #fff; font: 600 14px system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<pre id="readout" role="status" aria-live="polite">Loading…</pre>
+<button id="send" type="button">Send results</button>
+<script src="wasm_exec.js"></script>
+<script src="shaders.js"></script>
+</body>
+</html>

@@ -62,8 +62,12 @@ packages and files and explains what holds the three renderers together.
   them, so run them yourself after touching a renderer, a shader, or a frame.
 - **A shader change is not verified until a browser has compiled it.** Browsers
   use Tint, which rejects some WGSL the native translator accepts.
-  `task build-web` then `task serve`, and load a demo that uses the shader.
-  Moving shader text without changing a byte needs no such check.
+  `TestBrowserCompilesEveryDemosShaders` (in `task ci`) draws every gallery
+  demo in a headless Chrome through `examples/shaders`; it is skipped where
+  no Chrome offers WebGPU, so run it with `NT3D_BROWSER_TEST=required`. A
+  shader no demo draws still needs loading by hand: `task build-web` then
+  `task serve`. Moving shader text without changing a byte needs no such
+  check.
 - **Every demo has a reference picture.** `TestDemosMatchReference` (software,
   in `task ci`) and `TestGPUDemosMatchReference` (in `task test-gpu`) compare
   what each demo draws with `examples/demos/internal/demo/testdata`. When a

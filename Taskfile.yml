@@ -40,6 +40,7 @@ tasks:
       - go -C host test -mod=readonly ./...
       - go -C examples/canvas test -mod=readonly ./...
       - go -C examples/splats test -mod=readonly ./...
+      - go -C examples/shaders test -mod=readonly ./...
   test-race:
     cmds:
       - go test -mod=readonly -race ./...
@@ -49,6 +50,7 @@ tasks:
       - go -C host test -mod=readonly -race ./...
       - go -C examples/canvas test -mod=readonly -race ./...
       - go -C examples/splats test -mod=readonly -race ./...
+      - go -C examples/shaders test -mod=readonly -race ./...
   fuzz-smoke:
     desc: Run every fuzz target for FUZZTIME (default 10s) as the fleet does, one process on one CPU
     cmds:
@@ -78,12 +80,15 @@ tasks:
       - GOOS=js GOARCH=wasm go -C examples/canvas vet -mod=readonly ./...
       - go -C examples/splats vet -mod=readonly ./...
       - GOOS=js GOARCH=wasm go -C examples/splats vet -mod=readonly ./...
+      - go -C examples/shaders vet -mod=readonly ./...
+      - GOOS=js GOARCH=wasm go -C examples/shaders vet -mod=readonly ./...
       - go vet -mod=readonly -tags webgpu ./...
       - go -C examples/demos vet -mod=readonly -tags webgpu ./...
       - go -C examples/gogpu vet -mod=readonly -tags webgpu ./...
       - go -C examples/gpuboxes vet -mod=readonly -tags webgpu ./...
       - go -C examples/canvas vet -mod=readonly -tags webgpu ./...
       - go -C examples/splats vet -mod=readonly -tags webgpu ./...
+      - go -C examples/shaders vet -mod=readonly -tags webgpu ./...
   build:
     desc: Build the library, every tool, and every demo; Go's cache rebuilds only what changed
     deps:
@@ -92,6 +97,7 @@ tasks:
       - build:gpuboxes
       - build:canvas
       - build:splats
+      - build:shaders
       - for: {var: TOOLS}
         task: build:tool
         vars: {NAME: '{{.ITEM}}'}
@@ -291,6 +297,7 @@ tasks:
       - task: build-web
       - task: build-canvas-web
       - task: build-splats-web
+      - task: build-shaders-web
 
   animation:
     desc: Play a generated glTF with joints, morphs, and transform tracks
@@ -412,6 +419,29 @@ tasks:
       - go -C examples/splats build -mod=readonly -o ../../dist/splats/app.wasm .
       - cp examples/splats/web/index.html examples/splats/web/splats.js examples/splats/web/manifest.webmanifest examples/splats/web/icon.png dist/splats/
       - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/splats/wasm_exec.js
+
+  build:shaders:
+    internal: true
+    cmds:
+      - go -C examples/shaders build -mod=readonly -o ../../bin/nt3d-shaders .
+
+  shaders:
+    desc: "Draw every gallery demo in every variant in a native window and print which shaders or pipelines failed (examples/shaders): task shaders -- [-demo fur,water]"
+    deps: [build:shaders]
+    cmds:
+      - bin/nt3d-shaders {{.CLI_ARGS}}
+
+  build-shaders-web:
+    desc: Build examples/shaders for the browser into dist/shaders, a page that puts every gallery demo's shaders through the browser's compiler and reports what it refused
+    env:
+      GOOS: js
+      GOARCH: wasm
+      CGO_ENABLED: '0'
+    cmds:
+      - mkdir -p dist/shaders
+      - go -C examples/shaders build -mod=readonly -o ../../dist/shaders/app.wasm .
+      - cp examples/shaders/web/index.html examples/shaders/web/shaders.js dist/shaders/
+      - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/shaders/wasm_exec.js
 
   build-splats-tinygo:
     desc: Build examples/splats for the browser with TinyGo and its Boehm collector into dist/splats-tiny (needs tinygo; not part of ci)
