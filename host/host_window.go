@@ -75,6 +75,8 @@ func Run(app App, opt Options) error {
 		// A notch away from the user is a step toward the screen.
 		h.wheel(h.mouseX, h.mouseY, -dy*h.recognizer.Config().WheelStep, now())
 	})
+	events.OnKeyPress(func(k gpucontext.Key, mods gpucontext.Modifiers) { h.key(windowKey(k, mods, true)) })
+	events.OnKeyRelease(func(k gpucontext.Key, mods gpucontext.Modifiers) { h.key(windowKey(k, mods, false)) })
 	h.window.OnSuspended(func() { h.hidden(now()) })
 	h.window.OnResumed(h.shown)
 	h.window.OnDeviceLost(func(err error) { h.lost(err.Error()) })

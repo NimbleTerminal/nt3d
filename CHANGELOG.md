@@ -55,8 +55,9 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 - In a page it sizes the canvas to the viewport and draws fewer pixels than the display has when asked (`RenderScale`, `PixelBudget`, both changeable while running, and `Fit` for the arithmetic), asks the device for every limit the adapter offers, uses the browser's preferred format, stops the browser answering touches for itself, and writes a failure over the canvas. A lost device ends `Run` with `ErrDeviceLost`.
 - `nimbleterminal.dev/nt3d/host/gesture` recognizes taps, long presses, drags and pinches from pointer events, in plain Go, with the mouse making the same gestures; it allocates nothing once made and has a fuzz target.
 - `Clock` and `Meter` give steps an app can move by and running frame-time figures (median, 95th percentile, worst, the display's period, missed slots) at any display rate.
+- `App.Key` hands the app each key pressed or released, named by the code browsers give the physical key (`"KeyW"`, `"Space"`, `"ArrowLeft"`) in a window and in a page alike, with the modifiers held.
 - Natively it runs on the GoGPU window library, where the device has the default limits. A render scale or pixel budget works there as in a page: the app draws into a smaller texture of the host's, which the host scales up to the window in the same frame.
-- `examples/gpuboxes` now runs on the host, in a window as before and in a page (`task build-gpuboxes-web`): its compute passes and nt3d's share the frame's encoder there too, and a tap picks on the GPU. Its keys are gone with the window library's events: a long press takes the place of `R`, and the picture-in-picture view is always shown.
+- `examples/gpuboxes` now runs on the host, in a window as before and in a page (`task build-gpuboxes-web`): its compute passes and nt3d's share the frame's encoder there too, and a tap picks on the GPU. A long press does what `R` does, for a screen with no keyboard; `R`, `V` and Escape work through the host's keys.
 
 ### On a phone
 

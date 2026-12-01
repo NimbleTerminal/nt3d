@@ -200,6 +200,21 @@ func (h *Host) listen() {
 		h.wheel(e.Get("clientX").Float()-h.left, e.Get("clientY").Float()-h.top, delta, milliseconds(e.Get("timeStamp").Float()))
 	})
 	changed := func(js.Value) { h.stale = true }
+	// Keys go to the app and still to the browser: its own shortcuts are
+	// the user's.
+	for _, event := range []string{"keydown", "keyup"} {
+		down := event == "keydown"
+		h.on(window, event, true, func(e js.Value) {
+			code := e.Get("code")
+			if code.Type() != js.TypeString {
+				return
+			}
+			h.key(Key{
+				Code: code.String(), Down: down, Repeat: down && e.Get("repeat").Truthy(),
+				Shift: e.Get("shiftKey").Truthy(), Control: e.Get("ctrlKey").Truthy(), Alt: e.Get("altKey").Truthy(), Meta: e.Get("metaKey").Truthy(),
+			})
+		})
+	}
 	h.on(window, "resize", true, changed)
 	h.on(window, "orientationchange", true, changed)
 	if vv := window.Get("visualViewport"); vv.Truthy() {

@@ -16,7 +16,9 @@
 //   - Tap or click: pick; the title shows the box's datum, and the compute
 //     shader highlights it. A tap inside the picture-in-picture top view (a
 //     second GPUSession drawing a sub-viewport) picks through it
-//   - Long press: recreate the box buffers and the texture at the next size
+//   - Long press, or R: recreate the box buffers and the texture at the next size
+//   - V: show or hide the picture-in-picture view
+//   - Escape: quit
 package main
 
 import (
@@ -241,6 +243,7 @@ func main() {
 		boxID, groundID   nt3d.NodeID
 		sizeIndex         int
 		wantResize        bool
+		pipOff            bool // V hides the picture-in-picture view.
 		elapsed           time.Duration
 		frames            int
 		surfW, surfH      int // The last frame's target, in pixels.
@@ -290,6 +293,20 @@ func main() {
 				if err := s.MarkSubmitted(); err != nil {
 					log.Printf("MarkSubmitted: %v", err)
 				}
+			}
+		},
+		// Where there is a keyboard, the keys the example had before the host.
+		Key: func(k nt3dhost.Key) {
+			if !k.Down || k.Repeat {
+				return
+			}
+			switch k.Code {
+			case "KeyR":
+				wantResize = true
+			case "KeyV":
+				pipOff = !pipOff
+			case "Escape":
+				host.Stop()
 			}
 		},
 		Gesture: func(gs nt3dhost.Gesture) {
@@ -376,7 +393,7 @@ func main() {
 			}
 			mainHeld = cur
 			pipRect = image.Rectangle{}
-			if surfW >= 320 && surfH >= 240 {
+			if !pipOff && surfW >= 320 && surfH >= 240 {
 				pw, ph := surfW/3, surfH/3
 				pipRect = image.Rect(surfW-pw-16, 16, surfW-16, 16+ph)
 				top := camera

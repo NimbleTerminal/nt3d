@@ -32,6 +32,9 @@ type App struct {
 	Submitted func()
 	// Gesture is called for each gesture recognized, between frames.
 	Gesture func(g Gesture)
+	// Key is called for each key pressed or released, where there is a
+	// keyboard, between frames.
+	Key func(k Key)
 	// Event is called when something about the host changes.
 	Event func(e Event)
 }

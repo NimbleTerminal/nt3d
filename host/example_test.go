@@ -93,6 +93,11 @@ func ExampleRun() {
 				distance /= g.Scale
 			}
 		},
+		Key: func(k nt3dhost.Key) {
+			if k.Down && k.Code == "KeyR" { // The key where a US keyboard has R.
+				distance = 4
+			}
+		},
 	}, nt3dhost.Options{Title: "an app"})
 	if err != nil {
 		fmt.Println(err) // Also written over the page, where a phone's user can read it.

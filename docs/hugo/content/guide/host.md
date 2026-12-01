@@ -81,6 +81,20 @@ Three things it decides that an app might otherwise have to:
 
 In a page the host stops the browser answering touches for itself: the page does not scroll, zoom or select, and each touch on the canvas is refused where it starts, which is what keeps Safari's magnifier and its back swipe away. The pointer events still arrive. A control laid over the canvas should set `touch-action: manipulation` in CSS, or two quick taps on it zoom the page.
 
+## Keys
+
+Where there is a keyboard, `App.Key` is called for each key pressed or released, with the modifiers held. A key is named for where it is, not what it types, by the codes browsers use (`KeyboardEvent.code`): `"KeyW"`, `"Digit1"`, `"Space"`, `"Escape"`, `"ArrowLeft"`. A window names its keys the same way, so one switch serves both:
+
+```go
+Key: func(k nt3dhost.Key) {
+    if k.Down && k.Code == "KeyR" {
+        reset()
+    }
+},
+```
+
+In a page the keys still reach the browser, whose shortcuts are the user's. A page marks the presses that come from a held key (`Repeat`); a window does not tell them from a first press.
+
 ## Frame times
 
 `Host.FrameTimes` reports, over the last 240 frames, the median, the 95th percentile and the worst time between frames, the display's period, and how many of its slots went by without a frame. The period is measured, so the figures mean the same at 60 Hz and at 120.
