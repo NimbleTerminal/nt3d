@@ -19,8 +19,7 @@ with the serving machine's address removed.
   a bench, so read the frame rates as within a third.
 
 Not measured here: five minutes of continuous flight, Low Power Mode, an
-iPad, a captured cloud with spherical harmonics, and what the WebAssembly
-binary is made of.
+iPad, and a captured cloud with spherical harmonics.
 
 ## Frame rate
 
@@ -100,3 +99,64 @@ effect while running.
 
 One page, the one that came up after Safari ended its predecessor, reported
 a single `Script error.` with no detail; it went on drawing. Unexplained.
+
+## What the binary is made of
+
+`examples/splats` built for `js/wasm` with Go 1.26.8, at `eee042b`, measured
+on the build machine. Of its 9.97 MB, 6.35 MB is code, 3.40 MB is data
+(Go's function tables, type information and constants, the shaders' text
+among them; not divided by package here), and 0.19 MB is function names.
+
+The code, by package, from the binary's own function names:
+
+| Package | Code | Share of code |
+| --- | --- | --- |
+| Go's `runtime` | 1.18 MB | 18.6% |
+| `nt3d` (the engine) | 1.14 MB | 18.0% |
+| `nt3d/mesh` (PLY, OBJ, STL, 3MF) | 0.36 MB | 5.6% |
+| `regexp` and `regexp/syntax` (the engine imports it) | 0.26 MB | 4.2% |
+| zstd, for SPZ (`klauspost/compress`) | 0.25 MB | 3.9% |
+| `encoding/json` | 0.23 MB | 3.6% |
+| `slices` | 0.20 MB | 3.2% |
+| `reflect` | 0.16 MB | 2.5% |
+| `time` | 0.15 MB | 2.4% |
+| WebP, for SOG (`x/image/vp8`, `vp8l`) | 0.14 MB | 2.2% |
+| `encoding/xml` (3MF) | 0.12 MB | 1.9% |
+| `fmt` | 0.11 MB | 1.8% |
+| `gogpu/wgpu`, browser backend | 0.16 MB | 2.6% |
+| `nt3d/host` | 0.05 MB | 0.8% |
+| the example itself | 0.06 MB | 0.9% |
+
+No one package dominates: Go's runtime and the engine are each under a
+fifth of the code, and the rest is a long tail of the standard library.
+
+What each change makes of it:
+
+| Build | Raw | gzip | Brotli |
+| --- | --- | --- | --- |
+| As `task build-splats-web` builds it | 9.97 MB | 2.71 MB | 1.96 MB |
+| `-ldflags="-s -w"` | 9.77 MB | 2.66 MB | 1.94 MB |
+| `-ldflags="-s -w" -trimpath` | 9.74 MB | 2.66 MB | 1.94 MB |
+| `-s -w`, then `wasm-opt -Oz` | 8.99 MB | 2.64 MB | 1.96 MB |
+| `-s -w`, without the SPZ decoder | 9.15 MB | 2.49 MB | 1.82 MB |
+| `-s -w`, without the SPZ and SOG decoders | 8.79 MB | 2.40 MB | 1.75 MB |
+| `-s -w`, without `nt3d/mesh` at all (synthetic clouds only, not clustered) | 7.04 MB | 1.92 MB | 1.41 MB |
+| TinyGo 0.44, `-gc=boehm -no-debug` (`task build-splats-tinygo`) | 3.41 MB | 1.27 MB | 0.91 MB |
+| For comparison: `examples/canvas`, `-s -w` | 6.77 MB | 1.84 MB | 1.35 MB |
+| For comparison: a Go program that prints one line, `-s -w` | 2.59 MB | 0.74 MB | 0.56 MB |
+
+- The linker flags and `wasm-opt` are not worth having: about 1% once
+  compressed, and `wasm-opt` makes the Brotli size no smaller.
+- Decoders are the cheap reduction. An app that reads one splat format
+  should link only that one: SPZ costs 0.12 MB of Brotli for zstd, SOG 0.07
+  MB for WebP and zip, and the mesh package with its 3MF, OBJ and image
+  readers 0.34 MB more. A splat app with one decoder and no mesh formats
+  would be near 1.5 MB of Brotli.
+- The engine and host with nothing else are the floor for the Go compiler:
+  1.35 MB of Brotli (`examples/canvas`), of which a bare Go program is 0.56.
+- TinyGo halves it again. Its build of this app draws the bundled SOG
+  cloud and a synthetic cloud of 300 thousand splats in desktop Chrome at
+  the rate the Go build does; it has not been run on a phone, for minutes,
+  or with a large file.
+- The engine's use of `regexp` costs every app 0.26 MB of code, which is
+  more than the host and the example together.

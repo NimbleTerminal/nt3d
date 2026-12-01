@@ -413,6 +413,14 @@ tasks:
       - cp examples/splats/web/index.html examples/splats/web/splats.js examples/splats/web/manifest.webmanifest examples/splats/web/icon.png dist/splats/
       - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/splats/wasm_exec.js
 
+  build-splats-tinygo:
+    desc: Build examples/splats for the browser with TinyGo and its Boehm collector into dist/splats-tiny (needs tinygo; not part of ci)
+    cmds:
+      - mkdir -p dist/splats-tiny
+      - cd examples/splats && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/splats-tiny/app.wasm .
+      - cp examples/splats/web/index.html examples/splats/web/splats.js examples/splats/web/manifest.webmanifest examples/splats/web/icon.png dist/splats-tiny/
+      - install -m 644 "$(tinygo env TINYGOROOT)/targets/wasm_exec.js" dist/splats-tiny/wasm_exec.js
+
   build-gpuboxes-web:
     desc: Build examples/gpuboxes for the browser into dist/gpuboxes, its compute passes and nt3d's in the host's frame
     env:

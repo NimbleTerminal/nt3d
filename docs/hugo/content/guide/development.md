@@ -83,7 +83,9 @@ Over the canvas the page shows frames a second, the host's frame times (median, 
 
 The page has a web app manifest and the tags that let it be added to a home screen, where it runs without the browser's toolbars; it has no service worker, so it is fetched each time. `task splats -- -n 500000` runs the same app in a window, taking the same settings as flags (`-splat file`, `-budget`, `-bench`); a window has no panel, so there a long press steps the splat budget, and the readout is the window's title.
 
-What an iPhone made of it, frame rates from 100 thousand to 2 million splats and how many it holds, is in `docs/performance/phone-splats.md`.
+`task build-splats-tinygo` builds it with TinyGo into `dist/splats-tiny`, at about a third of the size (it needs `tinygo` installed and is not part of `task ci`).
+
+What an iPhone made of it, frame rates from 100 thousand to 2 million splats and how many it holds, is in `docs/performance/phone-splats.md`, with what its binary is made of and what makes it smaller.
 
 `DIR`, `ADDR` and `REPORT` change what is served, where, and the report file. Any page can use the channel: `POST` one JSON value of up to 1 MB to `/report`. The server behind the task is `cmd/nt3d-serve`, which serves plain HTTP when given no certificate; that is enough for a browser on the same machine. `task canvas` runs the same app in a native window, where the mouse makes the gestures.
 
