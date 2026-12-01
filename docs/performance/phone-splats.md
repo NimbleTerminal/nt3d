@@ -158,5 +158,7 @@ What each change makes of it:
   cloud and a synthetic cloud of 300 thousand splats in desktop Chrome at
   the rate the Go build does; it has not been run on a phone, for minutes,
   or with a large file.
-- The engine's use of `regexp` costs every app 0.26 MB of code, which is
-  more than the host and the example together.
+- The engine's use of `regexp` cost every app 0.26 MB of code, more than
+  the host and the example together. It has since been removed: this app
+  is then 9.49 MB (2.59 MB gzip, 1.88 MB Brotli) and `examples/canvas` 6.41
+  MB (1.75 MB gzip, 1.28 MB Brotli), built as the tasks build them.

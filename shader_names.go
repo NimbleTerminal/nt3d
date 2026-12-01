@@ -4,7 +4,6 @@ package nt3d
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -17,7 +16,76 @@ import (
 // the scene shader declares are therefore reserved, and a hook that takes one
 // is refused when it is made, by name.
 
-var wgslDeclaration = regexp.MustCompile(`\b(?:fn|struct|alias|const|override|var(?:\s*<[^>]*>)?)\s+([A-Za-z_][A-Za-z0-9_]*)`)
+// wgslDeclarations adds to names every name top declares: the identifier
+// after fn, struct, alias, const, override or var, where a var may carry
+// its address space in angle brackets first. top is module-scope text, with
+// comments and bodies already blanked out. It is written by hand because
+// package regexp would cost every WebAssembly build a quarter of a megabyte;
+// a test holds it to the regular expression it stands for:
+//
+//	\b(?:fn|struct|alias|const|override|var(?:\s*<[^>]*>)?)\s+([A-Za-z_][A-Za-z0-9_]*)
+func wgslDeclarations(top []byte, names map[string]bool) {
+	word := func(c byte) bool {
+		return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	space := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r' }
+	// name is where the declared name after a keyword ends, given where the
+	// keyword's own text ends: one space or more, then an identifier.
+	name := func(at int) (start, end int, ok bool) {
+		start = at
+		for start < len(top) && space(top[start]) {
+			start++
+		}
+		if start == at || start == len(top) || !word(top[start]) || top[start] >= '0' && top[start] <= '9' {
+			return 0, 0, false
+		}
+		end = start
+		for end < len(top) && word(top[end]) {
+			end++
+		}
+		return start, end, true
+	}
+	for i := 0; i < len(top); {
+		if !word(top[i]) {
+			i++
+			continue
+		}
+		end := i
+		for end < len(top) && word(top[end]) {
+			end++
+		}
+		keyword := string(top[i:end])
+		i = end
+		switch keyword {
+		case "fn", "struct", "alias", "const", "override", "var":
+		default:
+			continue
+		}
+		start, stop, ok := 0, 0, false
+		if keyword == "var" {
+			// var<private> x, var <storage, read> x: the brackets first.
+			open := end
+			for open < len(top) && space(top[open]) {
+				open++
+			}
+			if open < len(top) && top[open] == '<' {
+				for closing := open + 1; closing < len(top); closing++ {
+					if top[closing] == '>' {
+						start, stop, ok = name(closing + 1)
+						break
+					}
+				}
+			}
+		}
+		if !ok {
+			start, stop, ok = name(end)
+		}
+		if ok {
+			names[string(top[start:stop])] = true
+			i = stop
+		}
+	}
+}
 
 // wgslDeclared returns the names src declares at module scope.
 func wgslDeclared(src string) map[string]bool {
@@ -51,9 +119,7 @@ func wgslDeclared(src string) map[string]bool {
 		}
 	}
 	names := map[string]bool{}
-	for _, m := range wgslDeclaration.FindAllSubmatch(top, -1) {
-		names[string(m[1])] = true
-	}
+	wgslDeclarations(top, names)
 	return names
 }
 

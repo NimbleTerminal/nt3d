@@ -145,9 +145,6 @@ move to Done with their commit; git history has the details.
   (`GPUQueue.copyExternalImageToTexture`); the render scale natively, which needs the host to
   draw into a texture of its own; a TinyGo build in `task ci`; and its
   first tag, `host/v0.1.0`.
-- [ ] **`regexp` in the engine costs every WebAssembly app 0.26 MB of code.**
-  Only `shader_names.go` imports it; a hand-written scan would drop it.
-  Measured in `docs/performance/phone-splats.md`.
 - [ ] **Waits of 100 to 190 ms between frames in a page,** every few
   seconds, on an iPhone, an iPad and in desktop Chrome. They do not line
   up with Go's garbage collector (measured on the iPhone). Unexplained;
