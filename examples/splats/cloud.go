@@ -81,13 +81,16 @@ func hue(h, v float64) color.RGBA {
 // world is what the app draws: a scene holding one cloud, and the flight
 // around it.
 type world struct {
-	scene  *nt3d.Scene
-	flight *flight
-	node   nt3d.NodeID
-	held   bool    // The scene holds a cloud at node.
-	loaded int     // Splats in the cloud.
-	name   string  // What the cloud is, for the readout.
-	madeMs float64 // What building or decoding it, and clustering it, took.
+	scene      *nt3d.Scene
+	flight     *flight
+	node       nt3d.NodeID
+	batchNodes []nt3d.NodeID
+	held       bool    // The scene holds a cloud or mesh grid at node.
+	loaded     int     // Splats in the cloud.
+	batches    int     // Mesh batches when in -batches mode.
+	triangles  int     // Mesh triangles when in -batches mode.
+	name       string  // What the cloud or scene is, for the readout.
+	madeMs     float64 // What building or decoding it, and clustering it, took.
 }
 
 // newWorld is an empty scene that draws every splat it is given.
@@ -157,6 +160,7 @@ func (w *world) set(m *nt3dmesh.Model, name string, began time.Time) error {
 	if err != nil {
 		return err
 	}
+	w.batchNodes, w.batches, w.triangles = nil, 0, 0
 	w.node, w.held, w.flight, w.loaded, w.name = node, true, flight, splats, name
 	w.madeMs = float64(time.Since(began).Microseconds()) / 1000
 	return nil

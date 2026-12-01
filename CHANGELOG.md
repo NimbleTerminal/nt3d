@@ -24,7 +24,7 @@ fragment (see [Fixed](#fixed)).
 | GPU picking | `GPUSession.RequestPick`, `PollPick` | What a frame shows at a pixel, asked and answered without waiting |
 | Warming up | `GPUSession.Warm` | Compiles and uploads what a frame needs at a time the host chooses |
 | An example | `task gpuboxes` | The three together in a window, with a picture-in-picture view |
-| A host | `nimbleterminal.dev/nt3d/host` | One app, full screen in a page and in a native window, with gestures |
+| A host | `nimbleterminal.dev/nt3d/host` | One app, full screen in a page, on iOS/iPadOS, and in a native window, with gestures |
 | Splats across clouds | both renderers | Overlapping Gaussian clouds blended in depth order, splat by splat |
 | Tile retries | `nt3d/tiles3d/scene` | `Options.MaxRetries`, `Options.RetryDelay`, `Stats.Failing` |
 | Point reach | `Frame.PointsReach` | Whether a draw's points can be picked at a pixel, to skip the clouds that cannot |
@@ -56,7 +56,8 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 - `nimbleterminal.dev/nt3d/host/gesture` recognizes taps, long presses, drags and pinches from pointer events, in plain Go, with the mouse making the same gestures; it allocates nothing once made and has a fuzz target.
 - `Clock` and `Meter` give steps an app can move by and running frame-time figures (median, 95th percentile, worst, the display's period, missed slots) at any display rate.
 - `App.Key` hands the app each key pressed or released, named by the code browsers give the physical key (`"KeyW"`, `"Space"`, `"ArrowLeft"`) in a window and in a page alike, with the modifiers held.
-- Natively it runs on the GoGPU window library, where the device has the default limits. A render scale or pixel budget works there as in a page: the app draws into a smaller texture of the host's, which the host scales up to the window in the same frame.
+- Natively on a desktop it runs on the GoGPU window library, where the device has the default limits. A render scale or pixel budget works there as in a page: the app draws into a smaller texture of the host's, which the host scales up to the window in the same frame.
+- Natively on iOS and iPadOS (`GOOS=ios GOARCH=arm64`, cgo confined to `nt3d/host`), it drives a full-screen `CAMetalLayer` through `gogpu/wgpu`'s Metal backend on a 120 Hz `CADisplayLink`, scaling smaller `RenderScale` or `PixelBudget` drawables in Core Animation hardware, reporting safe-area insets in UIKit points, mapping UIKit touches, Apple Pencil, trackpad pointers/scroll and hardware keyboards into the shared gesture and key model, draining GPU work before background suspension, and showing GPU failures in an on-screen banner. `host/ios/build.sh` (`task build-canvas-ios`, `task build-splats-ios`) wraps any `nt3d/host` app in a generated Swift shell for simulator or device, and `host/ios/{sim.py,device.py}` install and launch it. Side-by-side M5 iPad Pro native and Safari benchmarks (`examples/splats -batches`, `-bgload`, `-memcheck`) live in `docs/performance/ipad-native.md`.
 - `examples/gpuboxes` now runs on the host, in a window as before and in a page (`task build-gpuboxes-web`): its compute passes and nt3d's share the frame's encoder there too, and a tap picks on the GPU. A long press does what `R` does, for a screen with no keyboard; `R`, `V` and Escape work through the host's keys.
 
 ### On a phone

@@ -305,6 +305,35 @@ tasks:
       - task: build-splats-web
       - task: build-shaders-web
       - task: build-video-web
+      - task: check-ios
+
+  check-ios:
+    desc: Vet nt3d/host and compile and link examples/canvas with the Swift iOS shell when Xcode's iphoneos SDK is installed
+    cmds:
+      - |
+        if command -v xcrun >/dev/null 2>&1 && xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          cc="$(xcrun --sdk iphoneos --find clang) -target arm64-apple-ios18.0 -isysroot $sdk"
+          mkdir -p bin/ios-ci
+          trap 'rm -rf bin/ios-ci' EXIT
+          CC="$cc" GOOS=ios GOARCH=arm64 CGO_ENABLED=1 go -C host vet -mod=readonly ./...
+          CC="$cc" GOOS=ios GOARCH=arm64 CGO_ENABLED=1 go -C examples/canvas build -mod=readonly -buildmode=c-archive -o ../../bin/ios-ci/libnt3dapp.a .
+          xcrun --sdk iphoneos swiftc -O -parse-as-library -module-cache-path "$(pwd)/bin/ios-ci/module-cache" \
+            -target arm64-apple-ios18.0 -sdk "$sdk" \
+            -import-objc-header host/ios/HostBridge.h host/ios/HostApp.swift \
+            "$(pwd)/bin/ios-ci/libnt3dapp.a" -framework Metal -framework QuartzCore -framework UIKit -framework Foundation \
+            -o "$(pwd)/bin/ios-ci/NT3DCanvas"
+        fi
+
+  build-canvas-ios:
+    desc: "Build examples/canvas as an iOS/iPadOS .app bundle: task build-canvas-ios [-- iphonesimulator|iphoneos|device]"
+    cmds:
+      - sh host/ios/build.sh --pkg ./examples/canvas {{.CLI_ARGS | default "iphonesimulator"}}
+
+  build-splats-ios:
+    desc: "Build examples/splats as an iOS/iPadOS .app bundle: task build-splats-ios [-- iphonesimulator|iphoneos|device]"
+    cmds:
+      - sh host/ios/build.sh --pkg ./examples/splats {{.CLI_ARGS | default "iphonesimulator"}}
 
   animation:
     desc: Play a generated glTF with joints, morphs, and transform tracks

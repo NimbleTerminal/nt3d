@@ -28,6 +28,7 @@ The library is one module. The demos in `examples/demos` are a second module, so
 | `task fuzz-smoke` | run every decoder, math, and geometry fuzz target briefly on one CPU |
 | `task build-web`, `task serve` | build the browser gallery, and serve it at http://localhost:8768 |
 | `task build-canvas-web`, `task serve-tls` | build the smallest windowed example for the browser, and serve it over HTTPS to a phone (see [On a phone](#on-a-phone)) |
+| `task build-canvas-ios`, `task build-splats-ios` | build `examples/canvas` or `examples/splats` as an iOS/iPadOS `.app` bundle (`iphonesimulator`, `iphoneos`, or signed `device`; see [Native iOS and iPadOS](#native-ios-and-ipados)) |
 | `task splats`, `task build-splats-web` | fly around a cloud of Gaussian splats and show what it costs, in a window and built for the browser (see [Measuring a device](#measuring-a-device)) |
 | `task shaders`, `task build-shaders-web` | draw every gallery demo in every variant and list the shaders and pipelines the compiler refused, in a window and built for a browser (see [Every shader through a browser's compiler](#every-shader-through-a-browsers-compiler)) |
 | `task video`, `task build-video-web` | draw a moving picture on a screen in a scene: a video element's frames in a page, the camera's with `?camera` (see [A video](../host-gpu/#a-video)) |
@@ -80,6 +81,7 @@ Over the canvas the page shows frames a second, the host's frame times (median, 
 | `?n=500000` | draws a synthetic cloud of that many splats, the same cloud each time, with no file to fetch |
 | `&scale=0.5`, `&budget=250000` | start at that render scale, and draw at most that many splats |
 | `?bench` | measures synthetic clouds of 100 thousand, 500 thousand, 1 million and 2 million splats at render scales 1, 0.75 and 0.5, eight seconds each, reporting after every step |
+| `?batches` (`-batches 450`) | draws 450 unshared textured mesh batches (630,000 triangles), splitting CPU cost between `Scene.Frame` and `GPUSession.Encode`; combine with `-bgload` to stream new batches on a background goroutine, or `-memcheck` to measure footprint before, during, and after 2 million splats |
 | `?grow` | measures a cloud of 500 thousand splats and then ever larger ones, by 500 thousand, until the browser ends the page; the last report says what the device held |
 | `&cold` | makes every shader new to the browser, as on the canvas page |
 
@@ -88,6 +90,23 @@ The page has a web app manifest and the tags that let it be added to a home scre
 `task build-splats-tinygo` builds it with TinyGo into `dist/splats-tiny`, at about a third of the size (it needs `tinygo` installed and is not part of `task ci`).
 
 What an iPhone made of it, frame rates from 100 thousand to 2 million splats and how many it holds, is in `docs/performance/phone-splats.md`, with what its binary is made of and what makes it smaller.
+
+### Native iOS and iPadOS
+
+Any Go `main` package written against `nimbleterminal.dev/nt3d/host` builds as a native iOS or iPadOS app without source changes through `host/ios/build.sh`, which compiles Go as a `c-archive` static library (`GOOS=ios GOARCH=arm64 CGO_ENABLED=1`) and wraps it in a minimal Swift `CAMetalLayer` shell:
+
+```sh
+# Simulator (needs Xcode; no signing team required)
+task build-canvas-ios
+python3 host/ios/sim.py --app bin/ios/canvas/iphonesimulator/NT3DCanvas.app
+
+# Paired physical iPad or iPhone (Developer Mode enabled on the device)
+# Put DEVELOPMENT_TEAM = <TEAM_ID> in git-ignored Signing.local.xcconfig
+task build-canvas-ios -- device
+python3 host/ios/device.py --app bin/ios/canvas/device/NT3DCanvas.app --console
+```
+
+Passing flags after `--` (for instance `python3 host/ios/device.py --app bin/ios/splats/device/NT3DSplats.app --console -- -bench -exit`) forwards them into Go's `os.Args` after stripping UIKit's launch defaults. Where Xcode's `iphoneos` SDK is installed, `task ci` also vets `nt3d/host` for `ios/arm64`, builds `examples/canvas` as an iOS `c-archive`, and compiles and links `host/ios/HostApp.swift` against it. Side-by-side native and Safari numbers on an M5 iPad Pro are in `docs/performance/ipad-native.md`.
 
 ### Every shader through a browser's compiler
 

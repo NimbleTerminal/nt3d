@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-//go:build !(js && wasm)
+//go:build !(js && wasm) && !ios
 
 package nt3dhost
 

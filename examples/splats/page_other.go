@@ -21,8 +21,12 @@ func readParams() params {
 	flag.IntVar(&p.n, "n", 0, "draw a synthetic cloud of this many splats")
 	flag.Float64Var(&p.scale, "scale", 0, "the render scale, above 0 and at most 1 (0 = 1)")
 	flag.IntVar(&p.budget, "budget", 0, "the most splats to draw (0 = all)")
-	flag.BoolVar(&p.bench, "bench", false, "measure every cloud size")
+	flag.IntVar(&p.batches, "batches", 0, "draw N distinct textured mesh batches instead of splats (e.g. 450)")
+	flag.BoolVar(&p.bgload, "bgload", false, "stream mesh batches on a background goroutine while drawing")
+	flag.BoolVar(&p.memcheck, "memcheck", false, "measure memory footprint before, during, and after 2M splats")
+	flag.BoolVar(&p.bench, "bench", false, "measure every cloud size (or batch scale)")
 	flag.BoolVar(&p.grow, "grow", false, "add splats until the device gives up")
+	flag.BoolVar(&p.exit, "exit", false, "exit when bench or memcheck completes")
 	flag.IntVar(&p.frames, "frames", 0, "exit after N frames (0 = run until closed)")
 	flag.Parse()
 	return p
@@ -39,12 +43,11 @@ func note(key string, value any) {
 // show puts the readout in the window's title, and in the log every ten
 // seconds or so.
 func show(h *nt3dhost.Host, s stats) {
-	budget := "all"
-	if s.Budget > 0 {
-		budget = fmt.Sprint(s.Budget)
+	line := fmt.Sprintf("%.0f frames/s · median %.1f, p95 %.1f, worst %.1f ms · %d of %d missed · %d×%d · %s · %.2f ms in the app (frame %.2f, encode %.2f) · heap %.0f MB",
+		s.FPS, s.MedianMs, s.P95Ms, s.WorstMs, s.Missed, s.Window, s.Width, s.Height, s.Cloud, s.CostMs, s.FrameMs, s.EncodeMs, s.HeapMB)
+	if s.FootprintMB > 0 {
+		line += fmt.Sprintf(" · footprint %.0f MB", s.FootprintMB)
 	}
-	line := fmt.Sprintf("%.0f frames/s · median %.1f, p95 %.1f, worst %.1f ms · %d of %d missed · %d×%d · %d of %d splats (budget %s) · %.2f ms in the app · heap %.0f MB",
-		s.FPS, s.MedianMs, s.P95Ms, s.WorstMs, s.Missed, s.Window, s.Width, s.Height, s.Drawn, s.Loaded, budget, s.CostMs, s.HeapMB)
 	h.SetTitle("nt3d splats · " + line)
 	if s.Frames%600 == 0 {
 		log.Print(line)

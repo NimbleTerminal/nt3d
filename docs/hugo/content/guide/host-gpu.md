@@ -70,6 +70,8 @@ err = device.Queue().CopyExternalImageToTexture(
 
 `examples/video` does all of it on the host: `task build-video-web`, then the page shows a stream it animates itself, the camera with `?camera` (`&front` for the one facing the user), or a file with `?video=URL`; `?canvas` sends any of them through a 2D canvas, as a camera's frames go. `task video` runs the same scene in a window, where there is no video element and the picture is one the app paints and uploads.
 
+On native iOS and iPadOS (`GOOS=ios`), `h.Device().HAL().Metal.Device` already exposes the underlying `id<MTLDevice>` needed for `CVMetalTextureCacheCreateTextureFromImage` over an AVFoundation or ARKit `CVPixelBuffer`, and `NewExternalTexture` already samples `BGRA8UnormSrgb` and `RGBA8UnormSrgb` views in place. What `gogpu/wgpu` v0.35.6 does not yet expose is a constructor wrapping an external `id<MTLTexture>` as a `*wgpu.Texture` / `*wgpu.TextureView`; until that small wrapper is added to `wgpu`, an iOS app copies locked `CVPixelBuffer` bytes into a `BGRA8UnormSrgb` `wgpu.Texture` with `Queue.WriteTexture` (one unified-memory copy on Apple Silicon).
+
 ## GPU boxes
 
 `Geometry.GPUBoxes` draws boxes whose records live in a host-owned storage buffer on the session's device, with their count in a host-owned indirect buffer, both written by the host's compute shaders. The session draws them through its ordinary box pipeline, binding `Records` in place of the geometry's uploaded items, with no copy.

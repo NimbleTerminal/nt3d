@@ -33,8 +33,13 @@ func readParams() params {
 		}
 		return v
 	}
+	batches := int(min(number("batches"), 1e5))
+	if batches == 0 && q.Call("has", "batches").Bool() {
+		batches = defaultBatches
+	}
 	return params{
 		splat: text("splat"), up: text("up"), n: int(min(number("n"), 1e8)), scale: min(number("scale"), 1), budget: int(min(number("budget"), 1e9)),
+		batches: batches, bgload: q.Call("has", "bgload").Bool(), memcheck: q.Call("has", "memcheck").Bool(),
 		bench: q.Call("has", "bench").Bool(), grow: q.Call("has", "grow").Bool(),
 	}
 }
@@ -68,7 +73,12 @@ func show(_ *nt3dhost.Host, s stats) {
 	app.Set("budget", s.Budget)
 	app.Set("cloud", s.Cloud)
 	app.Set("costMs", s.CostMs)
+	app.Set("frameMs", s.FrameMs)
+	app.Set("encodeMs", s.EncodeMs)
+	app.Set("batches", s.Batches)
+	app.Set("triangles", s.Triangles)
 	app.Set("heapMB", s.HeapMB)
+	app.Set("footprintMB", s.FootprintMB)
 }
 
 // status says what the app is busy with before a frame is drawn, and waits

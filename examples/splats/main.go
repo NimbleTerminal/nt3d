@@ -1,23 +1,30 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-// Command splats flies a camera around a cloud of Gaussian splats and shows
-// what that costs, on the host module (nimbleterminal.dev/nt3d/host): in a
-// native window and, built for the browser (GOOS=js GOARCH=wasm), on a
-// page's canvas. It exists to measure a device, a phone above all.
+// Command splats flies a camera around a cloud of Gaussian splats (or a grid
+// of textured mesh batches) and shows what that costs, on the host module
+// (nimbleterminal.dev/nt3d/host): in a native window, on an iPad or iPhone,
+// and, built for the browser (GOOS=js GOARCH=wasm), on a page's canvas. It
+// exists to measure a device, a phone or tablet above all.
 //
 // The cloud is the small one bundled with it, a file (a Gaussian PLY, a
-// compressed PLY, an SPZ or a SOG), or a synthetic cloud of any size. A
-// drag turns the camera about the cloud, a pinch or the wheel moves it
-// nearer or farther, a tap picks the splat under it, and a long press opens
-// a panel with the render scale, the splat budget and the cloud's size (in
-// a window, where there is no panel, it steps the splat budget).
+// compressed PLY, an SPZ or a SOG), or a synthetic cloud of any size. With
+// -batches (or ?batches) it draws hundreds of distinct textured mesh batches
+// instead, splitting per-frame CPU cost between Scene.Frame and
+// GPUSession.Encode; -bgload streams new mesh batches on a background
+// goroutine while drawing, and -memcheck records memory before, during, and
+// after a two-million-splat cloud. A drag turns the camera, a pinch or the
+// wheel moves it nearer or farther, a tap picks the splat under it, and a
+// long press opens a panel with the render scale, the splat budget and the
+// cloud's size (in a window, where there is no panel, it steps the splat
+// budget).
 //
 // A page takes its settings from its address: ?splat=URL (and &up=y for a
 // Y-up file), ?n=500000 for a synthetic cloud, &scale=0.5, &budget=250000,
-// ?bench to measure every size at every render scale, and ?grow to add
-// splats until the page dies. A window takes the same as flags. The page
-// (web/) shows what the app measures over the canvas and posts it to the
-// server that served it (cmd/nt3d-serve).
+// ?batches for 450 textured mesh batches, ?bench to measure every size at
+// every render scale, and ?grow to add splats until the page dies. A window
+// or iOS app takes the same as flags. The page (web/) shows what the app
+// measures over the canvas and posts it to the server that served it
+// (cmd/nt3d-serve).
 package main
 
 import (
@@ -33,14 +40,18 @@ import (
 
 // params are what a run is asked for, in a page's address or as flags.
 type params struct {
-	splat  string  // A cloud file: a URL in a page, a path in a window.
-	up     string  // "y" when that file's up axis is Y.
-	n      int     // A synthetic cloud of this many splats instead.
-	scale  float64 // The render scale; zero means 1.
-	budget int     // The most splats to draw; zero means all.
-	bench  bool    // Measure every size at every render scale.
-	grow   bool    // Add splats until the device gives up.
-	frames int     // Exit after this many frames; zero runs until closed.
+	splat    string  // A cloud file: a URL in a page, a path in a window.
+	up       string  // "y" when that file's up axis is Y.
+	n        int     // A synthetic cloud of this many splats instead.
+	scale    float64 // The render scale; zero means 1.
+	budget   int     // The most splats to draw; zero means all.
+	batches  int     // Distinct textured mesh batches instead of splats.
+	bgload   bool    // Stream mesh batches on a background goroutine while drawing.
+	memcheck bool    // Measure memory before, during, and after 2M splats.
+	bench    bool    // Measure every size at every render scale.
+	grow     bool    // Add splats until the device gives up.
+	exit     bool    // Stop the host when bench or memcheck finishes.
+	frames   int     // Exit after this many frames; zero runs until closed.
 }
 
 // budgets are the splat budgets the panel offers; zero draws every splat.
@@ -55,9 +66,21 @@ type stats struct {
 	Width, Height                      int
 	PixelsPerCSS, RenderScale          float64
 	Loaded, Drawn, Budget              int
+	Batches, Triangles                 int
 	Cloud                              string
 	CostMs                             float64 // The app's own work a frame: building the frame and encoding it.
+	FrameMs                            float64 // Of CostMs, Scene.Frame.
+	EncodeMs                           float64 // Of CostMs, GPUSession.Encode.
 	HeapMB                             float64
+	FootprintMB                        float64
+}
+
+type memSample struct {
+	Stage       string  `json:"stage"`
+	Frames      int     `json:"frames"`
+	HeapAllocMB float64 `json:"heapAllocMB"`
+	HeapSysMB   float64 `json:"heapSysMB"`
+	FootprintMB float64 `json:"footprintMB"`
 }
 
 type app struct {
@@ -65,26 +88,34 @@ type app struct {
 	world   *world
 	host    *nt3dhost.Host
 	session *nt3d.GPUSession
+	loader  *bgLoader
 
-	frames  int
-	held    bool // A finger is dragging: the flight waits.
-	scale   float64
-	budget  int
-	cost    time.Duration // Spent in Frame since the last readout.
-	last    time.Duration // When the frame before was offered.
-	camera  nt3d.Camera   // What the last frame was drawn with, for a tap to pick in.
-	frame   nt3d.Frame
-	drawn   bool
-	pending int // A cloud size asked for from the panel, made after the frame.
+	frames     int
+	held       bool // A finger is dragging: the flight waits.
+	scale      float64
+	budget     int
+	cost       time.Duration // Spent in Frame since the last readout.
+	frameCost  time.Duration // Of cost, Scene.Frame.
+	encodeCost time.Duration // Of cost, GPUSession.Encode.
+	last       time.Duration // When the frame before was offered.
+	camera     nt3d.Camera   // What the last frame was drawn with, for a tap to pick in.
+	frame      nt3d.Frame
+	drawn      bool
+	pending    int // A cloud size asked for from the panel, made after the frame.
+	bgCursor   int
 
-	run     *run
-	results []result
+	run        *run
+	results    []result
+	memSamples []memSample
 }
 
 func main() {
 	a := &app{p: readParams(), world: newWorld(), scale: 1}
 	if a.p.scale > 0 {
 		a.scale = a.p.scale
+	}
+	if a.p.bgload && a.p.batches == 0 && a.p.n == 0 && a.p.splat == "" {
+		a.p.batches = defaultBatches
 	}
 	a.budget = a.p.budget
 	a.world.setBudget(a.budget)
@@ -103,6 +134,7 @@ func main() {
 			}
 		},
 	}, nt3dhost.Options{Title: "nt3d splats", Width: 960, Height: 640, RenderScale: a.scale})
+	a.loader.close()
 	if a.session != nil {
 		_ = a.session.Close()
 	}
@@ -111,10 +143,26 @@ func main() {
 	}
 }
 
-// load makes the first cloud: the first step of a bench, a synthetic cloud,
-// a file, or the bundled one.
+// load makes the first cloud or mesh grid: a memcheck baseline, a batch grid,
+// the first step of a bench, a synthetic cloud, a file, or the bundled one.
 func (a *app) load() error {
 	switch {
+	case a.p.memcheck:
+		return a.world.clear()
+	case a.p.batches > 0:
+		if a.p.bench {
+			a.run = newRun(batchBenchPlan(a.p.batches))
+		} else if a.p.bgload || a.p.exit {
+			a.run = newRun(singleBatchPlan(a.p.batches, a.scale))
+		}
+		if a.run != nil {
+			s, _ := a.run.begin()
+			a.scale = s.scale
+		}
+		status(fmt.Sprintf("Making %d textured mesh batches…", a.p.batches))
+		err := a.world.setBatches(a.p.batches)
+		note("batchesMadeMs", a.world.madeMs)
+		return err
 	case a.p.bench || a.p.grow:
 		if a.p.bench {
 			a.run = newRun(benchPlan())
@@ -163,7 +211,13 @@ func (a *app) setup(h *nt3dhost.Host) error {
 	}
 	var err error
 	a.session, err = nt3d.NewGPUSession(h.Device())
-	return err
+	if err != nil {
+		return err
+	}
+	if a.p.bgload {
+		a.loader = startBgLoader(4)
+	}
+	return nil
 }
 
 func (a *app) draw(f *nt3dhost.Frame) error {
@@ -172,22 +226,47 @@ func (a *app) draw(f *nt3dhost.Frame) error {
 		a.world.flight.advance(f.Step)
 	}
 	camera := a.world.flight.camera()
+
+	tFrame := time.Now()
 	frame, err := a.world.scene.Frame(camera, f.Size.Width, f.Size.Height)
+	frameDur := time.Since(tFrame)
 	if err != nil {
 		return err
 	}
-	if err := a.session.Encode(frame, f.Encoder, nt3d.GPUTarget{Color: f.Target, Format: f.Format, Width: f.Size.Width, Height: f.Size.Height}); err != nil {
+
+	tEnc := time.Now()
+	err = a.session.Encode(frame, f.Encoder, nt3d.GPUTarget{Color: f.Target, Format: f.Format, Width: f.Size.Width, Height: f.Size.Height})
+	encodeDur := time.Since(tEnc)
+	if err != nil {
 		return err
 	}
+
 	a.camera, a.frame, a.drawn = camera, frame, true
 	a.frames++
 	note("frames", a.frames)
 	a.cost += time.Since(began)
+	a.frameCost += frameDur
+	a.encodeCost += encodeDur
 	if a.frames%30 == 0 {
 		a.readout(frame, f.Size)
 	}
 	if a.p.frames > 0 && a.frames >= a.p.frames {
 		a.host.Stop()
+	}
+
+	if a.loader != nil {
+		select {
+		case chunk := <-a.loader.ch:
+			if err := a.world.replaceBatchSlice(a.bgCursor, chunk.tiles); err != nil {
+				return err
+			}
+			a.bgCursor += len(chunk.tiles)
+		default:
+		}
+	}
+
+	if a.p.memcheck {
+		return a.stepMemcheck()
 	}
 
 	// What follows may replace the cloud, which takes long: it comes after
@@ -198,6 +277,7 @@ func (a *app) draw(f *nt3dhost.Frame) error {
 	}
 	a.last = f.Time
 	if a.run != nil {
+		a.run.recordWork(frameDur, encodeDur)
 		if res := a.run.frame(dt); res != nil {
 			return a.finish(res, frame, f.Size)
 		}
@@ -209,29 +289,98 @@ func (a *app) draw(f *nt3dhost.Frame) error {
 	return nil
 }
 
+func (a *app) sampleMem(stage string) {
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	s := memSample{
+		Stage:       stage,
+		Frames:      a.frames,
+		HeapAllocMB: float64(mem.HeapAlloc) / (1 << 20),
+		HeapSysMB:   float64(mem.HeapSys) / (1 << 20),
+		FootprintMB: physFootprintMB(),
+	}
+	a.memSamples = append(a.memSamples, s)
+	if text, err := json.Marshal(s); err == nil {
+		note("memStage", string(text))
+	}
+}
+
+func (a *app) stepMemcheck() error {
+	switch a.frames {
+	case 60:
+		reclaimMemory()
+		a.sampleMem("empty")
+		return a.synthetic(2_000_000)
+	case 240:
+		a.sampleMem("loaded2M")
+		if err := a.world.clear(); err != nil {
+			return err
+		}
+		a.frame = nt3d.Frame{}
+		a.drawn = false
+		reclaimMemory()
+	case 360:
+		reclaimMemory()
+		a.sampleMem("releasedScene")
+		if a.session != nil {
+			_ = a.session.Close()
+		}
+		var err error
+		a.session, err = nt3d.NewGPUSession(a.host.Device())
+		if err != nil {
+			return err
+		}
+		reclaimMemory()
+	case 420:
+		reclaimMemory()
+		a.sampleMem("resetSession")
+		if text, err := json.Marshal(a.memSamples); err == nil {
+			note("memcheck", string(text))
+		}
+		note("memcheckDone", true)
+		send("memcheck done")
+		if a.p.exit {
+			a.host.Stop()
+		}
+	}
+	return nil
+}
+
 // readout tells the page, or the window's title, what the last frames cost.
 func (a *app) readout(frame nt3d.Frame, size nt3dhost.Size) {
 	ft := a.host.FrameTimes()
 	drawn, _ := frame.SplatSelection()
+	label := a.world.name
+	if a.world.loaded > 0 {
+		budget := "all"
+		if a.budget > 0 {
+			budget = fmt.Sprint(a.budget)
+		}
+		label = fmt.Sprintf("%d of %d splats (budget %s)", drawn, a.world.loaded, budget)
+	}
 	s := stats{
 		Frames: a.frames, MedianMs: ms64(ft.Median), P95Ms: ms64(ft.P95), WorstMs: ms64(ft.Worst), PeriodMs: ms64(ft.Period),
 		Missed: ft.Missed, Window: ft.Frames,
 		Width: size.Width, Height: size.Height, PixelsPerCSS: size.ScaleX, RenderScale: a.scale,
-		Loaded: a.world.loaded, Drawn: drawn, Budget: a.budget, Cloud: a.world.name,
-		CostMs: ms64(a.cost) / 30, HeapMB: heapMB(),
+		Loaded: a.world.loaded, Drawn: drawn, Budget: a.budget,
+		Batches: a.world.batches, Triangles: a.world.triangles, Cloud: label,
+		CostMs: ms64(a.cost) / 30, FrameMs: ms64(a.frameCost) / 30, EncodeMs: ms64(a.encodeCost) / 30,
+		HeapMB: heapMB(), FootprintMB: physFootprintMB(),
 	}
 	if ft.Median > 0 {
 		s.FPS = float64(time.Second) / float64(ft.Median)
 	}
-	a.cost = 0
+	a.cost, a.frameCost, a.encodeCost = 0, 0, 0
 	show(a.host, s)
 }
 
 // finish records a measured step and sets up the next.
 func (a *app) finish(res *result, frame nt3d.Frame, size nt3dhost.Size) error {
 	res.Drawn, _ = frame.SplatSelection()
+	res.Triangles = a.world.triangles
 	res.Width, res.Height = size.Width, size.Height
-	res.MadeMs, res.HeapMB = a.world.madeMs, heapMB()
+	res.MadeMs, res.HeapMB, res.FootprintMB = a.world.madeMs, heapMB(), physFootprintMB()
+	res.BgLoads, res.BgWorkMs = a.loader.stats()
 	a.results = append(a.results, *res)
 	if text, err := json.Marshal(a.results); err == nil {
 		note("bench", string(text))
@@ -241,20 +390,34 @@ func (a *app) finish(res *result, frame nt3d.Frame, size nt3dhost.Size) error {
 		a.run = nil
 		note("benchDone", true)
 		send("bench done")
+		if a.p.exit {
+			a.host.Stop()
+		}
 		return nil
 	}
 	// Said before the step is set up: if the device cannot hold the next
 	// cloud, this is the last the server hears.
-	send(fmt.Sprintf("measured %d splats at scale %v; next %d at %v", res.Splats, res.Scale, next.splats, next.scale))
+	if next.batches > 0 {
+		send(fmt.Sprintf("measured %d batches at scale %v; next %d at %v", res.Batches, res.Scale, next.batches, next.scale))
+	} else {
+		send(fmt.Sprintf("measured %d splats at scale %v; next %d at %v", res.Splats, res.Scale, next.splats, next.scale))
+	}
 	if next.scale != a.scale {
 		a.scale = next.scale
 		if err := a.host.SetRenderScale(a.scale); err != nil {
 			return err
 		}
 	}
-	if next.splats != a.world.loaded {
+	if next.batches > 0 && next.batches != a.world.batches {
+		a.drawn = false
+		a.frame = nt3d.Frame{}
+		a.last = 0
+		return a.world.setBatches(next.batches)
+	}
+	if next.splats > 0 && next.splats != a.world.loaded {
 		return a.synthetic(next.splats)
 	}
+	a.last = 0
 	return nil
 }
 
@@ -286,7 +449,7 @@ func (a *app) gesture(g nt3dhost.Gesture) {
 
 // pick finds the splat under a tap, in the frame last drawn.
 func (a *app) pick(g nt3dhost.Gesture) {
-	if !a.drawn {
+	if !a.drawn || a.world.loaded == 0 {
 		return
 	}
 	began := time.Now()

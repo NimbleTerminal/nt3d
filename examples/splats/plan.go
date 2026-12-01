@@ -20,11 +20,12 @@ const (
 	measure = 6 * time.Second
 )
 
-// step is one thing to measure: a synthetic cloud of so many splats at a
-// render scale.
+// step is one thing to measure: a synthetic cloud of so many splats (or a
+// grid of textured mesh batches) at a render scale.
 type step struct {
-	splats int
-	scale  float64
+	splats  int
+	batches int
+	scale   float64
 }
 
 // plan hands out steps until it has no more.
@@ -46,6 +47,32 @@ func benchPlan() *plan {
 	}}
 }
 
+// batchBenchPlan measures a grid of n textured mesh batches across every
+// render scale, full picture first.
+func batchBenchPlan(n int) *plan {
+	i := 0
+	return &plan{next: func() (step, bool) {
+		if i >= len(scales) {
+			return step{}, false
+		}
+		s := step{batches: n, scale: scales[i]}
+		i++
+		return s, true
+	}}
+}
+
+// singleBatchPlan measures one step of n textured mesh batches at scale.
+func singleBatchPlan(n int, scale float64) *plan {
+	done := false
+	return &plan{next: func() (step, bool) {
+		if done {
+			return step{}, false
+		}
+		done = true
+		return step{batches: n, scale: scale}, true
+	}}
+}
+
 // growPlan measures a cloud of start splats and then ever larger ones, by
 // more each time, for as long as the device lasts: it finds what a device
 // can hold.
@@ -59,32 +86,45 @@ func growPlan(start, more int) *plan {
 
 // result is what one step measured. The app adds what only it knows.
 type result struct {
-	Splats  int     `json:"splats"`
-	Scale   float64 `json:"scale"`
-	Frames  int     `json:"frames"`
-	Seconds float64 `json:"seconds"`
-	FPS     float64 `json:"fps"`
+	Splats    int     `json:"splats,omitempty"`
+	Batches   int     `json:"batches,omitempty"`
+	Triangles int     `json:"triangles,omitempty"`
+	Scale     float64 `json:"scale"`
+	Frames    int     `json:"frames"`
+	Seconds   float64 `json:"seconds"`
+	FPS       float64 `json:"fps"`
 
 	// The step's own frame times, from the frames it counted.
 	MedianMs float64 `json:"medianMs"`
 	P95Ms    float64 `json:"p95Ms"`
 	WorstMs  float64 `json:"worstMs"`
 
-	Drawn  int     `json:"drawn"`
-	Width  int     `json:"width"`
-	Height int     `json:"height"`
-	MadeMs float64 `json:"madeMs"`
-	HeapMB float64 `json:"heapMB"`
+	// Per-frame CPU work in the app, split between Scene.Frame and GPUSession.Encode.
+	FrameMs  float64 `json:"frameMs,omitempty"`
+	EncodeMs float64 `json:"encodeMs,omitempty"`
+
+	Drawn       int     `json:"drawn,omitempty"`
+	Width       int     `json:"width"`
+	Height      int     `json:"height"`
+	MadeMs      float64 `json:"madeMs"`
+	HeapMB      float64 `json:"heapMB"`
+	FootprintMB float64 `json:"footprintMB,omitempty"`
+	BgLoads     int     `json:"bgLoads,omitempty"`
+	BgWorkMs    float64 `json:"bgWorkMs,omitempty"`
 }
 
 // run walks a plan, a frame at a time.
 type run struct {
-	plan    *plan
-	cur     step
-	elapsed time.Duration // Since the step began.
-	counted time.Duration // Of that, measured.
-	frames  int
-	times   []time.Duration // Each counted frame's time, kept between steps so a frame allocates nothing.
+	plan       *plan
+	cur        step
+	elapsed    time.Duration // Since the step began.
+	counted    time.Duration // Of that, measured.
+	frames     int
+	times      []time.Duration // Each counted frame's time, kept between steps so a frame allocates nothing.
+	pendingFrm time.Duration
+	pendingEnc time.Duration
+	frameWork  time.Duration
+	encodeWork time.Duration
 }
 
 func newRun(p *plan) *run { return &run{plan: p} }
@@ -94,13 +134,23 @@ func newRun(p *plan) *run { return &run{plan: p} }
 func (r *run) begin() (step, bool) {
 	s, ok := r.plan.next()
 	r.cur, r.elapsed, r.counted, r.frames, r.times = s, 0, 0, 0, r.times[:0]
+	r.pendingFrm, r.pendingEnc, r.frameWork, r.encodeWork = 0, 0, 0, 0
 	return s, ok
+}
+
+// recordWork records the CPU time spent in Scene.Frame and GPUSession.Encode
+// for the frame about to be passed to frame(dt).
+func (r *run) recordWork(frameDur, encodeDur time.Duration) {
+	r.pendingFrm = frameDur
+	r.pendingEnc = encodeDur
 }
 
 // frame counts a frame that came dt after the one before, and returns the
 // step's result with the frame that completes it. The frames of the settling
 // time, and the one that ends it, are not counted.
 func (r *run) frame(dt time.Duration) *result {
+	frm, enc := r.pendingFrm, r.pendingEnc
+	r.pendingFrm, r.pendingEnc = 0, 0
 	settled := r.elapsed >= settle
 	r.elapsed += dt
 	if !settled {
@@ -108,6 +158,8 @@ func (r *run) frame(dt time.Duration) *result {
 	}
 	r.frames++
 	r.counted += dt
+	r.frameWork += frm
+	r.encodeWork += enc
 	r.times = append(r.times, dt)
 	if r.counted < measure {
 		return nil
@@ -116,8 +168,15 @@ func (r *run) frame(dt time.Duration) *result {
 	at := func(q float64) float64 {
 		return float64(r.times[min(len(r.times)-1, int(q*float64(len(r.times))))].Microseconds()) / 1000
 	}
+	var frameMs, encodeMs float64
+	if r.frames > 0 {
+		frameMs = float64(r.frameWork.Microseconds()) / float64(r.frames) / 1000
+		encodeMs = float64(r.encodeWork.Microseconds()) / float64(r.frames) / 1000
+	}
 	return &result{
-		Splats: r.cur.splats, Scale: r.cur.scale, Frames: r.frames, Seconds: r.counted.Seconds(), FPS: float64(r.frames) / r.counted.Seconds(),
+		Splats: r.cur.splats, Batches: r.cur.batches, Scale: r.cur.scale,
+		Frames: r.frames, Seconds: r.counted.Seconds(), FPS: float64(r.frames) / r.counted.Seconds(),
 		MedianMs: at(0.5), P95Ms: at(0.95), WorstMs: at(1),
+		FrameMs: frameMs, EncodeMs: encodeMs,
 	}
 }
