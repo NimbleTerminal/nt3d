@@ -60,6 +60,7 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 
 ### On a phone
 
+- `nt3d-serve` serves `.webmanifest` files as `application/manifest+json`.
 - `examples/canvas` is the smallest app on the host module (`nimbleterminal.dev/nt3d/host`, below): a torus and a ball drawn by a `GPUSession` into the target the host hands it, natively (`task canvas`) and in a browser (`task build-canvas-web`, or `task build-canvas-tinygo` for a TinyGo build under half the size), where its page shows what it observes over the canvas and posts it back to its server. `cmd/nt3d-serve` (`task serve-tls CERT=… KEY=…`) serves a built example over HTTPS, as a phone requires before it offers WebGPU, and appends each report to a file. See [On a phone](https://nimbleterminal.github.io/nt3d/docs/guide/development/#on-a-phone).
 
 ### Changed

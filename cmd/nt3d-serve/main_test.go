@@ -19,7 +19,7 @@ import (
 func serve(t *testing.T, method, path, body string) (*httptest.ResponseRecorder, string) {
 	t.Helper()
 	dir := t.TempDir()
-	for name, data := range map[string]string{"app.wasm": "\x00asm", "index.html": "<!doctype html>"} {
+	for name, data := range map[string]string{"app.wasm": "\x00asm", "index.html": "<!doctype html>", "manifest.webmanifest": "{}"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -42,6 +42,18 @@ func TestWasmIsServedAsApplicationWasm(t *testing.T) {
 	}
 	if got := rec.Header().Get("Content-Type"); got != "application/wasm" {
 		t.Fatalf("Content-Type %q, want application/wasm", got)
+	}
+}
+
+// A web app manifest is served as one: a browser may pass over a manifest
+// served as text when the page is added to a home screen.
+func TestManifestIsServedAsAManifest(t *testing.T) {
+	rec, _ := serve(t, http.MethodGet, "/manifest.webmanifest", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/manifest+json" {
+		t.Fatalf("Content-Type %q, want application/manifest+json", got)
 	}
 }
 

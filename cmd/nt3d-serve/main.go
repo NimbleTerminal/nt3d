@@ -7,7 +7,8 @@
 //
 //	nt3d-serve -dir dist/canvas -cert cert.pem -key key.pem
 //
-// Files are served uncached, and .wasm as application/wasm. A page sends
+// Files are served uncached, .wasm as application/wasm and .webmanifest as
+// application/manifest+json. A page sends
 // what it observed as JSON in a POST to /report, and each report is appended
 // to the -report file as one line: when it arrived, the address and browser
 // that sent it, and the report itself. Without -cert and -key it serves
@@ -95,8 +96,11 @@ func newHandler(dir string, reports io.Writer, now func() time.Time) http.Handle
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		if strings.HasSuffix(r.URL.Path, ".wasm") {
+		switch {
+		case strings.HasSuffix(r.URL.Path, ".wasm"):
 			w.Header().Set("Content-Type", "application/wasm")
+		case strings.HasSuffix(r.URL.Path, ".webmanifest"):
+			w.Header().Set("Content-Type", "application/manifest+json")
 		}
 		files.ServeHTTP(w, r)
 	})
