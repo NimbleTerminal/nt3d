@@ -142,8 +142,7 @@ move to Done with their commit; git history has the details.
   objects, which `gogpu/wgpu`'s browser backend keeps to itself (its
   `HAL()` reports only that the backend is the browser's), and without
   which a video frame cannot be copied into a texture
-  (`GPUQueue.copyExternalImageToTexture`); the render scale natively, which needs the host to
-  draw into a texture of its own; a TinyGo build in `task ci`; and its
+  (`GPUQueue.copyExternalImageToTexture`); a TinyGo build in `task ci`; and its
   first tag, `host/v0.1.0`.
 - [ ] **Waits of 100 to 190 ms between frames in a page,** every few
   seconds, on an iPhone, an iPad and in desktop Chrome. They do not line

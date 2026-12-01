@@ -20,8 +20,9 @@ type platform struct {
 	started        time.Time
 	mouseX, mouseY float64 // Where the cursor last was, in points: a wheel step says nothing of it.
 	setUp          bool
-	unreported     bool  // A frame was drawn whose submit the app has not been told of.
-	frameArg       Frame // The Frame handed to the app, reused.
+	unreported     bool   // A frame was drawn whose submit the app has not been told of.
+	frameArg       Frame  // The Frame handed to the app, reused.
+	scaler         scaler // The target of a frame drawn with fewer pixels than the surface has.
 }
 
 // Run runs app in a native window, on the GoGPU window library: the same
@@ -32,11 +33,15 @@ type platform struct {
 // The mouse makes the gestures: a click is a tap, a held click a long
 // press, a press and move a drag, the wheel a pinch about the cursor.
 //
-// Three things differ from a page. The window's surface is the size the
-// window is, so the render scale and pixel budget change nothing here. The
-// device is the window library's, with WebGPU's default limits. And the
-// library submits a frame after its draw returns without saying so, so
-// App.Submitted is called as the next frame begins.
+// A render scale or a pixel budget makes the target smaller than the
+// window's surface, as in a page: the app draws into a texture of the
+// host's, which the host scales up to the surface, filtered, in the same
+// frame.
+//
+// Two things differ from a page. The device is the window library's, with
+// WebGPU's default limits. And the library submits a frame after its draw
+// returns without saying so, so App.Submitted is called as the next frame
+// begins.
 func Run(app App, opt Options) error {
 	h := newHost(app, opt)
 	h.started = time.Now()
@@ -76,6 +81,7 @@ func Run(app App, opt Options) error {
 	h.window.OnDraw(h.draw)
 
 	err := h.window.Run()
+	h.scaler.release()
 	if h.err != nil {
 		return h.err
 	}
@@ -121,15 +127,43 @@ func (h *Host) draw(dc *gogpu.Context) {
 		scale = 1
 	}
 	now := time.Since(h.started)
-	step, _ := h.beginSized(now, Size{Width: int(w), Height: int(height), ScaleX: scale, ScaleY: scale}, Insets{})
+	fail := func(err error) {
+		h.Fail(err)
+		h.window.Quit()
+	}
+	// Asked for fewer pixels than the surface has, the app draws into a
+	// texture of the host's, which the host then scales up to the surface.
+	target := dc.SurfaceView()
+	var step time.Duration
+	viewport, fewer := windowViewport(w, height, scale, h.opt)
+	if fewer {
+		var err error
+		if step, _, err = h.begin(now, viewport, Insets{}); err != nil {
+			fail(err)
+			return
+		}
+		if fewer = !h.size.Empty(); fewer {
+			if target, err = h.scaler.target(h.device, h.format, h.size.Width, h.size.Height); err != nil {
+				fail(err)
+				return
+			}
+		}
+	} else {
+		step, _ = h.beginSized(now, Size{Width: int(w), Height: int(height), ScaleX: scale, ScaleY: scale}, Insets{})
+	}
 	if h.app.Frame == nil || h.done {
 		return
 	}
-	h.frameArg = Frame{Step: step, Time: now, Target: dc.SurfaceView(), Format: h.format, Size: h.size, Encoder: encoder}
+	h.frameArg = Frame{Step: step, Time: now, Target: target, Format: h.format, Size: h.size, Encoder: encoder}
 	if err := h.app.Frame(&h.frameArg); err != nil {
-		h.Fail(err)
-		h.window.Quit()
+		fail(err)
 		return
+	}
+	if fewer {
+		if err := h.scaler.draw(encoder, dc.SurfaceView()); err != nil {
+			fail(err)
+			return
+		}
 	}
 	dc.MarkPreserveContent() // What the app drew is the frame: do not clear it.
 	h.unreported = true

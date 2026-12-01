@@ -19,6 +19,7 @@ func readParams() params {
 	flag.StringVar(&p.splat, "splat", "", "a cloud file to draw: Gaussian PLY, compressed PLY, SPZ or SOG")
 	flag.StringVar(&p.up, "up", "", `"y" when the file's up axis is Y`)
 	flag.IntVar(&p.n, "n", 0, "draw a synthetic cloud of this many splats")
+	flag.Float64Var(&p.scale, "scale", 0, "the render scale, above 0 and at most 1 (0 = 1)")
 	flag.IntVar(&p.budget, "budget", 0, "the most splats to draw (0 = all)")
 	flag.BoolVar(&p.bench, "bench", false, "measure every cloud size")
 	flag.BoolVar(&p.grow, "grow", false, "add splats until the device gives up")

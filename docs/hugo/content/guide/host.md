@@ -97,9 +97,8 @@ A lost device is not recovered. The app gets a `DeviceLost` event, `Run` returns
 
 ## In a window
 
-Natively the host runs on the GoGPU window library, for development. Three things differ, none of them in the app's code:
+Natively the host runs on the GoGPU window library, for development. A render scale or a pixel budget works as in a page: the app draws into a smaller texture of the host's, and the host scales it up to the window. Two things differ, neither of them in the app's code:
 
-- The window's surface is the size the window is, so the render scale and pixel budget change nothing.
 - The device is the window library's, with the default limits.
 - The library submits a frame after its draw returns without saying so, so `Submitted` is called as the next frame begins.
 

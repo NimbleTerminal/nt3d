@@ -40,8 +40,8 @@ type App struct {
 // display at its full resolution.
 type Options struct {
 	// RenderScale and PixelBudget are the Viewport's, and can be changed
-	// while running (Host.SetRenderScale, Host.SetPixelBudget). A native
-	// window draws at its surface's size whatever they say.
+	// while running (Host.SetRenderScale, Host.SetPixelBudget). A page's
+	// browser scales the smaller canvas up; a native window's host does.
 	RenderScale float64
 	PixelBudget int
 	// MaxStep is the longest time step a frame is handed; zero means 100 ms.

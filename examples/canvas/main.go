@@ -7,7 +7,7 @@
 // for the device, sizes the target, runs the frame loop, and turns touches
 // and the mouse into gestures: a drag turns the camera, a pinch or the wheel
 // moves it nearer or farther, a tap is counted, and a long press switches
-// between drawing every pixel and half of them each way (in a page).
+// between drawing every pixel and half of them each way.
 //
 // It exists to be loaded on a device, a phone above all, to learn how nt3d
 // runs there: its page (web/) shows what it observes over the canvas and
