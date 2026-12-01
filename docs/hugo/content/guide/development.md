@@ -99,6 +99,8 @@ task serve-tls CERT=cert.pem KEY=key.pem DIR=dist/shaders
 
 The list is posted when the walk ends, about twenty seconds in desktop Chrome. `?demo=fur,water` draws only those. The host ends an app whose device reports an error, so a demo with a refused shader stops the walk; the page then loads itself again and goes on from the next demo, keeping what it found. A test in `task ci` runs the whole walk in a headless Chrome, so a shader Chrome refuses fails there; `task shaders` does the same in a window, against the native compiler.
 
+What Safari on an iPhone made of them is in `docs/performance/phone-shaders.md`.
+
 `DIR`, `ADDR` and `REPORT` change what is served, where, and the report file. Any page can use the channel: `POST` one JSON value of up to 1 MB to `/report`. The server behind the task is `cmd/nt3d-serve`, which serves plain HTTP when given no certificate; that is enough for a browser on the same machine. `task canvas` runs the same app in a native window, where the mouse makes the gestures.
 
 ## Recording the demos
