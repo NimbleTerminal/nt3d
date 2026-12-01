@@ -138,12 +138,12 @@ move to Done with their commit; git history has the details.
 - [ ] **The host (`nt3d/host`): what is left.** What
   `examples/splats` has not yet measured on a phone (five full minutes of
   flight, Low Power Mode, a captured cloud; what was measured is indexed
-  in `docs/performance/phone.md`); a wgpu that hands out the page's own
-  device, queue and texture objects and copies a video frame into a
-  texture (`Queue.CopyExternalImageToTexture`), which v0.35.6 does not
-  have: the change is written for the fork and proven in Chrome with a
-  canvas as the source (2026-12-01), and nt3d takes it once a version
-  with it is published; a TinyGo build in `task ci`; and its
+  in `docs/performance/phone.md`); an example or a helper that copies a camera's
+  video frame into a texture nt3d samples: the wgpu nt3d pins now hands
+  out the page's own device, queue and texture objects (`JSValue`) and
+  has `Queue.CopyExternalImageToTexture`, proven with a canvas and a
+  video in Chrome and with a video and a camera in desktop Safari
+  (2026-12-01), not yet on a phone; a TinyGo build in `task ci`; and its
   first tag, `host/v0.1.0`.
 - [ ] **Waits of 100 to 190 ms between frames in a page** were recorded on
   an iPhone, an iPad and in desktop Chrome with `examples/canvas`, and are

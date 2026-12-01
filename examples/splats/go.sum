@@ -8,6 +8,8 @@ github.com/go-webgpu/goffi v0.6.8 h1:FjNYbHf+zvJXxbRM/PaTqwuhlgzypBNgA12Vo1updQk
 github.com/go-webgpu/goffi v0.6.8/go.mod h1:wfoxNsJkU+5RFbV1kNN1kunhc1lFHuJKK3zpgx08/uM=
 github.com/go-webgpu/webgpu v0.5.5 h1:pIrXzRg0LRlNjNmR+ZNo/ERN88YaObzbCY5oYhir5SA=
 github.com/go-webgpu/webgpu v0.5.5/go.mod h1:vgIuNTa1UlZ4njCGY6Pmp/0c5T5o2Ml2fQ0znLc7B98=
+github.com/gogpu/gogpu v0.56.0 h1:OTY178odwsZhlG9DkK8X2SKCg2iHbZ6UqbO44RHi2AQ=
+github.com/gogpu/gogpu v0.56.0/go.mod h1:Ie0VSj8J39uSMQt1rIymi3QKQp6E9KrQhkBHicpn0qs=
 github.com/gogpu/gpucontext v0.32.1 h1:ZSmpKWLULm6UOl3ICrBMVl5yhxV+vns+93dJrPlRuSA=
 github.com/gogpu/gpucontext v0.32.1/go.mod h1:oFqogGOr/A3enrmyHBMeCLHrixtnAcBEVsyaCHNGAow=
 github.com/gogpu/gputypes v0.9.2 h1:BAYj+U3bfPKIhQEBjbLkaHM8I996fmDp3UAV2MdAH5w=
@@ -20,8 +22,8 @@ github.com/lucasb-eyer/go-colorful v1.4.1 h1:1EO+WB73+EH8EVbzlrG3KLAfEypQWVHIBql
 github.com/lucasb-eyer/go-colorful v1.4.1/go.mod h1:R4dSotOR9KMtayYi1e77YzuveK+i7ruzyGqttikkLy0=
 github.com/mattn/go-runewidth v0.0.31 h1:1oCV4ReTlosDBc6rYRw5cL8S/4y8iv5oRl4SJ5IBgwo=
 github.com/mattn/go-runewidth v0.0.31/go.mod h1:3qAiGCV4Koz/yuveO58qUefmUTRm8r0IGEXZ9jeHp/8=
-github.com/neomantra/wgpu v0.0.0-20261130033321-a5928139318c h1:8jY1dspwPvzt7sq8UaE2IDuc6QWrPR9Rhf8CSfouljY=
-github.com/neomantra/wgpu v0.0.0-20261130033321-a5928139318c/go.mod h1:y8w4NQM4k57LugrptUIqvDTQUgAvLaKMe08M0Tkr3Ks=
+github.com/neomantra/wgpu v0.0.0-20261201160044-5b7a1408d57e h1:lTIC+FJ/iGk3vogW06eGCpuozH2YYth4ce5PMM7NmtM=
+github.com/neomantra/wgpu v0.0.0-20261201160044-5b7a1408d57e/go.mod h1:y8w4NQM4k57LugrptUIqvDTQUgAvLaKMe08M0Tkr3Ks=
 github.com/qmuntal/gltf v0.29.0 h1:YfyKBpPfPJu862AhVokWKGUPD21aeUsN0DpGfkCG7+o=
 github.com/qmuntal/gltf v0.29.0/go.mod h1:YoXZOt0Nc0kIfSKOLZIRoV4FycdC+GzE+3JgiAGYoMs=
 github.com/rivo/uniseg v0.4.7 h1:WUdvkW8uEhrYfLC4ZzdpI2ztxP1I582+49Oc5Mq64VQ=

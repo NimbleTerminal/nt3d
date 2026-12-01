@@ -48,4 +48,4 @@ replace charm.land/bubbletea/v2 => github.com/neomantra/bubbletea/v2 v2.0.0-2026
 
 tool nimbleterminal.dev/booba/cmd/booba-assets
 
-replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261130033321-a5928139318c
+replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261201160044-5b7a1408d57e

@@ -31,6 +31,6 @@ module (`nimbleterminal.dev/nt3d/host`), measured from 2026-11-30 to
 - Low Power Mode, five full minutes of flight, and a captured cloud with
   spherical harmonics.
 - The TinyGo builds on a phone for minutes, or with a large file.
-- Copying a video frame into a texture needs the page's own queue and
-  texture, which `gogpu/wgpu`'s browser backend at v0.35.6 keeps to itself.
-  nt3d has not been built against a wgpu that hands them out.
+- Copying a camera's video frame into a texture on a phone. The wgpu nt3d
+  pins can do it (`Queue.CopyExternalImageToTexture`), and did in desktop
+  Chrome and Safari; it has not been tried in iPhone Safari.
