@@ -31,4 +31,4 @@ replace nimbleterminal.dev/nt3d => ../..
 
 replace nimbleterminal.dev/nt3d/host => ../../host
 
-replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261201160044-5b7a1408d57e
+replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261201203452-2af068be2e3e

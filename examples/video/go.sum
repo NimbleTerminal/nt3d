@@ -22,8 +22,8 @@ github.com/lucasb-eyer/go-colorful v1.4.1 h1:1EO+WB73+EH8EVbzlrG3KLAfEypQWVHIBql
 github.com/lucasb-eyer/go-colorful v1.4.1/go.mod h1:R4dSotOR9KMtayYi1e77YzuveK+i7ruzyGqttikkLy0=
 github.com/mattn/go-runewidth v0.0.31 h1:1oCV4ReTlosDBc6rYRw5cL8S/4y8iv5oRl4SJ5IBgwo=
 github.com/mattn/go-runewidth v0.0.31/go.mod h1:3qAiGCV4Koz/yuveO58qUefmUTRm8r0IGEXZ9jeHp/8=
-github.com/neomantra/wgpu v0.0.0-20261201160044-5b7a1408d57e h1:lTIC+FJ/iGk3vogW06eGCpuozH2YYth4ce5PMM7NmtM=
-github.com/neomantra/wgpu v0.0.0-20261201160044-5b7a1408d57e/go.mod h1:y8w4NQM4k57LugrptUIqvDTQUgAvLaKMe08M0Tkr3Ks=
+github.com/neomantra/wgpu v0.0.0-20261201203452-2af068be2e3e h1:nsW7bjTc+JnmFjXUXWW/XmmRfVW59kjeS84HVKwnxMA=
+github.com/neomantra/wgpu v0.0.0-20261201203452-2af068be2e3e/go.mod h1:y8w4NQM4k57LugrptUIqvDTQUgAvLaKMe08M0Tkr3Ks=
 github.com/qmuntal/gltf v0.29.0 h1:YfyKBpPfPJu862AhVokWKGUPD21aeUsN0DpGfkCG7+o=
 github.com/qmuntal/gltf v0.29.0/go.mod h1:YoXZOt0Nc0kIfSKOLZIRoV4FycdC+GzE+3JgiAGYoMs=
 github.com/rivo/uniseg v0.4.7 h1:WUdvkW8uEhrYfLC4ZzdpI2ztxP1I582+49Oc5Mq64VQ=
