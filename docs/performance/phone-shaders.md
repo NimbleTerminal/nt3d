@@ -10,6 +10,8 @@ Two of its reports are in
 serving machine's address removed.
 
 - Device: an iPhone 17 Pro Max on iOS 27.2.1, in a Safari 27.2 tab.
+- A second device: an iPad Pro 11-inch, model MTXQ2LL/A, in a Safari 26.6.3
+  tab, on 2026-12-01; iPadOS version not recorded.
 - Comparison: Chrome 158 headless on an Apple M5 Max, and the native
   compiler in a window on the same machine.
 
@@ -17,13 +19,15 @@ serving machine's address removed.
 
 Safari's compiler accepted everything: a complete walk drew all 22 demos in
 all four variants with no compiler message of any kind, no pipeline refused
-and no device error. Chrome and the native compiler accept everything too.
+and no device error. The iPad's older Safari, whose adapter offers only
+WebGPU's default limits, accepted everything too. Chrome and the native compiler accept everything too.
 
 | | Demos drawn clean | Time for the walk |
 | --- | --- | --- |
 | iPhone Safari, first load ever | 17, then the app exited (below) | 151 s to that point |
 | iPhone Safari, second load | 22 of 22 | 70 s |
 | iPhone Safari, the water demo alone, six loads | 6 of 6 | about 1 s each |
+| iPad Safari 26.6.3, two walks | 22 of 22 each | 53 s, then 31 s |
 | Desktop Chrome | 22 of 22 | about 20 s |
 | Native window | 22 of 22 | about 20 s |
 

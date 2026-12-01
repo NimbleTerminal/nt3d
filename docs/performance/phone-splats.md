@@ -18,8 +18,8 @@ with the serving machine's address removed.
   cool, and the second run of a kind was faster than one made straight after
   a bench, so read the frame rates as within a third.
 
-Not measured here: five minutes of continuous flight, Low Power Mode, an
-iPad, and a captured cloud with spherical harmonics.
+Not measured here: Low Power Mode, and a captured cloud with spherical
+harmonics. The iPad's bench and the flight of minutes are below.
 
 ## Frame rate
 
@@ -45,6 +45,45 @@ measured. Frames a second:
   of 240 frames, which reached back into earlier steps and the pause while
   a cloud was made. The frame rates are counted by the step and are not
   affected. Later builds keep each step's own frame times.
+
+## Minutes of flight
+
+500 thousand splats at full resolution on the iPhone, untouched, three
+minutes in the foreground (2026-12-01). Frames a second, averaged over each
+half minute:
+
+| 0–30 s | 30–60 s | 60–90 s | 90–120 s | 120–150 s |
+| --- | --- | --- | --- | --- |
+| 41.5 | 37.9 | 35.9 | 35.6 | 35.7 |
+
+It loses about a seventh in the first minute and then holds; within each
+half minute it swings between 29 and 44 as the camera nears the cloud and
+leaves it. After the first two seconds there was no wait of 100 ms or more
+between frames. WebAssembly memory stayed at 122 MB. The page was then
+hidden for fifteen minutes and drew again on return, with the same device
+and no error.
+
+## The iPad
+
+An iPad Pro 11-inch, model MTXQ2LL/A, in a Safari 26.6.3 tab, landscape,
+2388×1404 px at render scale 1 (2026-12-01, at `68dc8f8`; one run of
+`?bench`, with each step's own frame times):
+
+| Splats | Scale 1 (2388×1404) | Scale 0.75 (1791×1053) | Scale 0.5 (1194×702) | Median frame at scale 1 |
+| --- | --- | --- | --- | --- |
+| 100 thousand | 30 | 44 | 64 | 33 ms |
+| 500 thousand | 9.1 | 11.2 | 12.7 | 93 ms |
+| 1 million | 5.3 | 3.9 | 8.2 | 188 ms |
+| 2 million | 3.0 | 3.0 | 3.1 | 335 ms |
+
+- It is several times slower than the iPhone, and never holds its
+  display's 120 frames a second: 100 thousand splats reach 64 at half
+  scale.
+- At 100 thousand splats the pixels are the cost, and half scale doubles
+  the rate. At 2 million the splats are, and the scale changes nothing.
+- It held 2 million splats at 528 MB of WebAssembly memory; how many more
+  was not tried. Making the clouds took about twice as long as on the
+  iPhone (5.8 s for 2 million).
 
 ## How much it holds
 
