@@ -109,6 +109,23 @@
     };
   }
 
+  // What the Go program prints goes to a console nobody can open on a phone,
+  // and a panic is printed there and nowhere else: keep its last lines.
+  const output = [];
+  if (globalThis.fs && globalThis.fs.writeSync) {
+    const writeSync = globalThis.fs.writeSync;
+    const decoder = new TextDecoder();
+    let pending = '';
+    globalThis.fs.writeSync = function (fd, buf) {
+      pending += decoder.decode(buf);
+      const lines = pending.split('\n');
+      pending = lines.pop();
+      for (const l of lines) if (l.trim()) output.push(l.slice(0, 300));
+      if (output.length > 60) output.splice(0, output.length - 60);
+      return writeSync.apply(this, arguments);
+    };
+  }
+
   // The adapter as the page sees it, whatever the app goes on to do.
   async function probe() {
     if (!state.gpu.present) {
@@ -196,6 +213,7 @@
       rates: state.rates,
       pixels: state.pixels,
       app,
+      output,
       cold: state.cold,
       pipelines: state.pipelines,
       shaderModules: state.shaderModules,
@@ -315,7 +333,7 @@
     setTimeout(() => { if (!state.app.frames) fail('no frame drawn 60 s after the app started'); }, 60000);
     await go.run(instance);
     state.exited = true;
-    fail('the app exited');
+    fail('the app exited' + (output.length ? '; it last printed:\n' + output.slice(-25).join('\n') : ', printing nothing'));
   }
   load().catch((e) => fail('load: ' + (e && e.message || e)));
   show();
