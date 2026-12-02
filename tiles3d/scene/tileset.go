@@ -860,11 +860,18 @@ func (ts *Tileset) visit(t *tile, view view, limit float64) bool {
 	}
 	ts.expand(t)
 	renderable := t.state == loadedNow && t.node != 0
-	// A tile with nothing of its own to draw is only a way to its children,
-	// and is walked through whatever its error. One that can be drawn
-	// refines while its error shows, and not past the level a splat budget
-	// has cut the selection off at.
-	refine := len(t.children) > 0 && (!renderable || (t.sse > limit && (ts.levelCap < 0 || t.level < ts.levelCap)))
+	// A tile refines while its error shows. One that can be drawn refines
+	// no further than the level a splat budget has cut the selection off at.
+	// One with nothing of its own to draw stops at its error too: within it,
+	// drawing nothing there is close enough, so it stops with nothing to
+	// draw and nothing missing, and a tree of empty coarse tiles is not
+	// walked down to its finest from any distance. Two such tiles are only
+	// a way to their children, walked through whatever their error: one
+	// whose content is a nested tileset, whose root continues it and is
+	// judged by its own error, and one with no error at all, which only
+	// groups what is below it.
+	through := !renderable && (t.external || !(t.geometricError > 0))
+	refine := len(t.children) > 0 && (through || (t.sse > limit && (!renderable || ts.levelCap < 0 || t.level < ts.levelCap)))
 	// A tile drawn with a content missing is not whole: a tile it would
 	// have replaced goes on standing in, and where there is none, what
 	// arrived is shown.
