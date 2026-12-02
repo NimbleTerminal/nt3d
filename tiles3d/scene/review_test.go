@@ -12,24 +12,17 @@ import (
 	"nimbleterminal.dev/nt3d/math"
 )
 
-// A tile with nothing of its own to draw is walked through to its children
-// while its error shows. Once its error is within the threshold, as an empty
-// root's 10 m is from far off, drawing nothing there is close enough, and
-// nothing below it is asked for. (An empty tile with no error is walked
-// through from any distance: TestEmptyGroupingTileWithoutErrorStillWalked.)
-func TestATileWithNothingToDrawIsWalkedThroughWhileItsErrorShows(t *testing.T) {
+// A tile with nothing of its own to draw is only a way to its children: it
+// is walked through however small its error looks, or a tileset whose root
+// groups its content would show nothing from far off.
+func TestATileWithNothingToDrawIsWalkedThrough(t *testing.T) {
 	data := block("REPLACE")
 	data["city/tileset.json"] = []byte(strings.Replace(string(data["city/tileset.json"]), `"content":{"uri":"root.glb"},`, ``, 1))
-	f := newFiles(data)
 	scene := nt3d.NewScene()
-	ts := open(t, scene, f, "city/tileset.json", Options{})
+	ts := open(t, scene, newFiles(data), "city/tileset.json", Options{})
 	settle(t, ts, farAway)
-	if got := shown(t, scene, farAway); len(got) != 0 || f.count("city/tiles/west.glb")+f.count("city/tiles/east.glb") != 0 {
-		t.Fatalf("from far off, under an empty root whose error is 3 pixels, the scene shows %v after %d fetches of its children, want nothing", got, f.count("city/tiles/west.glb")+f.count("city/tiles/east.glb"))
-	}
-	settle(t, ts, nearBy)
-	if got := shown(t, scene, nearBy); !same(got, []string{"city/tiles/east.glb", "city/tiles/west.glb"}) {
-		t.Fatalf("up close, under an empty root, the scene shows %v, want both children", got)
+	if got := shown(t, scene, farAway); !same(got, []string{"city/tiles/east.glb", "city/tiles/west.glb"}) {
+		t.Fatalf("from far off, under an empty root, the scene shows %v, want both children", got)
 	}
 }
 

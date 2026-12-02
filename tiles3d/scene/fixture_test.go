@@ -235,6 +235,35 @@ func block(refine string) map[string][]byte {
 	}
 }
 
+// implicitGrid is a tileset whose root is an implicit quadtree over the
+// block's 100 m square, refining as refine says, with the root's error and
+// the subtree and available levels given. Its contents are
+// content/{level}_{x}_{y}.glb and its subtrees subtrees/{level}_{x}_{y}.subtree.
+func implicitGrid(refine string, rootError float64, subtreeLevels, levels int) []byte {
+	return []byte(fmt.Sprintf(`{"asset":{"version":"1.1"},"geometricError":%g,"root":{
+		"transform":%s,
+		"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":%g,"refine":%q,
+		"content":{"uri":"content/{level}_{x}_{y}.glb"},
+		"implicitTiling":{"subdivisionScheme":"QUADTREE","subtreeLevels":%d,"availableLevels":%d,"subtrees":{"uri":"subtrees/{level}_{x}_{y}.subtree"}}}}`,
+		2*rootError, matrix(stamford.ToECEF()), rootError, refine, subtreeLevels, levels))
+}
+
+// subtree is a binary subtree file whose tile and content availability are
+// the bitstreams given, a bit a tile, level by level in Morton order, and
+// below which there are no more subtrees.
+func subtree(tiles, content []byte) []byte {
+	doc := fmt.Sprintf(`{"buffers":[{"byteLength":%d}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":%d},{"buffer":0,"byteOffset":%d,"byteLength":%d}],
+		"tileAvailability":{"bitstream":0},"contentAvailability":[{"bitstream":1}],"childSubtreeAvailability":{"constant":0}}`,
+		len(tiles)+len(content), len(tiles), len(tiles), len(content))
+	for len(doc)%8 != 0 {
+		doc += " "
+	}
+	out := append([]byte("subt"), 1, 0, 0, 0)
+	out = binary.LittleEndian.AppendUint64(out, uint64(len(doc)))
+	out = binary.LittleEndian.AppendUint64(out, uint64(len(tiles)+len(content)))
+	return append(append(append(out, doc...), tiles...), content...)
+}
+
 // At 100 pixels tall and 45 degrees, an error of 10 m is 16 pixels at 75 m:
 // nearer than that a tile wants its children.
 var (

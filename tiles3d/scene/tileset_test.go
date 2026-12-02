@@ -566,22 +566,23 @@ func TestTheErrorThresholdCanBeChanged(t *testing.T) {
 	}
 }
 
-// A tile with nothing of its own to draw stops refining once its error on
-// screen is within the threshold, as a drawn tile does: drawing nothing there
-// is close enough, and nothing below it is asked for, or even looked at.
-// Otherwise a tileset of empty coarse tiles over fine ones would load its
-// finest tiles from any distance.
+// A tile of an implicit tree with nothing of its own to draw stops refining
+// once its error on screen is within the threshold, as a drawn tile does:
+// drawing nothing there is close enough, and nothing below it is asked for,
+// or even looked at. Otherwise a tree of empty coarse tiles over fine ones,
+// as a world of buildings is, would load its finest tiles from any distance.
 func TestEmptyTilesStopAtError(t *testing.T) {
-	box := `"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]}`
+	// One subtree of three levels, with errors of 1000, 500 and 250 m: an
+	// empty root, one empty quarter, and in it one sixteenth with content.
+	// Of the tiles in Morton order, the root (0), the quarter 1_0_0 (1) and
+	// the sixteenth 2_0_0 (5) exist; the sixteenth alone has content.
 	f := newFiles(map[string][]byte{
-		"empty/tileset.json": []byte(`{"asset":{"version":"1.1"},"geometricError":2000,"root":{
-			"transform":` + matrix(stamford.ToECEF()) + `,` + box + `,"geometricError":1000,"refine":"REPLACE",
-			"children":[{` + box + `,"geometricError":500,
-				"children":[{` + box + `,"geometricError":0,"content":{"uri":"leaf.glb"}}]}]}}`),
-		"empty/leaf.glb": triangle(0, 0, 0, "", ""),
+		"grid/tileset.json":           implicitGrid("REPLACE", 1000, 3, 3),
+		"grid/subtrees/0_0_0.subtree": subtree([]byte{0b100011, 0, 0}, []byte{0b100000, 0, 0}),
+		"grid/content/2_0_0.glb":      triangle(-37.5, -37.5, 0, "", ""),
 	})
 	scene := nt3d.NewScene()
-	ts := open(t, scene, f, "empty/tileset.json", Options{})
+	ts := open(t, scene, f, "grid/tileset.json", Options{})
 	for _, c := range []struct {
 		name    string
 		camera  nt3d.Camera
@@ -589,12 +590,12 @@ func TestEmptyTilesStopAtError(t *testing.T) {
 	}{
 		// 20 km off the root's 1000 m is 6 pixels: only the root is looked at.
 		{"20 km off", lookAt(nt3dmath.Vec3{Y: -20000, Z: 2000}, nt3dmath.Vec3{Z: 5}), 1},
-		// 5 km off the root's error is 24 pixels and its child's 500 m 12:
-		// the root refines, and its child stops.
+		// 5 km off the root's error is 24 pixels and the quarter's 500 m 12:
+		// the root refines, and the quarter stops.
 		{"5 km off", lookAt(nt3dmath.Vec3{Y: -5000, Z: 500}, nt3dmath.Vec3{Z: 5}), 2},
 	} {
 		settle(t, ts, c.camera)
-		if n := f.count("empty/leaf.glb"); n != 0 {
+		if n := f.count("grid/content/2_0_0.glb"); n != 0 {
 			t.Fatalf("%s: the leaf's content was fetched %d times, want none", c.name, n)
 		}
 		if got := shown(t, scene, c.camera); len(got) != 0 {
@@ -604,182 +605,232 @@ func TestEmptyTilesStopAtError(t *testing.T) {
 			t.Fatalf("%s: stats %+v, want %d tiles visited and nothing selected or loading", c.name, s, c.visited)
 		}
 	}
-	settle(t, ts, nearBy)
-	if got := shown(t, scene, nearBy); !same(got, []string{"empty/leaf.glb"}) {
+	// Up close over the corner the leaf is reached, and drawn.
+	near := lookAt(nt3dmath.Vec3{X: -37.5, Y: -80, Z: 20}, nt3dmath.Vec3{X: -37.5, Y: -37.5, Z: 5})
+	settle(t, ts, near)
+	if got := shown(t, scene, near); !same(got, []string{"grid/content/2_0_0.glb"}) {
 		t.Fatalf("up close the scene shows %v, want the leaf", got)
 	}
-	if n := f.count("empty/leaf.glb"); n != 1 {
+	if n := f.count("grid/content/2_0_0.glb"); n != 1 {
 		t.Fatalf("up close the leaf's content was fetched %d times, want once", n)
 	}
 }
 
-// An empty tile with no error groups its children and says nothing of how
-// fine they are: it is walked through from any distance, so an explicit
-// tileset that groups its content under such a tile is drawn as before.
+// An explicit tile with nothing of its own to draw is walked through from
+// any distance, whatever its error: explicit tilesets group their content
+// under empty tiles whose errors are not the error of drawing nothing. So is
+// an empty tile of an implicit tree with no error, which would otherwise
+// never refine.
 func TestEmptyGroupingTileWithoutErrorStillWalked(t *testing.T) {
-	f := newFiles(map[string][]byte{
-		"group/tileset.json": []byte(`{"asset":{"version":"1.1"},"geometricError":100,"root":{
-			"transform":` + matrix(stamford.ToECEF()) + `,
-			"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":0,"refine":"REPLACE",
-			"children":[{"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":10,"content":{"uri":"block.glb"}}]}}`),
-		"group/block.glb": triangle(0, 0, 0, "", ""),
-	})
-	scene := nt3d.NewScene()
-	ts := open(t, scene, f, "group/tileset.json", Options{})
+	box := `"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]}`
 	for _, c := range []struct {
-		name   string
-		camera nt3d.Camera
+		name    string
+		files   map[string][]byte
+		content string
 	}{
-		{"20 km off", lookAt(nt3dmath.Vec3{Y: -20000, Z: 2000}, nt3dmath.Vec3{Z: 5})},
-		{"400 m off", farAway},
-		{"up close", nearBy},
+		{"an explicit tile with no error", map[string][]byte{
+			"group/tileset.json": []byte(`{"asset":{"version":"1.1"},"geometricError":100,"root":{
+				"transform":` + matrix(stamford.ToECEF()) + `,` + box + `,"geometricError":0,"refine":"REPLACE",
+				"children":[{` + box + `,"geometricError":10,"content":{"uri":"block.glb"}}]}}`),
+			"group/block.glb": triangle(0, 0, 0, "", ""),
+		}, "group/block.glb"},
+		// As 3D BAG groups its buildings: empty tiles with errors over content
+		// with none.
+		{"explicit tiles with errors", map[string][]byte{
+			"group/tileset.json": []byte(`{"asset":{"version":"1.1"},"geometricError":1000,"root":{
+				"transform":` + matrix(stamford.ToECEF()) + `,` + box + `,"geometricError":435,"refine":"REPLACE",
+				"children":[{` + box + `,"geometricError":90.8,
+					"children":[{` + box + `,"geometricError":0,"content":{"uri":"block.glb"}}]}]}}`),
+			"group/block.glb": triangle(0, 0, 0, "", ""),
+		}, "group/block.glb"},
+		// An empty root and one quarter, 1_0_0, with content: tiles 0 and 1.
+		{"an implicit tile with no error", map[string][]byte{
+			"group/tileset.json":           implicitGrid("REPLACE", 0, 2, 2),
+			"group/subtrees/0_0_0.subtree": subtree([]byte{0b11}, []byte{0b10}),
+			"group/content/1_0_0.glb":      triangle(-5, -5, 0, "", ""),
+		}, "group/content/1_0_0.glb"},
 	} {
-		settle(t, ts, c.camera)
-		if got := shown(t, scene, c.camera); !same(got, []string{"group/block.glb"}) {
-			t.Fatalf("%s: under a grouping root with no error the scene shows %v, want its child", c.name, got)
+		f := newFiles(c.files)
+		scene := nt3d.NewScene()
+		ts := open(t, scene, f, "group/tileset.json", Options{})
+		for _, at := range []struct {
+			name   string
+			camera nt3d.Camera
+		}{
+			{"20 km off", lookAt(nt3dmath.Vec3{Y: -20000, Z: 2000}, nt3dmath.Vec3{Z: 5})},
+			{"400 m off", farAway},
+			{"up close", nearBy},
+		} {
+			settle(t, ts, at.camera)
+			if got := shown(t, scene, at.camera); !same(got, []string{c.content}) {
+				t.Fatalf("%s, %s: the scene shows %v, want the content below", c.name, at.name, got)
+			}
 		}
-	}
-	if n := f.count("group/block.glb"); n != 1 {
-		t.Fatalf("the child was fetched %d times, want once", n)
+		if n := f.count(c.content); n != 1 {
+			t.Fatalf("%s: the content was fetched %d times, want once", c.name, n)
+		}
 	}
 }
 
 // Over an implicit tree whose coarse tiles are empty, a subtree file is
 // fetched only when the view refines into it: from far off only the root's,
 // nearer only the next level's, and the subtrees and content of the finest
-// tiles only up close.
+// tiles only up close. A tree that adds is chosen the same way.
 func TestEmptyImplicitTilesFetchOnlyTheSubtreesTheViewNeeds(t *testing.T) {
 	// A quadtree a subtree to a level, three levels deep, with content only
 	// at the third: errors of 1000, 500 and 250 m.
 	empty := `{"tileAvailability":{"constant":1},"contentAvailability":[{"constant":0}],"childSubtreeAvailability":{"constant":1}}`
 	leaf := `{"tileAvailability":{"constant":1},"contentAvailability":[{"constant":1}],"childSubtreeAvailability":{"constant":0}}`
-	data := map[string][]byte{
-		"grid/tileset.json": []byte(`{"asset":{"version":"1.1"},"geometricError":2000,"root":{
-			"transform":` + matrix(stamford.ToECEF()) + `,
-			"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":1000,"refine":"REPLACE",
-			"content":{"uri":"content/{level}_{x}_{y}.glb"},
-			"implicitTiling":{"subdivisionScheme":"QUADTREE","subtreeLevels":1,"availableLevels":3,"subtrees":{"uri":"subtrees/{level}_{x}_{y}.subtree"}}}}`),
-		"grid/subtrees/0_0_0.subtree": []byte(empty),
-	}
-	var middle, finest, content []string
-	for x := range 2 {
-		for y := range 2 {
-			middle = append(middle, fmt.Sprintf("grid/subtrees/1_%d_%d.subtree", x, y))
-			data[middle[len(middle)-1]] = []byte(empty)
-		}
-	}
-	for x := range 4 {
-		for y := range 4 {
-			finest = append(finest, fmt.Sprintf("grid/subtrees/2_%d_%d.subtree", x, y))
-			content = append(content, fmt.Sprintf("grid/content/2_%d_%d.glb", x, y))
-			data[finest[len(finest)-1]] = []byte(leaf)
-			data[content[len(content)-1]] = triangle(float32(25*x)-37.5, float32(25*y)-37.5, 0, "", "")
-		}
-	}
-	f := newFiles(data)
-	fetched := func(uris []string) int {
-		n := 0
-		for _, uri := range uris {
-			n += f.count(uri)
-		}
-		return n
-	}
-	scene := nt3d.NewScene()
-	ts := open(t, scene, f, "grid/tileset.json", Options{})
-	// 20 km off the root's error is 6 pixels: its subtree says it is empty,
-	// and nothing below is fetched.
-	far := lookAt(nt3dmath.Vec3{Y: -20000, Z: 2000}, nt3dmath.Vec3{Z: 5})
-	settle(t, ts, far)
-	if n := f.count("grid/subtrees/0_0_0.subtree"); n != 1 {
-		t.Fatalf("from far off the root subtree was fetched %d times, want once", n)
-	}
-	if m, s, c := fetched(middle), fetched(finest), fetched(content); m+s+c != 0 {
-		t.Fatalf("from far off %d subtrees of the second level, %d of the third and %d contents were fetched, want none", m, s, c)
-	}
-	// 5 km off the root's error is 24 pixels and the second level's 12: the
-	// root refines into the four subtrees below it, which stop.
-	mid := lookAt(nt3dmath.Vec3{Y: -5000, Z: 500}, nt3dmath.Vec3{Z: 5})
-	settle(t, ts, mid)
-	if m, s, c := fetched(middle), fetched(finest), fetched(content); m != 4 || s+c != 0 {
-		t.Fatalf("5 km off %d subtrees of the second level, %d of the third and %d contents were fetched, want the second level's four alone", m, s, c)
-	}
-	if got := shown(t, scene, mid); len(got) != 0 {
-		t.Fatalf("5 km off the scene shows %v, want nothing", got)
-	}
-	// Up close the finest tiles are reached, and drawn.
-	settle(t, ts, nearBy)
-	got := shown(t, scene, nearBy)
-	if len(got) == 0 || fetched(finest) == 0 {
-		t.Fatalf("up close the scene shows %v after %d subtrees of the third level, want the finest tiles", got, fetched(finest))
-	}
-	for _, uri := range got {
-		if !strings.HasPrefix(uri, "grid/content/2_") {
-			t.Fatalf("up close the scene shows %v, want only the finest tiles", got)
-		}
-	}
-	if s := ts.Stats(); s.Failed != 0 {
-		t.Fatalf("a tile failed: %v", s.LastError)
+	for _, refine := range []string{"REPLACE", "ADD"} {
+		t.Run(refine, func(t *testing.T) {
+			data := map[string][]byte{
+				"grid/tileset.json":           implicitGrid(refine, 1000, 1, 3),
+				"grid/subtrees/0_0_0.subtree": []byte(empty),
+			}
+			var middle, finest, content []string
+			for x := range 2 {
+				for y := range 2 {
+					middle = append(middle, fmt.Sprintf("grid/subtrees/1_%d_%d.subtree", x, y))
+					data[middle[len(middle)-1]] = []byte(empty)
+				}
+			}
+			for x := range 4 {
+				for y := range 4 {
+					finest = append(finest, fmt.Sprintf("grid/subtrees/2_%d_%d.subtree", x, y))
+					content = append(content, fmt.Sprintf("grid/content/2_%d_%d.glb", x, y))
+					data[finest[len(finest)-1]] = []byte(leaf)
+					data[content[len(content)-1]] = triangle(float32(25*x)-37.5, float32(25*y)-37.5, 0, "", "")
+				}
+			}
+			f := newFiles(data)
+			fetched := func(uris []string) int {
+				n := 0
+				for _, uri := range uris {
+					n += f.count(uri)
+				}
+				return n
+			}
+			scene := nt3d.NewScene()
+			ts := open(t, scene, f, "grid/tileset.json", Options{})
+			// 20 km off the root's error is 6 pixels: its subtree says it is
+			// empty, and nothing below is fetched.
+			far := lookAt(nt3dmath.Vec3{Y: -20000, Z: 2000}, nt3dmath.Vec3{Z: 5})
+			settle(t, ts, far)
+			if n := f.count("grid/subtrees/0_0_0.subtree"); n != 1 {
+				t.Fatalf("from far off the root subtree was fetched %d times, want once", n)
+			}
+			if m, s, c := fetched(middle), fetched(finest), fetched(content); m+s+c != 0 {
+				t.Fatalf("from far off %d subtrees of the second level, %d of the third and %d contents were fetched, want none", m, s, c)
+			}
+			// 5 km off the root's error is 24 pixels and the second level's
+			// 12: the root refines into the four subtrees below it, which stop.
+			mid := lookAt(nt3dmath.Vec3{Y: -5000, Z: 500}, nt3dmath.Vec3{Z: 5})
+			settle(t, ts, mid)
+			if m, s, c := fetched(middle), fetched(finest), fetched(content); m != 4 || s+c != 0 {
+				t.Fatalf("5 km off %d subtrees of the second level, %d of the third and %d contents were fetched, want the second level's four alone", m, s, c)
+			}
+			if got := shown(t, scene, mid); len(got) != 0 {
+				t.Fatalf("5 km off the scene shows %v, want nothing", got)
+			}
+			// Up close the finest tiles are reached, and drawn.
+			settle(t, ts, nearBy)
+			got := shown(t, scene, nearBy)
+			if len(got) == 0 || fetched(finest) == 0 {
+				t.Fatalf("up close the scene shows %v after %d subtrees of the third level, want the finest tiles", got, fetched(finest))
+			}
+			for _, uri := range got {
+				if !strings.HasPrefix(uri, "grid/content/2_") {
+					t.Fatalf("up close the scene shows %v, want only the finest tiles", got)
+				}
+			}
+			if s := ts.Stats(); s.Failed != 0 {
+				t.Fatalf("a tile failed: %v", s.LastError)
+			}
+		})
 	}
 }
 
-// An empty tile whose error is within the threshold is whole: it has nothing
-// to draw and nothing on the way. A replacing tile above it gives way to its
-// children as it would to drawn ones, and does not stand in for good for a
-// child that will never arrive; the picture holds still while the view does.
-func TestAnEmptyTileWithinItsErrorLetsItsParentBeReplaced(t *testing.T) {
-	data := block("REPLACE")
-	// The east half is empty, with an error of 1 m, over a finer tile.
-	east := `{"boundingVolume":{"box":[25,0,5, 25,0,0, 0,50,0, 0,0,5]},`
-	data["city/tileset.json"] = []byte(strings.Replace(string(data["city/tileset.json"]),
-		east+`"geometricError":0,"content":{"uri":"tiles/east.glb"}}`,
-		east+`"geometricError":1,"children":[`+east+`"geometricError":0,"content":{"uri":"tiles/east-fine.glb"}}]}`, 1))
-	data["city/tiles/east-fine.glb"] = triangle(25, 0, 0, "", "")
-	f := newFiles(data)
+// An empty implicit tile whose error is within the threshold is whole: it
+// has nothing to draw and nothing on the way. A replacing tile above it
+// gives way to its children as it would to drawn ones, and does not stand
+// in for good for a child that will never arrive; the picture holds still
+// while the view does.
+func TestAnEmptyImplicitTileWithinItsErrorLetsItsParentBeReplaced(t *testing.T) {
+	// One subtree of three levels, errors of 1000, 500 and 250 m. The root
+	// has content; of its quarters, 1_0_0 has content and 1_1_0 is empty
+	// over one sixteenth with content, 2_2_0. In Morton order: the root (0),
+	// the quarters (1 and 2), and the sixteenth (5 + 4).
+	f := newFiles(map[string][]byte{
+		"grid/tileset.json":           implicitGrid("REPLACE", 1000, 3, 3),
+		"grid/subtrees/0_0_0.subtree": subtree([]byte{0b111, 0b10, 0}, []byte{0b11, 0b10, 0}),
+		"grid/content/0_0_0.glb":      triangle(0, 0, 0, "", ""),
+		"grid/content/1_0_0.glb":      triangle(-25, -25, 0, "", ""),
+		"grid/content/2_2_0.glb":      triangle(12.5, -37.5, 0, "", ""),
+	})
 	scene := nt3d.NewScene()
-	ts := open(t, scene, f, "city/tileset.json", Options{})
-	// Up close the root's 10 m is 54 pixels and the east half's 1 m is 5.
-	settle(t, ts, nearBy)
-	if got := shown(t, scene, nearBy); !same(got, []string{"city/tiles/west.glb"}) {
-		t.Fatalf("with the empty east half within its error the scene shows %v, want the west half in the root's place", got)
+	ts := open(t, scene, f, "grid/tileset.json", Options{})
+	// 5 km off the root's error is 24 pixels and the quarters' 12.
+	mid := lookAt(nt3dmath.Vec3{Y: -5000, Z: 500}, nt3dmath.Vec3{Z: 5})
+	settle(t, ts, mid)
+	if got := shown(t, scene, mid); !same(got, []string{"grid/content/1_0_0.glb"}) {
+		t.Fatalf("with the empty quarter within its error the scene shows %v, want the other quarter in the root's place", got)
 	}
-	if n := f.count("city/tiles/east-fine.glb"); n != 0 {
-		t.Fatalf("the tile below the empty east half was fetched %d times, want none", n)
+	if n := f.count("grid/content/2_2_0.glb"); n != 0 {
+		t.Fatalf("the tile below the empty quarter was fetched %d times, want none", n)
 	}
 	before := ts.Stats()
-	if err := ts.Update(nearBy, 100, 100); err != nil {
+	if err := ts.Update(mid, 100, 100); err != nil {
 		t.Fatal(err)
 	}
-	if s := ts.Stats(); s.Selected != before.Selected || s.Loading != 0 || !same(shown(t, scene, nearBy), []string{"city/tiles/west.glb"}) {
+	if s := ts.Stats(); s.Selected != before.Selected || s.Loading != 0 || !same(shown(t, scene, mid), []string{"grid/content/1_0_0.glb"}) {
 		t.Fatalf("the same view again: stats %+v, then %+v", before, s)
 	}
-	// Inside the east half its error has no bound: it refines, and its own
-	// child is drawn in the root's place.
-	inside := lookAt(nt3dmath.Vec3{X: 25, Y: -20, Z: 6}, nt3dmath.Vec3{X: 25, Y: 30, Z: 5})
-	settle(t, ts, inside)
-	if got := shown(t, scene, inside); !contains(got, "city/tiles/east-fine.glb") || contains(got, "city/root.glb") {
-		t.Fatalf("inside the east half the scene shows %v, want its child and not the root", got)
+	// Up close over the sixteenth the empty quarter's error shows: it
+	// refines, and its child is drawn in the root's place.
+	near := lookAt(nt3dmath.Vec3{X: 12.5, Y: -60, Z: 8}, nt3dmath.Vec3{X: 12.5, Y: -37.5, Z: 5})
+	settle(t, ts, near)
+	if got := shown(t, scene, near); !contains(got, "grid/content/2_2_0.glb") || contains(got, "grid/content/0_0_0.glb") {
+		t.Fatalf("over the empty quarter the scene shows %v, want its child and not the root", got)
 	}
 }
 
 // A tile whose content is a nested tileset is continued by that tileset's
 // root, which is judged by its own error: the tile is walked through
-// whatever its error, or a nested tileset reached through a tile whose
-// error is small would leave nothing where its content belongs.
+// whatever its error, an implicit one too, or a nested tileset reached
+// through a tile whose error is small would leave nothing where its content
+// belongs.
 func TestANestedTilesetIsWalkedThroughWhateverItsError(t *testing.T) {
-	data := block("REPLACE")
-	data["city/tileset.json"] = []byte(strings.Replace(string(data["city/tileset.json"]),
+	explicit := block("REPLACE")
+	explicit["city/tileset.json"] = []byte(strings.Replace(string(explicit["city/tileset.json"]),
 		`"geometricError":0,"content":{"uri":"tiles/east.glb"}`, `"geometricError":1,"content":{"uri":"east.json"}`, 1))
-	data["city/east.json"] = []byte(`{"asset":{"version":"1.1"},"geometricError":1,"root":{
+	explicit["city/east.json"] = []byte(`{"asset":{"version":"1.1"},"geometricError":1,"root":{
 		"boundingVolume":{"box":[25,0,5, 25,0,0, 0,50,0, 0,0,5]},"geometricError":0,"content":{"uri":"tiles/east.glb"}}}`)
-	scene := nt3d.NewScene()
-	ts := open(t, scene, newFiles(data), "city/tileset.json", Options{})
-	// Up close the east tile's 1 m is 5 pixels, within the threshold.
-	settle(t, ts, nearBy)
-	if got := shown(t, scene, nearBy); !same(got, []string{"city/tiles/east.glb", "city/tiles/west.glb"}) {
-		t.Fatalf("with the east half in a nested tileset the scene shows %v, want both halves", got)
+	// An implicit tree of one tile, whose content is a tileset.
+	implicit := map[string][]byte{
+		"city/tileset.json":           []byte(strings.Replace(string(implicitGrid("REPLACE", 1, 1, 1)), ".glb", ".json", 1)),
+		"city/subtrees/0_0_0.subtree": []byte(`{"tileAvailability":{"constant":1},"contentAvailability":[{"constant":1}],"childSubtreeAvailability":{"constant":0}}`),
+		"city/content/0_0_0.json": []byte(`{"asset":{"version":"1.1"},"geometricError":1,"root":{
+			"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":0,"content":{"uri":"house.glb"}}}`),
+		"city/content/house.glb": triangle(0, 0, 0, "", ""),
 	}
-	if s := ts.Stats(); s.Failed != 0 {
-		t.Fatalf("a tile failed: %v", s.LastError)
+	for _, c := range []struct {
+		name string
+		data map[string][]byte
+		want []string
+	}{
+		{"explicit", explicit, []string{"city/tiles/east.glb", "city/tiles/west.glb"}},
+		{"implicit", implicit, []string{"city/content/house.glb"}},
+	} {
+		scene := nt3d.NewScene()
+		ts := open(t, scene, newFiles(c.data), "city/tileset.json", Options{})
+		// Up close the tile's 1 m is 5 pixels, within the threshold.
+		settle(t, ts, nearBy)
+		if got := shown(t, scene, nearBy); !same(got, c.want) {
+			t.Fatalf("%s: with content in a nested tileset the scene shows %v, want %v", c.name, got, c.want)
+		}
+		if s := ts.Stats(); s.Failed != 0 {
+			t.Fatalf("%s: a tile failed: %v", c.name, s.LastError)
+		}
 	}
 }
 
