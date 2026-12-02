@@ -13,11 +13,12 @@ for a tile whose load failed.
 Nothing that compiled against v0.14.0 stops compiling. Four behaviours
 change: overlapping Gaussian clouds draw in a corrected order (a frame with
 one cloud draws the picture it did); a tile whose load failed is retried,
-so `Settle` waits those retries out; a 3D Tiles tile with no content stops
-refining once its error is within the threshold, so a tileset whose empty
-root has an error shows nothing from far enough off; and `HTTP.Fetch`
-reports a status as a `*nt3dtiles3d.StatusError` whose text leaves out the
-URL's query and fragment (see [Fixed](#fixed)).
+so `Settle` waits those retries out; a tile of an implicit 3D Tiles tree
+with no content stops refining once its error is within the threshold, so
+such a tree whose empty root has an error shows nothing from far enough off
+(explicit tilesets are unchanged); and `HTTP.Fetch` reports a status as a
+`*nt3dtiles3d.StatusError` whose text leaves out the URL's query and
+fragment (see [Fixed](#fixed)).
 
 | New | Where | In short |
 | --- | --- | --- |
@@ -89,7 +90,7 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 - **A tile that failed to load is asked for again.** One failure used to be final for the session: under `REPLACE` the parent stayed coarse, and a failed root drew nothing. A failure that may pass (a dropped connection, a timeout, a 408, 425, 429 or 5xx) is now retried `Options.MaxRetries` more times, 3 by default, waiting `Options.RetryDelay`, a second by default, and twice as long each time. A file that is not there, another 4xx, a response too large, and content that cannot be decoded stay failed. `Settle` waits the retries out and still ends. `Stats.Failing` counts the tiles in view that are failed now, and returns to zero when they load; `Stats.Failed` counts a tile once however many tries it takes, and `Stats.LastError` remains the most recent failure there has been.
 - **Errors do not say a URL's query or fragment.** `HTTP.Fetch` reported a status with only a password masked, and passed on the standard library's errors, which quote the whole URL; a tile's error named its content URI whole. A key in `?key=…` therefore reached every error string. A status other than 200 is now a `*nt3dtiles3d.StatusError` naming the URL without query or fragment, request errors are rewritten the same way and still unwrap to what failed, `Resolve` no longer quotes a malformed reference, and tile errors name content through `nt3dtiles3d.Redact`, which is exported for a `Fetcher` of your own.
 - `GPUSession.Close` now also drops the last frame's draw list, which pointed at released instance sets.
-- **A 3D Tiles tile with no content stops refining once its error is within the threshold.** Such a tile was walked through to its children whatever its error, so a tileset of empty coarse tiles over fine ones, such as an implicit quadtree of buildings, fetched every fine tile in view, and its subtree files, from any distance. It now refines only while its error shows, as the 3D Tiles specification has it; within its error it draws nothing and a replacing tile above it gives way as usual, so a tileset whose empty root has an error now shows nothing from far enough off. An empty tile with no error, which only groups what is below it, and a tile whose content is a nested tileset are still walked through.
+- **A tile of an implicit 3D Tiles tree with no content stops refining once its error is within the threshold.** Such a tile was walked through to its children whatever its error, so an implicit tree of empty coarse tiles over fine ones, such as a quadtree of buildings, fetched every fine tile in view, and its subtree files, from any distance. It now refines only while its error shows, as the 3D Tiles specification has it; within its error it draws nothing and a replacing tile above it gives way as usual, so such a tree whose empty root has an error now shows nothing from far enough off. Explicit tilesets are unchanged: their empty tiles are still walked through whatever their error, as tilesets such as 3D BAG, which group their content under empty tiles with errors, expect. An implicit tile with no error, and a tile whose content is a nested tileset, are still walked through too.
 
 ### Faster
 
