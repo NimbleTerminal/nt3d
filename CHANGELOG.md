@@ -10,12 +10,14 @@ clouds that overlap, such as the neighboring tiles of a streamed capture,
 now blend splat by splat where they meet, and a 3D Tiles scene asks again
 for a tile whose load failed.
 
-Nothing that compiled against v0.14.0 stops compiling. Three behaviours
+Nothing that compiled against v0.14.0 stops compiling. Four behaviours
 change: overlapping Gaussian clouds draw in a corrected order (a frame with
 one cloud draws the picture it did); a tile whose load failed is retried,
-so `Settle` waits those retries out; and `HTTP.Fetch` reports a status as a
-`*nt3dtiles3d.StatusError` whose text leaves out the URL's query and
-fragment (see [Fixed](#fixed)).
+so `Settle` waits those retries out; a 3D Tiles tile with no content stops
+refining once its error is within the threshold, so a tileset whose empty
+root has an error shows nothing from far enough off; and `HTTP.Fetch`
+reports a status as a `*nt3dtiles3d.StatusError` whose text leaves out the
+URL's query and fragment (see [Fixed](#fixed)).
 
 | New | Where | In short |
 | --- | --- | --- |
