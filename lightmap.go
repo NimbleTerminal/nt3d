@@ -27,7 +27,7 @@ func NewLightMap(width, height int, irradiance []float32) (*LightMap, error) {
 		}
 		base.pix[i] = float16value(float16bits(v))
 	}
-	return &LightMap{texture: &Texture{data: true, width: width, height: height, hdr: buildHDRMipChain(base)}}, nil
+	return &LightMap{texture: &Texture{data: true, hdrSource: true, width: width, height: height, hdr: buildHDRMipChain(base)}}, nil
 }
 
 // NewHDRLightMap reads a Radiance RGBE image whose pixels contain linear
@@ -40,7 +40,9 @@ func NewHDRLightMap(data []byte) (*LightMap, error) {
 	return NewLightMap(base.width, base.height, base.pix)
 }
 
-func (m *LightMap) valid() bool { return m != nil && m.texture != nil && len(m.texture.hdr) > 0 }
+func (m *LightMap) valid() bool {
+	return m != nil && m.texture != nil && (len(m.texture.hdr) > 0 || (m.texture.hdrSource && m.texture.cpuReleased.Load()))
+}
 
 func validateLightMap(g Geometry) error {
 	if len(g.LightMapUV) != 0 && len(g.LightMapUV) != len(g.Vertices) {

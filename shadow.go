@@ -132,7 +132,8 @@ func buildShadowFace(f *Frame, drawn []bool, view shadowView) *shadowMap {
 	for i := range m.depth {
 		m.depth[i] = 1
 	}
-	for gi := range f.Draws {
+	for pos := range f.Draws {
+		gi := f.drawIndex(pos)
 		g := f.Draws[gi].Geometry
 		if !drawn[gi] {
 			continue

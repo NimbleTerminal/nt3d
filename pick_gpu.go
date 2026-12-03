@@ -495,7 +495,8 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 			// As drawScene draws them opaque, depth writing. A displaced
 			// mesh is drawn by a hook shader of its own, which the pick
 			// pass does not have: it is neither reported nor occludes.
-			if geom.Billboard != nil || transparent(geom) || geom.Displacement != nil || pickCulled(f, d, pixels[k]) {
+			fd := &f.Draws[d.index]
+			if geom.Billboard != nil || fd.transparent() || geom.Displacement != nil || pickCulled(f, d, pixels[k]) {
 				continue
 			}
 			if d.set.gpuBoxes != nil {
@@ -510,13 +511,17 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: first})
 			}
 			if b := d.geom.batches[slotTextured]; b.count > 0 && mapped(*geom) && p.texture != nil {
-				if geom.Material != nil && geom.Material.cutout() && !transmitting(geom) {
+				if geom.Material != nil && geom.Material.cutout() && !fd.transmitting() {
 					setPipeline(p.cutout)
 				} else {
 					setPipeline(p.texture)
 				}
+				matBind := d.matBind
+				if matBind == nil {
+					matBind = g.materialBinds[g.materialKey(geom.Material, aniso)]
+				}
 				pass.SetBindGroup(0, d.set.binds[slotTextured], nil)
-				pass.SetBindGroup(2, g.materialBinds[g.materialKey(geom.Material, aniso)], nil)
+				pass.SetBindGroup(2, matBind, nil)
 				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: first})
 			}
 			if b := d.geom.batches[slotBox]; b.count > 0 {
@@ -524,7 +529,7 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 				pass.SetBindGroup(0, d.set.binds[slotBox], nil)
 				pass.Draw(gputypes.DrawArgs{VertexCount: 36, InstanceCount: b.count, FirstVertex: first})
 			}
-			if b := d.geom.batches[slotPoint]; b.count > 0 && !blendedPoints(geom) && geom.PointStyle.Texture == nil {
+			if b := d.geom.batches[slotPoint]; b.count > 0 && !fd.blendedPoints() && geom.PointStyle.Texture == nil {
 				setPipeline(p.point)
 				pass.SetBindGroup(0, d.set.binds[slotPoint], noRunOffset)
 				pass.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: b.count, FirstVertex: first})

@@ -142,25 +142,26 @@ func (g *gpuRenderer) prepareOIT(dev *wgpu.Device, f Frame, drawn []bool) error 
 	var needOutline [2]bool
 	var needCrease [2]bool
 	for i := range f.Draws {
-		geom := &f.Draws[i].Geometry
-		if !drawn[i] || !transparent(geom) {
+		fd := &f.Draws[i]
+		geom := &fd.Geometry
+		if !drawn[i] || !fd.transparent() {
 			continue
 		}
 		if mapped(*geom) {
 			if !hasShaderHook(*geom) {
 				needTex = true
-				if geom.Outline.Width != 0 && len(geom.Indices) > 0 {
+				if geom.Outline.Width != 0 && fd.indexCount() > 0 {
 					needOutline[1] = true
-					if creased(geom) {
+					if fd.creased() {
 						needCrease[1] = true
 					}
 				}
 			}
 		} else {
 			needMesh = true
-			if geom.Outline.Width != 0 && len(geom.Indices) > 0 {
+			if geom.Outline.Width != 0 && fd.indexCount() > 0 {
 				needOutline[0] = true
-				if creased(geom) {
+				if fd.creased() {
 					needCrease[0] = true
 				}
 			}
@@ -357,11 +358,12 @@ func (g *gpuRenderer) encodeOITPass(f Frame, encoder *wgpu.CommandEncoder, depth
 	g.shared.mu.Unlock()
 
 	for _, d := range g.draws {
-		geom := &f.Draws[d.index].Geometry
-		if !transparent(geom) {
+		fd := &f.Draws[d.index]
+		geom := &fd.Geometry
+		if !fd.transparent() {
 			continue
 		}
-		if geom.Outline.Width != 0 && len(geom.Indices) > 0 {
+		if geom.Outline.Width != 0 && fd.indexCount() > 0 {
 			if mapped(*geom) {
 				if d.geom.batches[slotTextured].count > 0 {
 					g.setHookOrScenePipeline(pass, geom, outlinePipes[1], hookPipeOITOutline)

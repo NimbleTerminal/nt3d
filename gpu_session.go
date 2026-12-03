@@ -123,6 +123,53 @@ func (s *GPUSession) BindingLimit() (int, error) {
 	return min(s.g.deviceLimit, MaxBindingLimit), nil
 }
 
+// SetReleaseCPU controls whether s (and views created from s with NewView)
+// releases scene-owned CPU geometry slices and texture pixel/mip chains once
+// GPU upload succeeds in Encode, Render, Upload, Warm, or RenderToImage.
+//
+// Set Geometry.KeepCPU or Texture.SetKeepCPU on assets that must remain
+// available to Scene.Pick / Scene.TryPick or software rendering. Unuploaded
+// hidden or off-screen nodes keep their CPU data until uploaded. Any later
+// operation that requires released CPU data returns an error wrapping
+// ErrCPUReleased naming the node.
+func (s *GPUSession) SetReleaseCPU(release bool) {
+	if s == nil {
+		return
+	}
+	s.g.mu.Lock()
+	sh := s.g.shared
+	s.g.mu.Unlock()
+	if sh != nil {
+		sh.releaseCPU.Store(release)
+	}
+}
+
+// ReleaseCPU reports whether s releases scene CPU copies after GPU upload.
+func (s *GPUSession) ReleaseCPU() bool {
+	if s == nil {
+		return false
+	}
+	s.g.mu.Lock()
+	sh := s.g.shared
+	s.g.mu.Unlock()
+	return sh != nil && sh.releaseCPU.Load()
+}
+
+// ReleasedCPUBytes returns the cumulative CPU geometry and texture byte count
+// released by s and any views sharing s via NewView.
+func (s *GPUSession) ReleasedCPUBytes() int64 {
+	if s == nil {
+		return 0
+	}
+	s.g.mu.Lock()
+	sh := s.g.shared
+	s.g.mu.Unlock()
+	if sh == nil {
+		return 0
+	}
+	return sh.releasedCPUBytes.Load()
+}
+
 // Encode uploads any changed scene resources and records the frame's compute,
 // shadow, scene, and resolve passes into enc, resolving the final image into
 // target, then the pick pass for the GPU picks queued for target
@@ -137,14 +184,16 @@ func (s *GPUSession) Encode(f Frame, enc *wgpu.CommandEncoder, target GPUTarget)
 	if enc == nil {
 		return errors.New("nt3d: nil GPU command encoder")
 	}
-	if err := validateFrame(f); err != nil {
+	drawn, err := validateFrameDrawn(f, s.g.drawnScratch[:0])
+	if err != nil {
 		return err
 	}
+	s.g.drawnScratch = drawn
 	if err := validateTarget(f, target); err != nil {
 		return err
 	}
 	s.picks.retake()
-	if err := s.g.encode(s.dev, enc, f, target); err != nil {
+	if err := s.g.encodeWithDrawn(s.dev, enc, f, target, drawn); err != nil {
 		return err
 	}
 	return s.encodePicks(enc, f, target)
@@ -158,9 +207,11 @@ func (s *GPUSession) Render(f Frame, target GPUTarget) error {
 	if s.g.closed || s.dev == nil {
 		return fmt.Errorf("%w: session closed", ErrGPUUnavailable)
 	}
-	if err := validateFrame(f); err != nil {
+	drawn, err := validateFrameDrawn(f, s.g.drawnScratch[:0])
+	if err != nil {
 		return err
 	}
+	s.g.drawnScratch = drawn
 	if err := validateTarget(f, target); err != nil {
 		return err
 	}
@@ -169,7 +220,7 @@ func (s *GPUSession) Render(f Frame, target GPUTarget) error {
 		return err
 	}
 	s.picks.retake()
-	if err := s.g.encode(s.dev, enc, f, target); err != nil {
+	if err := s.g.encodeWithDrawn(s.dev, enc, f, target, drawn); err != nil {
 		enc.DiscardEncoding()
 		return err
 	}
@@ -188,6 +239,28 @@ func (s *GPUSession) Render(f Frame, target GPUTarget) error {
 	s.dev.Poll(wgpu.PollWait)
 	s.dev.FreeCommandBuffer(cmd)
 	return s.picks.submitted()
+}
+
+// Upload uploads GPU geometry buffers, textures, and material bind groups for
+// draws in f (such as one produced by Scene.UploadFrame), including hidden and
+// off-screen draws, without allocating a render target or encoding a render
+// pass. Views created with s.NewView share the uploaded geometry and textures.
+//
+// When budgetBytes <= 0, every unuploaded item in f is uploaded in one call.
+// When budgetBytes > 0, Upload stops after uploading at least budgetBytes of
+// new GPU data and returns the bytes uploaded in this call together with the
+// number of items in f that still need uploading; pass the same Frame again on
+// subsequent frames until remaining reaches 0.
+func (s *GPUSession) Upload(f Frame, budgetBytes int64) (uploadedBytes int64, remaining int, err error) {
+	s.g.mu.Lock()
+	defer s.g.mu.Unlock()
+	if s.g.closed || s.dev == nil {
+		return 0, 0, fmt.Errorf("%w: session closed", ErrGPUUnavailable)
+	}
+	if _, err := validateFrameDrawn(f, s.g.drawnScratch[:0]); err != nil {
+		return 0, 0, err
+	}
+	return s.g.uploadFrame(s.dev, f, budgetBytes)
 }
 
 // Warm draws f into a target of the session's own and throws the picture

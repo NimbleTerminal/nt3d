@@ -599,21 +599,29 @@ func (g *gpuRenderer) hookBindKeyFor(geom *Geometry, aniso int) (hookBindKey, bo
 	return hookBindKey{uniform: uk, view: hv, sampler: hs}, true
 }
 
-func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) error {
+func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, activeDraws []int) error {
 	g.releaseIdleHookPrograms()
-	usedUniforms := make(map[hookUniformKey]bool)
-	usedBinds := make(map[hookBindKey]bool)
+	var usedUniforms map[hookUniformKey]bool
+	var usedBinds map[hookBindKey]bool
 	needHooks := false
 	aniso := f.anisotropy()
-	for i := range f.Draws {
-		geom := &f.Draws[i].Geometry
-		if !drawn[i] || len(geom.Indices) == 0 || !hasShaderHook(*geom) {
+	for _, i := range activeDraws {
+		d := &f.Draws[i]
+		geom := &d.Geometry
+		if d.indexCount() == 0 || !hasShaderHook(*geom) {
 			continue
 		}
-		needHooks = true
+		if !needHooks {
+			needHooks = true
+			usedUniforms = make(map[hookUniformKey]bool, 4)
+			usedBinds = make(map[hookBindKey]bool, 4)
+		}
 		bk, _ := g.hookBindKeyFor(geom, aniso)
 		usedUniforms[bk.uniform] = true
 		usedBinds[bk] = true
+	}
+	if !needHooks && len(g.hookBinds) == 0 && len(g.hookUniforms) == 0 {
+		return nil
 	}
 
 	for bk, bind := range g.hookBinds {
@@ -649,9 +657,10 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) erro
 		g.hookBinds = make(map[hookBindKey]*wgpu.BindGroup)
 	}
 
-	for i := range f.Draws {
-		geom := &f.Draws[i].Geometry
-		if !drawn[i] || len(geom.Indices) == 0 {
+	for _, i := range activeDraws {
+		d := &f.Draws[i]
+		geom := &d.Geometry
+		if d.indexCount() == 0 {
 			continue
 		}
 		pk, ok := hookProgramKeyFor(geom)
@@ -662,7 +671,7 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) erro
 		if err != nil {
 			return err
 		}
-		if transparent(geom) {
+		if d.transparent() {
 			if f.OIT {
 				if err := g.ensureHookPipeline(dev, prog, hookPipeOIT); err != nil {
 					return err
@@ -671,7 +680,7 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) erro
 					if err := g.ensureHookPipeline(dev, prog, hookPipeOITOutline); err != nil {
 						return err
 					}
-					if creased(geom) {
+					if d.creased() {
 						if err := g.ensureHookPipeline(dev, prog, hookPipeOITCrease); err != nil {
 							return err
 						}
@@ -688,7 +697,7 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) erro
 					if err := g.ensureHookPipeline(dev, prog, hookPipeOutlineBlend); err != nil {
 						return err
 					}
-					if creased(geom) {
+					if d.creased() {
 						if err := g.ensureHookPipeline(dev, prog, hookPipeCreaseBlend); err != nil {
 							return err
 						}
@@ -706,17 +715,17 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) erro
 					return err
 				}
 			}
-			if g.shadowActive && !transmitting(geom) {
+			if g.shadowActive && !d.transmitting() {
 				if err := g.ensureHookShadowPipeline(dev, prog, cutout); err != nil {
 					return err
 				}
 			}
 			if geom.Outline.Width != 0 {
-				if err := g.ensureHookPipeline(dev, prog, hookOutlinePipeKind(outlinePipelineKind(geom))); err != nil {
+				if err := g.ensureHookPipeline(dev, prog, hookOutlinePipeKind(outlinePipelineKindDraw(d))); err != nil {
 					return err
 				}
-				if creased(geom) {
-					if err := g.ensureHookPipeline(dev, prog, hookCreasePipeKind(creasePipelineKind(geom))); err != nil {
+				if d.creased() {
+					if err := g.ensureHookPipeline(dev, prog, hookCreasePipeKind(creasePipelineKindDraw(d))); err != nil {
 						return err
 					}
 				}

@@ -23,7 +23,8 @@ type UV struct{ U, V float32 }
 // GPU resources are owned by each renderer, not by Texture, except an
 // external texture's view (NewExternalTexture), which its caller owns.
 type Texture struct {
-	hdr []hdrImage // Internal linear HDR lightmap mip chain.
+	hdr       []hdrImage // Internal linear HDR lightmap mip chain.
+	hdrSource bool
 
 	data          bool // Linear vector data, not sRGB color.
 	orm           bool // Data that is occlusion, roughness and metalness, not a normal.
@@ -37,7 +38,11 @@ type Texture struct {
 	cutMips       []*image.NRGBA // The chain cutouts sample: alpha rank-matched to level 0.
 	// external is an external texture's view (NewExternalTexture), which a
 	// GPUSession samples in place of pixels; nil for other textures.
-	external atomic.Pointer[externalView]
+	external    atomic.Pointer[externalView]
+	keepCPU     atomic.Bool
+	cpuMu       sync.Mutex
+	cpuReleased atomic.Bool
+	cpuOwner    atomic.Pointer[gpuShared]
 }
 
 // levels is the texture's mip chain: level 0, then each half the size down
@@ -479,8 +484,12 @@ func NewTexture(src image.Image) (*Texture, error) {
 	}
 	return t, nil
 }
-func (t *Texture) valid() bool {
+func (t *Texture) hasCPUPixels() bool {
 	return t != nil && t.width > 0 && t.height > 0 && len(t.pixels) == t.width*t.height*4
+}
+
+func (t *Texture) valid() bool {
+	return t.hasCPUPixels() || (t != nil && t.width > 0 && t.height > 0 && !t.hdrSource && t.cpuReleased.Load())
 }
 func textured(g Geometry) bool { return g.Material != nil && g.Material.Texture != nil }
 
@@ -534,7 +543,7 @@ func (t *Texture) At(x, y int) color.Color {
 // NRGBAAt returns the unpremultiplied straight-alpha texel at (x, y), or
 // transparent black when t is nil or (x, y) lies outside Bounds.
 func (t *Texture) NRGBAAt(x, y int) color.NRGBA {
-	if !t.valid() || x < 0 || y < 0 || x >= t.width || y >= t.height {
+	if !t.hasCPUPixels() || x < 0 || y < 0 || x >= t.width || y >= t.height {
 		return color.NRGBA{}
 	}
 	i := (y*t.width + x) * 4
@@ -545,7 +554,7 @@ func (t *Texture) NRGBAAt(x, y int) color.NRGBA {
 // or wrapping across tile edges when repeat is true, matching GPU sampling.
 // Nil textures and non-finite coordinates return transparent black.
 func (t *Texture) Sample(uv UV, repeat bool) color.NRGBA {
-	if !t.valid() || !validFloat(uv.U, uv.V) {
+	if !t.hasCPUPixels() || !validFloat(uv.U, uv.V) {
 		return color.NRGBA{}
 	}
 	return t.sampleWrap(uv, repeat)

@@ -78,8 +78,8 @@ func (g *gpuRenderer) initSkin(dev *wgpu.Device) error {
 
 // skinGeometry writes posed triangle buffers before both shadow and color passes.
 // Rest records and influences persist; joint-only updates upload just the palette.
-func (g *gpuRenderer) skinGeometry(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f Frame) error {
-	for i := range f.Draws {
+func (g *gpuRenderer) skinGeometry(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f Frame, activeDraws []int) error {
+	for _, i := range activeDraws {
 		geom := f.Draws[i].Geometry
 		p := f.Draws[i].state.posed
 		if p == nil || len(geom.Indices) == 0 {

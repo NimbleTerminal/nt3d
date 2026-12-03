@@ -71,11 +71,11 @@ func (s *Scene) SetLOD(id NodeID, levels []LODLevel) error {
 			if !isZeroGeometry(lvl.Geometry) {
 				return errors.New("nt3d: LOD level cannot set both Geometry and Shared")
 			}
-			g := lvl.Shared.geometry
+			g := cloneSceneGeometry(&lvl.Shared.geometry)
 			if lvl.Outline != (OutlineStyle{}) {
 				g.Outline = lvl.Outline
 			}
-			built[i] = lodLevel{maxDistance: maxDist, geometry: &g, shared: lvl.Shared, geometryRevision: lvl.Shared.id}
+			built[i] = lodLevel{maxDistance: maxDist, geometry: g, shared: lvl.Shared, geometryRevision: lvl.Shared.id}
 			continue
 		}
 		g, err := prepareStoredGeometry(lvl.Geometry)
@@ -85,7 +85,7 @@ func (s *Scene) SetLOD(id NodeID, levels []LODLevel) error {
 		if lvl.Outline != (OutlineStyle{}) {
 			g.Outline = lvl.Outline
 		}
-		built[i] = lodLevel{maxDistance: maxDist, geometry: &g}
+		built[i] = lodLevel{maxDistance: maxDist, geometry: g}
 	}
 	retainKeys := make([]geometryKey, len(built))
 	var lodBounds nt3dmath.AABB
@@ -105,9 +105,16 @@ func (s *Scene) SetLOD(id NodeID, levels []LODLevel) error {
 			lodBounds.Include(nt3dmath.Vec3{})
 		}
 	}
+	wasNil := n.geometry == nil
+	if n.deformation != nil {
+		s.deformationCount--
+	}
 	n.deformation = nil
 	n.lod, n.lodBounds, n.lodRefBounds, n.lodRefNode, n.lodDispPad, n.lodEpoch, n.lodTier = built, lodBounds, nt3dmath.AABB{}, 0, 0, 0, 0
 	n.geometry, n.shared, n.geometryRevision, n.pickIndex = built[0].geometry, built[0].shared, built[0].geometryRevision, nil
+	if wasNil {
+		s.visibleSeqValid = false
+	}
 	s.changed(true, true)
 	return nil
 }
@@ -224,6 +231,7 @@ func isZeroGeometry(g Geometry) bool {
 		g.Clusters == nil && g.LineWidth == 0 && g.WireGrid == ([2]int{}) &&
 		g.PointStyle == (PointStyle{}) && g.DropShadow == (DropShadow{}) &&
 		g.Outline == (OutlineStyle{}) && g.GaussianSHTransform == (nt3dmath.Mat4{}) &&
+		g.GPUBoxes == nil && !g.KeepCPU &&
 		!g.Bounds.IsValid()
 }
 

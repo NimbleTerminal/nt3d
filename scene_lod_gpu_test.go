@@ -73,12 +73,12 @@ func TestGPUSceneSetLODCacheAndParity(t *testing.T) {
 		t.Fatal("returning to cached near tier changed rendered pixels")
 	}
 
-	// Distance-culled frame uploads tier 2 once (as the hidden placeholder) and retains tiers 0 and 1.
+	// Distance-culled frame skips uploading hidden tier 2 while retaining tiers 0 and 1.
 	fCull := frameAt(70)
 	gpuCull, err := r.Render(fCull)
 	check(t, err)
-	if r.uploads != 3 || len(r.geometries) != 3 {
-		t.Fatalf("after distance-culled render: uploads=%d cached=%d, want 3, 3", r.uploads, len(r.geometries))
+	if r.uploads != 2 || len(r.geometries) != 2 {
+		t.Fatalf("after distance-culled render: uploads=%d cached=%d, want 2, 2", r.uploads, len(r.geometries))
 	}
 	if off := lodOff(gpuCull, softwareRender(fCull)); off != 0 {
 		t.Fatalf("distance-culled frame drew %d unexpected pixels", off)

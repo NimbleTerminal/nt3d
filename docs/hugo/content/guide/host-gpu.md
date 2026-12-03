@@ -148,6 +148,20 @@ err := session.Warm(small, target.Format) // behind a loading screen
 
 `Warm` submits its own command buffer, as `Render` does, so the rule of [Lifetimes](#lifetimes) applies: submit the encoder of the last `Encode` first.
 
+### Uploading hidden subtrees ahead and releasing CPU copies
+
+`GPUSession.Encode` uploads only drawn geometries and textures, keeping uploaded scene assets resident on the GPU while hidden (`SetVisible(id, false)`) or outside the frustum and releasing them only when `Remove`, `SetNodeGeometry`, `SetNodeShared`, `SetLOD`, `SetNodeTexture`, or `Clear` retires them on the `Scene`.
+
+When an application preloads districts or props hidden and reveals them mid-flight with `SetVisible(id, true)`, stage their GPU buffers, textures, material bind groups, and instance sets ahead of time with `Scene.UploadFrame` and `GPUSession.Upload`—either all at once (`budgetBytes <= 0`) or spread across frames within a byte budget:
+
+```go
+upload, err := scene.UploadFrame(nil, preloadRoot)
+// Across frames before SetVisible(preloadRoot, true):
+uploaded, remaining, err := session.Upload(upload, 2<<20) // ~2 MiB/frame
+```
+
+For large GPU-only scenes (especially in WebAssembly where linear memory never shrinks once grown), `session.SetReleaseCPU(true)` opts the session—and any `session.NewView()` views sharing it—into freeing scene-owned CPU vertex/index/attribute slices and texture pixel/mip chains once GPU upload succeeds, reporting cumulative bytes freed via `session.ReleasedCPUBytes()`. Unuploaded nodes keep their CPU data until uploaded; set `Geometry.KeepCPU = true` and `tex.SetKeepCPU(true)` on any node picked on the CPU (`Scene.Pick` / `Scene.TryPick`) or rendered in software. Any later operation that needs released CPU data returns an error wrapping `ErrCPUReleased` naming the node.
+
 ## Lifetimes
 
 A session encodes at most one frame per submitted command buffer: the host submits the encoder a frame was recorded into before it calls `Encode`, `Render`, `RenderToImage` or `RenderToImageInto` on that session again (each runs the same encode, which releases the previous frame's resources and rewrites the uniform). Use one session per viewport, as a picture-in-picture inset does with `NewView`, to draw several frames into one encoder.

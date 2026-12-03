@@ -141,10 +141,10 @@ func (s *Scene) SetNodeORMMap(id NodeID, t *Texture) error {
 			if lg.Material.PBR.ORMMap == t {
 				continue
 			}
-			g := *lg
+			g := cloneSceneGeometry(lg)
 			g.Material = cloneMaterial(g.Material)
 			g.Material.PBR.ORMMap = t
-			n.lod[i].geometry = &g
+			n.lod[i].geometry = g
 			changed = true
 		}
 		if !anyMapped {
@@ -162,10 +162,10 @@ func (s *Scene) SetNodeORMMap(id NodeID, t *Texture) error {
 	if n.geometry.Material.PBR.ORMMap == t {
 		return nil
 	}
-	g := *n.geometry
+	g := cloneSceneGeometry(n.geometry)
 	g.Material = cloneMaterial(g.Material)
 	g.Material.PBR.ORMMap = t
-	n.geometry = &g
+	n.geometry = g
 	s.changed(false, true)
 	return nil
 }
@@ -190,10 +190,10 @@ func (s *Scene) SetNodeEmissiveMap(id NodeID, t *Texture) error {
 			if lg.Material.Emission.Map == t {
 				continue
 			}
-			g := *lg
+			g := cloneSceneGeometry(lg)
 			g.Material = cloneMaterial(g.Material)
 			g.Material.Emission.Map = t
-			n.lod[i].geometry = &g
+			n.lod[i].geometry = g
 			changed = true
 		}
 		if !anyMapped {
@@ -211,10 +211,10 @@ func (s *Scene) SetNodeEmissiveMap(id NodeID, t *Texture) error {
 	if n.geometry.Material.Emission.Map == t {
 		return nil
 	}
-	g := *n.geometry
+	g := cloneSceneGeometry(n.geometry)
 	g.Material = cloneMaterial(g.Material)
 	g.Material.Emission.Map = t
-	n.geometry = &g
+	n.geometry = g
 	s.changed(false, true)
 	return nil
 }
@@ -241,10 +241,10 @@ func (s *Scene) SetNodeNormalMap(id NodeID, t *Texture) error {
 			if lg.Material.Normal.Map == t {
 				continue
 			}
-			g := *lg
+			g := cloneSceneGeometry(lg)
 			g.Material = cloneMaterial(g.Material)
 			g.Material.Normal.Map = t
-			n.lod[i].geometry = &g
+			n.lod[i].geometry = g
 			changed = true
 		}
 		if !anyMapped {
@@ -262,10 +262,10 @@ func (s *Scene) SetNodeNormalMap(id NodeID, t *Texture) error {
 	if n.geometry.Material.Normal.Map == t {
 		return nil
 	}
-	g := *n.geometry
+	g := cloneSceneGeometry(n.geometry)
 	g.Material = cloneMaterial(g.Material)
 	g.Material.Normal.Map = t
-	n.geometry = &g
+	n.geometry = g
 	s.changed(false, true)
 	return nil
 }

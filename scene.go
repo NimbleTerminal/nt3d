@@ -36,7 +36,8 @@ type sceneNode struct {
 	// origin is an optional float64 translation offset added to Local's
 	// translation before parent multiplication, enabling jitter-free geographic
 	// (ENU/UTM) coordinates when rendered relative to Camera.Origin.
-	origin [3]float64
+	origin  [3]float64
+	world64 nt3dmath.Mat4d
 	// Preserve logical TRS scales across rotation samples, avoiding rounding drift.
 	animationMatrix nt3dmath.Mat4
 	animationScale  nt3dmath.Vec3
@@ -45,6 +46,7 @@ type sceneNode struct {
 	geometry         *sceneGeometry
 	shared           *SharedGeometry // When geometry is shared's.
 	geometryRevision uint64
+	creationSeq      uint64
 	pickIndex        *bvhSlot // Built for picking on demand, for this geometry.
 	lod              []lodLevel
 	lodBounds        nt3dmath.AABB
@@ -54,7 +56,19 @@ type sceneNode struct {
 	lodEpoch         uint64
 	lodTier          int
 	noPickIndex      bool // SetNodePickIndexing turned indexing off here.
+	worldDirty       bool
+	world64Dirty     bool
 	drawOrder        DrawOrder
+}
+
+type visibleVisit struct {
+	id    NodeID
+	order DrawOrder
+}
+
+type visiblePlaced struct {
+	node  *sceneNode
+	order DrawOrder
 }
 
 // Scene owns a tree of groups and geometry. Use NewScene; do not copy it.
@@ -68,22 +82,44 @@ type Scene struct {
 	nodes                                    map[NodeID]*sceneNode
 	names                                    map[string]NodeID
 	order                                    []NodeID
+	sceneID                                  uint64
 	revision, textureRevision, stateRevision uint64
+	liveSet                                  *sceneLiveSet
+	nextCreationSeq                          uint64
 	lodBiasEpoch                             uint64
 	lodBias, lodHysteresis                   float32
 	noPickIndex                              bool
 	splatBudget                              int
 	originCount                              int
+	lightCount                               int
+	deformationCount                         int
 	// drawOrdered counts the nodes with a DrawOrder of their own, and
 	// drawSequence caches the order they put the scene's nodes in (sequence).
 	drawOrdered  int
 	drawSequence []NodeID
+	// visibleSeq caches visible geometry nodes in draw order, built by walking
+	// only visible subtrees from Root so hidden subtrees cost one check.
+	visibleSeq      []*sceneNode
+	visibleSeqValid bool
+	visitStack      []visibleVisit
+	placedScratch   []visiblePlaced
+	dirtyStack      []NodeID
 }
 
 // NewScene returns an empty scene containing a visible Root node.
 func NewScene() *Scene {
-	s := &Scene{nodes: make(map[NodeID]*sceneNode), names: make(map[string]NodeID), lodBias: 1, lodBiasEpoch: 1, look: DefaultLook()}
-	s.nodes[Root] = &sceneNode{Node: Node{ID: Root, Local: nt3dmath.Identity(), World: nt3dmath.Identity(), Visible: true}}
+	s := &Scene{
+		nodes:        make(map[NodeID]*sceneNode),
+		names:        make(map[string]NodeID),
+		sceneID:      nextRevision.Add(1),
+		lodBias:      1,
+		lodBiasEpoch: 1,
+		look:         DefaultLook(),
+	}
+	s.nodes[Root] = &sceneNode{
+		world64: nt3dmath.IdentityD(),
+		Node:    Node{ID: Root, Local: nt3dmath.Identity(), World: nt3dmath.Identity(), Visible: true},
+	}
 	s.changed(true, false)
 	return s
 }
@@ -91,9 +127,11 @@ func (s *Scene) changed(mesh, texture bool) {
 	s.stateRevision = nextRevision.Add(1)
 	if mesh {
 		s.revision = s.stateRevision
+		s.liveSet = nil
 	}
 	if texture {
 		s.textureRevision = s.stateRevision
+		s.liveSet = nil
 	}
 }
 
@@ -115,26 +153,52 @@ func (s *Scene) Node(id NodeID) (Node, bool) {
 	return out, true
 }
 
-// ancestry appends id and then each of its ancestors, ending with Root, to
-// chain. World transforms pass a slice of a local array, so that a tree no
-// deeper than the array costs no allocation: Frame asks for every node's.
-func (s *Scene) ancestry(chain []NodeID, id NodeID) []NodeID {
-	chain = append(chain, id)
-	for id != Root {
-		id = s.nodes[id].Parent
-		chain = append(chain, id)
+// markWorldDirty marks id and its descendants as needing world-transform
+// recomputation, stopping along subtrees already marked dirty.
+func (s *Scene) markWorldDirty(id NodeID) {
+	s.dirtyStack = append(s.dirtyStack[:0], id)
+	for len(s.dirtyStack) > 0 {
+		at := s.dirtyStack[len(s.dirtyStack)-1]
+		s.dirtyStack = s.dirtyStack[:len(s.dirtyStack)-1]
+		n := s.nodes[at]
+		if n.worldDirty && n.world64Dirty {
+			continue
+		}
+		n.worldDirty = true
+		n.world64Dirty = true
+		s.dirtyStack = append(s.dirtyStack, n.Children...)
 	}
-	return chain
 }
 
 func (s *Scene) localWorld(id NodeID) nt3dmath.Mat4 {
-	var local [32]NodeID
-	chain := s.ancestry(local[:0], id)
-	m := nt3dmath.Identity()
-	for i := len(chain) - 1; i >= 0; i-- {
-		m = m.Mul(s.nodes[chain[i]].Local)
+	n := s.nodes[id]
+	if !n.worldDirty {
+		return n.World
 	}
-	return m
+	var local [32]NodeID
+	chain := local[:0]
+	for at := id; ; {
+		cn := s.nodes[at]
+		if !cn.worldDirty {
+			break
+		}
+		chain = append(chain, at)
+		if at == Root {
+			break
+		}
+		at = cn.Parent
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		cid := chain[i]
+		cn := s.nodes[cid]
+		if cid == Root {
+			cn.World = cn.Local
+		} else {
+			cn.World = s.nodes[cn.Parent].World.Mul(cn.Local)
+		}
+		cn.worldDirty = false
+	}
+	return n.World
 }
 
 func (s *Scene) world(id NodeID) nt3dmath.Mat4 {
@@ -147,18 +211,38 @@ func (s *Scene) world(id NodeID) nt3dmath.Mat4 {
 // world64 is id's world transform composed in float64, each node's origin
 // added to its translation before it is multiplied in.
 func (s *Scene) world64(id NodeID) nt3dmath.Mat4d {
-	var local [32]NodeID
-	chain := s.ancestry(local[:0], id)
-	m := nt3dmath.IdentityD()
-	for i := len(chain) - 1; i >= 0; i-- {
-		n := s.nodes[chain[i]]
-		b := n.Local.D()
-		b[12] += n.origin[0]
-		b[13] += n.origin[1]
-		b[14] += n.origin[2]
-		m = m.Mul(b)
+	n := s.nodes[id]
+	if !n.world64Dirty {
+		return n.world64
 	}
-	return m
+	var local [32]NodeID
+	chain := local[:0]
+	for at := id; ; {
+		cn := s.nodes[at]
+		if !cn.world64Dirty {
+			break
+		}
+		chain = append(chain, at)
+		if at == Root {
+			break
+		}
+		at = cn.Parent
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		cid := chain[i]
+		cn := s.nodes[cid]
+		b := cn.Local.D()
+		b[12] += cn.origin[0]
+		b[13] += cn.origin[1]
+		b[14] += cn.origin[2]
+		if cid == Root {
+			cn.world64 = b
+		} else {
+			cn.world64 = s.nodes[cn.Parent].world64.Mul(b)
+		}
+		cn.world64Dirty = false
+	}
+	return n.world64
 }
 
 func (s *Scene) worldRelative(id NodeID, ref [3]float64) nt3dmath.Mat4 {
@@ -194,6 +278,7 @@ func (s *Scene) SetNodeOrigin(id NodeID, origin [3]float64) error {
 		s.originCount--
 	}
 	n.origin = origin
+	s.markWorldDirty(id)
 	s.changed(false, false)
 	return nil
 }
@@ -256,11 +341,18 @@ func (s *Scene) Add(parent NodeID, name string) (NodeID, error) {
 		return 0, fmt.Errorf("nt3d: duplicate name %q", name)
 	}
 	id := NodeID(nextNode.Add(1))
-	s.nodes[id] = &sceneNode{Node: Node{ID: id, Parent: parent, Name: name, Visible: true, Local: nt3dmath.Identity()}}
+	s.nextCreationSeq++
+	s.nodes[id] = &sceneNode{
+		creationSeq:  s.nextCreationSeq,
+		worldDirty:   true,
+		world64Dirty: true,
+		Node:         Node{ID: id, Parent: parent, Name: name, Visible: true, Local: nt3dmath.Identity()},
+	}
 	p.Children = append(p.Children, id)
 	s.names[name] = id
 	s.order = append(s.order, id)
 	s.drawSequence = nil
+	s.visibleSeqValid = false
 	s.changed(false, false)
 	return id, nil
 }
@@ -297,7 +389,9 @@ func (s *Scene) Reparent(id, parent NodeID) error {
 	old.Children = slices.DeleteFunc(old.Children, func(v NodeID) bool { return v == id })
 	p.Children = append(p.Children, id)
 	n.Parent = parent
+	s.markWorldDirty(id)
 	s.drawSequence = nil
+	s.visibleSeqValid = false
 	s.changed(false, false)
 	return nil
 }
@@ -319,6 +413,7 @@ func (s *Scene) SetTransform(id NodeID, m nt3dmath.Mat4) error {
 		n.Local = old
 		return errors.New("nt3d: world transform overflow or singularity")
 	}
+	s.markWorldDirty(id)
 	s.changed(false, false)
 	return nil
 }
@@ -363,14 +458,19 @@ func (s *Scene) SetVisible(id NodeID, visible bool) error {
 	}
 	if n.Visible != visible {
 		n.Visible = visible
-		stack := []NodeID{id}
-		for len(stack) > 0 {
-			at := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
+		s.dirtyStack = append(s.dirtyStack[:0], id)
+		for len(s.dirtyStack) > 0 {
+			at := s.dirtyStack[len(s.dirtyStack)-1]
+			s.dirtyStack = s.dirtyStack[:len(s.dirtyStack)-1]
 			node := s.nodes[at]
 			node.lodEpoch = 0
-			stack = append(stack, node.Children...)
+			for _, c := range node.Children {
+				if s.nodes[c].Visible {
+					s.dirtyStack = append(s.dirtyStack, c)
+				}
+			}
 		}
+		s.visibleSeqValid = false
 		s.changed(false, false)
 	}
 	return nil
@@ -416,8 +516,15 @@ func (s *Scene) SetNodeGeometry(id NodeID, g Geometry) error {
 	if err != nil {
 		return err
 	}
+	wasNil := n.geometry == nil
+	if n.deformation != nil {
+		s.deformationCount--
+	}
 	n.deformation, n.lod, n.lodBounds, n.lodRefBounds, n.lodRefNode, n.lodDispPad, n.lodEpoch, n.lodTier = nil, nil, nt3dmath.AABB{}, nt3dmath.AABB{}, 0, 0, 0, 0
-	n.geometry, n.shared, n.pickIndex = &stored, nil, nil
+	n.geometry, n.shared, n.pickIndex = stored, nil, nil
+	if wasNil {
+		s.visibleSeqValid = false
+	}
 	s.changed(true, true)
 	n.geometryRevision = s.revision
 	return nil
@@ -425,11 +532,11 @@ func (s *Scene) SetNodeGeometry(id NodeID, g Geometry) error {
 
 // prepareStoredGeometry checks and copies an application's geometry, and
 // records what the check established.
-func prepareStoredGeometry(in Geometry) (sceneGeometry, error) {
+func prepareStoredGeometry(in Geometry) (*sceneGeometry, error) {
 	if err := in.Validate(); err != nil {
-		return sceneGeometry{}, err
+		return nil, err
 	}
-	g := sceneGeometry{Geometry: in.Clone()}
+	g := &sceneGeometry{Geometry: in.Clone()}
 	g.Bounds, g.restBounds = geometryBoundsPair(g.Geometry)
 	for _, p := range g.Points {
 		g.maxPointRadius = max(g.maxPointRadius, p.Radius)
@@ -437,6 +544,7 @@ func prepareStoredGeometry(in Geometry) (sceneGeometry, error) {
 	g.stored = &storedGeometry{g.Points, g.PointStyle, g.Clusters, newSHCertificate(&g.Geometry)} // Validated above.
 	generateTangentsOnUpload(&g.Geometry)
 	g.meshCert = newMeshCertificate(&g.Geometry, hasDuplicatePositions(g.Vertices))
+	newCPUGeometryStore(g)
 	return g, nil
 }
 
@@ -465,7 +573,9 @@ func NewSharedGeometry(in Geometry) (*SharedGeometry, error) {
 	g.Bounds, g.restBounds = geometryBoundsPair(g.Geometry)
 	generateTangentsOnUpload(&g.Geometry)
 	g.meshCert = newMeshCertificate(&g.Geometry, hasDuplicatePositions(g.Vertices))
-	return &SharedGeometry{geometry: g, id: nextRevision.Add(1)}, nil
+	sg := &SharedGeometry{geometry: g, id: nextRevision.Add(1)}
+	newCPUGeometryStore(&sg.geometry)
+	return sg, nil
 }
 
 // Bounds is the geometry's local bounds.
@@ -499,8 +609,15 @@ func (s *Scene) SetNodeShared(id NodeID, sg *SharedGeometry) error {
 	if sg == nil {
 		return errors.New("nt3d: nil shared geometry")
 	}
+	wasNil := n.geometry == nil
+	if n.deformation != nil {
+		s.deformationCount--
+	}
 	n.deformation, n.lod, n.lodBounds, n.lodRefBounds, n.lodRefNode, n.lodDispPad, n.lodEpoch, n.lodTier = nil, nil, nt3dmath.AABB{}, nt3dmath.AABB{}, 0, 0, 0, 0
 	n.geometry, n.shared, n.pickIndex = &sg.geometry, sg, nil
+	if wasNil {
+		s.visibleSeqValid = false
+	}
 	s.changed(true, true)
 	n.geometryRevision = sg.id // The same for every node that shows it.
 	return nil
@@ -526,10 +643,10 @@ func (s *Scene) SetNodeTexture(id NodeID, t *Texture) error {
 			if n.lod[i].geometry.Material.Texture == t {
 				continue
 			}
-			g := *n.lod[i].geometry
+			g := cloneSceneGeometry(n.lod[i].geometry)
 			g.Material = cloneMaterial(g.Material)
 			g.Material.Texture = t
-			n.lod[i].geometry = &g
+			n.lod[i].geometry = g
 			changed = true
 		}
 		if !anyTextured {
@@ -547,10 +664,10 @@ func (s *Scene) SetNodeTexture(id NodeID, t *Texture) error {
 	if n.geometry.Material.Texture == t {
 		return nil
 	}
-	g := *n.geometry
+	g := cloneSceneGeometry(n.geometry)
 	g.Material = cloneMaterial(g.Material)
 	g.Material.Texture = t
-	n.geometry = &g
+	n.geometry = g
 	s.changed(false, true)
 	return nil
 }
@@ -571,6 +688,12 @@ func (s *Scene) Remove(id NodeID) error {
 		if node.origin != ([3]float64{}) {
 			s.originCount--
 		}
+		if node.light != nil {
+			s.lightCount--
+		}
+		if node.deformation != nil {
+			s.deformationCount--
+		}
 		if node.drawOrder != (DrawOrder{}) {
 			s.drawOrdered--
 		}
@@ -582,6 +705,8 @@ func (s *Scene) Remove(id NodeID) error {
 	}
 	s.order = slices.DeleteFunc(s.order, func(v NodeID) bool { return s.nodes[v] == nil })
 	s.drawSequence = nil
+	s.visibleSeq = s.visibleSeq[:0]
+	s.visibleSeqValid = false
 	s.changed(true, true)
 	return nil
 }

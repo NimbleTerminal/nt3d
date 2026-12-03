@@ -22,6 +22,7 @@ func readParams() params {
 	flag.Float64Var(&p.scale, "scale", 0, "the render scale, above 0 and at most 1 (0 = 1)")
 	flag.IntVar(&p.budget, "budget", 0, "the most splats to draw (0 = all)")
 	flag.IntVar(&p.batches, "batches", 0, "draw N distinct textured mesh batches instead of splats (e.g. 450)")
+	flag.BoolVar(&p.city, "city", false, "draw a 4,081-node normal-mapped city scene with a background sky")
 	flag.BoolVar(&p.bgload, "bgload", false, "stream mesh batches on a background goroutine while drawing")
 	flag.BoolVar(&p.memcheck, "memcheck", false, "measure memory footprint before, during, and after 2M splats")
 	flag.BoolVar(&p.bench, "bench", false, "measure every cloud size (or batch scale)")

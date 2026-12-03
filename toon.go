@@ -113,15 +113,15 @@ func (s *Scene) ApplyToon(root NodeID, style ToonStyle) error {
 		if old == nil {
 			return nil
 		}
-		mesh := len(old.Indices) > 0
+		mesh := old.indexCount(&old.Geometry) > 0
 		if m := old.Material; m != nil && m.Toon == style || m == nil && style == (ToonStyle{}) {
 			mesh = false
 		}
-		points := len(old.Points) > 0 && old.PointStyle.ToonBands != style.Bands
+		points := old.pointCount(&old.Geometry) > 0 && old.PointStyle.ToonBands != style.Bands
 		if !mesh && !points {
 			return nil
 		}
-		g := *old
+		g := cloneSceneGeometry(old)
 		if mesh {
 			if g.Material = cloneMaterial(g.Material); g.Material == nil {
 				g.Material = &Material{}
@@ -141,7 +141,7 @@ func (s *Scene) ApplyToon(root NodeID, style ToonStyle) error {
 				g.pointUpdate = &pu
 			}
 		}
-		return &g
+		return g
 	}
 	changed := false
 	pending := []NodeID{root}

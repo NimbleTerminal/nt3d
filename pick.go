@@ -44,16 +44,30 @@ type Hit struct {
 // triangles are tested one by one. Call Pick on the goroutine that edits the
 // scene. GPU boxes (Geometry.GPUBoxes), whose records only the GPU holds,
 // are neither picked nor occluding here; GPUSession.RequestPick covers them.
+//
+// When a candidate node's CPU data was released by GPUSession.SetReleaseCPU,
+// Pick returns nil rather than risking a wrong hit behind it; call TryPick to
+// receive the ErrCPUReleased error naming the node, set Geometry.KeepCPU (and
+// Texture.SetKeepCPU) on CPU-picked nodes, or use GPUSession.RequestPick.
 func (s *Scene) Pick(camera Camera, f Frame, x, y, tolerance float32) *Hit {
+	hit, _ := s.TryPick(camera, f, x, y, tolerance)
+	return hit
+}
+
+// TryPick performs the same CPU ray pick as Pick and returns an error wrapping
+// ErrCPUReleased naming the node when any candidate draw along the pick ray had
+// its CPU geometry or cutout/sprite texture released after GPU upload.
+func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, error) {
 	if x < 0 || y < 0 || x >= float32(f.Width) || y >= float32(f.Height) || !validFloat(x, y, tolerance) || tolerance < 0 {
-		return nil
+		return nil, nil
 	}
 	relCam := camera.relativeTo(f.Origin)
 	ray := relCam.RayFromPixel(x, y, f.Width, f.Height)
 	best := float32(math.Inf(1))
 	var hit *Hit
 	drawn := f.drawn(1)
-	for i := range f.Draws {
+	for pos := range f.Draws {
+		i := f.drawIndex(pos)
 		g := f.Draws[i].Geometry
 		inst := &f.Draws[i]
 		// GPU boxes' records are on the GPU, out of a CPU pick's reach.
@@ -65,6 +79,19 @@ func (s *Scene) Pick(camera Camera, f Frame, x, y, tolerance float32) *Hit {
 			continue
 		}
 		localRay := nt3dmath.Ray{Origin: inv.Point(ray.Origin), Direction: inv.Direction(ray.Direction)}
+		if inst.pointCount() > 0 && !f.pointsOutOfReach(inst, x, y, tolerance) {
+			if (len(g.Points) == 0 && inst.state.cpuReleased()) || g.PointStyle.Texture.isCPUReleased() {
+				return nil, cpuReleasedDrawError(inst)
+			}
+		}
+		if inst.indexCount() >= 3 && rayHitsMeshBounds(localRay, g.Bounds) {
+			if (len(g.Indices) == 0 && inst.state.cpuReleased()) || (g.Material != nil && g.Material.cutout() && g.Material.Texture.isCPUReleased()) {
+				return nil, cpuReleasedDrawError(inst)
+			}
+		}
+		if inst.boxCount()+inst.lineCount()+inst.arrowCount() > 0 && len(g.Boxes)+len(g.Lines)+len(g.Arrows) == 0 && inst.state.cpuReleased() {
+			return nil, cpuReleasedDrawError(inst)
+		}
 		// set keeps a hit at local point p if it is in front of the best,
 		// as renderers keep what they draw: depth biased as the primitive is,
 		// and a tie going to the later draw. The pixel is in view, so only
@@ -170,7 +197,7 @@ func (s *Scene) Pick(camera Camera, f Frame, x, y, tolerance float32) *Hit {
 			stroke(ArrowPrimitive, j, a.Datum, a.Start, a.End, a.Width, a.HeadSize, 0)
 		}
 	}
-	return hit
+	return hit, nil
 }
 
 // rayTriangle follows the renderer's counterclockwise, front-face convention.
@@ -442,7 +469,8 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 	best := float32(math.Inf(1))
 	var hit *Hit
 	drawn := f.drawn(1)
-	for i := range f.Draws {
+	for pos := range f.Draws {
+		i := f.drawIndex(pos)
 		g := f.Draws[i].Geometry
 		inst := &f.Draws[i]
 		if !drawn[i] || edgeOn(g) || g.Billboard != nil && (g.Billboard.NoPick || len(g.Vertices) > 0 && g.Vertices[0].Color.A == 0) {
@@ -453,6 +481,19 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 			continue
 		}
 		localRay := nt3dmath.Ray{Origin: inv.Point(ray.Origin), Direction: inv.Direction(ray.Direction)}
+		if inst.pointCount() > 0 && !f.pointsOutOfReach(inst, x, y, tolerance) {
+			if (len(g.Points) == 0 && inst.state.cpuReleased()) || g.PointStyle.Texture.isCPUReleased() {
+				return nil
+			}
+		}
+		if inst.indexCount() >= 3 && rayHitsMeshBounds(localRay, g.Bounds) {
+			if (len(g.Indices) == 0 && inst.state.cpuReleased()) || (g.Material != nil && g.Material.cutout() && g.Material.Texture.isCPUReleased()) {
+				return nil
+			}
+		}
+		if inst.boxCount()+inst.lineCount()+inst.arrowCount() > 0 && len(g.Boxes)+len(g.Lines)+len(g.Arrows) == 0 && inst.state.cpuReleased() {
+			return nil
+		}
 		set := func(kind Primitive, index, datum int, p nt3dmath.Vec3, bias float32) {
 			world := inst.world().Point(p)
 			_, _, z, w := f.Matrix.Transform(world)
@@ -602,7 +643,7 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 // where its points are; a draw with no points, and an i the frame does not
 // have, never are. Draw.Hidden is not consulted.
 func (f Frame) PointsReach(i int, x, y, tolerance float32) bool {
-	if i < 0 || i >= len(f.Draws) || len(f.Draws[i].Geometry.Points) == 0 {
+	if i < 0 || i >= len(f.Draws) || f.Draws[i].pointCount() == 0 {
 		return false
 	}
 	return !f.pointsOutOfReach(&f.Draws[i], x, y, tolerance)

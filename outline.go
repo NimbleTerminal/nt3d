@@ -160,9 +160,9 @@ func (s *Scene) ApplyOutline(root NodeID, style OutlineStyle) error {
 		if len(n.lod) > 0 {
 			for i := range n.lod {
 				if n.lod[i].geometry.Outline != style {
-					g := *n.lod[i].geometry
+					g := cloneSceneGeometry(n.lod[i].geometry)
 					g.Outline = style
-					n.lod[i].geometry = &g
+					n.lod[i].geometry = g
 					changed = true
 				}
 			}
@@ -170,9 +170,9 @@ func (s *Scene) ApplyOutline(root NodeID, style OutlineStyle) error {
 			continue
 		}
 		if n.geometry != nil && n.geometry.Outline != style {
-			g := *n.geometry
+			g := cloneSceneGeometry(n.geometry)
 			g.Outline = style
-			n.geometry = &g
+			n.geometry = g
 			changed = true
 		}
 	}

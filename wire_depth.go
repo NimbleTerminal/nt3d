@@ -51,7 +51,8 @@ func newWireDepth(f Frame, cols, rows int) *wireDepth {
 	for i := range d.depth {
 		d.depth[i], d.owner[i] = inf, -1
 	}
-	for gi := range f.Draws {
+	for pos := range f.Draws {
+		gi := f.drawIndex(pos)
 		g := f.Draws[gi].Geometry
 		if !d.drawn[gi] || edgeOn(g) || g.Billboard != nil && (g.Billboard.Text != "" || len(g.Vertices) > 0 && g.Vertices[0].Color.A == 0) {
 			continue // Edge-on geometry depends on a view wireframe does not draw.

@@ -416,17 +416,17 @@ func (s *Scene) applyLODVariantBinding(id NodeID, n *sceneNode, b *variantBindin
 			anyTexChanged = true
 		}
 		if sg := b.lodShared[t]; sg != nil {
-			cand := sg.geometry
+			cand := cloneSceneGeometry(&sg.geometry)
 			cand.Material = cloneMaterial(target)
 			cand.Outline = lg.Outline
-			if vertexMaterialEqual(sg.geometry.Geometry, cand.Geometry) {
+			if storedVertexMaterialEqual(&sg.geometry, cand) {
 				cand.retainKeys = lg.retainKeys
 				cand.lodTierPlusOne = t + 1
 				if n.lod[t].shared == nil {
 					lodRebuilt = true
 					anyVertexChanged = true
 				}
-				n.lod[t].geometry = &cand
+				n.lod[t].geometry = cand
 				n.lod[t].shared = sg
 				n.lod[t].geometryRevision = sg.id
 				n.lod[t].pickIndex = nil
@@ -434,21 +434,22 @@ func (s *Scene) applyLODVariantBinding(id NodeID, n *sceneNode, b *variantBindin
 				continue
 			}
 		}
-		g := *lg
+		g := cloneSceneGeometry(lg)
 		g.Material = cloneMaterial(target)
-		if target != nil && target.Normal.Map != nil && len(g.Tangents) == 0 {
+		if !lg.cpuReleased() && target != nil && target.Normal.Map != nil && len(g.Tangents) == 0 {
 			generateTangentsOnUpload(&g.Geometry)
 		}
-		if !vertexMaterialEqual(lg.Geometry, g.Geometry) {
+		if !storedVertexMaterialEqual(lg, g) {
 			g.meshUpdate = nil
 			g.meshCert = newMeshCertificate(&g.Geometry, lg.splitOutlines(&lg.Geometry))
+			newCPUGeometryStore(g)
 			n.lod[t].shared = nil
 			n.lod[t].geometryRevision = nextRevision.Add(1)
 			n.lod[t].pickIndex = nil
 			lodRebuilt = true
 			anyVertexChanged = true
 		}
-		n.lod[t].geometry = &g
+		n.lod[t].geometry = g
 		anyChanged = true
 	}
 	if !anyChanged {
@@ -464,9 +465,9 @@ func (s *Scene) applyLODVariantBinding(id NodeID, n *sceneNode, b *variantBindin
 			}
 		}
 		for t := range n.lod {
-			g := *n.lod[t].geometry
+			g := cloneSceneGeometry(n.lod[t].geometry)
 			g.retainKeys = retainKeys
-			n.lod[t].geometry = &g
+			n.lod[t].geometry = g
 		}
 	}
 	n.geometry, n.shared, n.geometryRevision = n.lod[0].geometry, n.lod[0].shared, n.lod[0].geometryRevision

@@ -49,6 +49,7 @@ func (s *Scene) SetNodeDrawOrder(id NodeID, order DrawOrder) error {
 	}
 	n.drawOrder = order
 	s.drawSequence = nil
+	s.visibleSeqValid = false
 	s.changed(false, false)
 	return nil
 }
@@ -99,4 +100,62 @@ func (s *Scene) sequence() []NodeID {
 		s.drawSequence[i] = n.id
 	}
 	return s.drawSequence
+}
+
+// visibleGeometryNodes returns the scene's visible geometry nodes in draw
+// order, stopping at any node with Visible == false so hidden subtrees cost
+// one visibility check on rebuild and zero checks while cached.
+func (s *Scene) visibleGeometryNodes() []*sceneNode {
+	if s.visibleSeqValid {
+		return s.visibleSeq
+	}
+	s.visibleSeq = s.visibleSeq[:0]
+	s.placedScratch = s.placedScratch[:0]
+	s.visitStack = append(s.visitStack[:0], visibleVisit{id: Root})
+
+	monotonic := true
+	var prevOrder DrawOrder
+	var prevSeq uint64
+	hasPrev := false
+
+	for len(s.visitStack) > 0 {
+		v := s.visitStack[len(s.visitStack)-1]
+		s.visitStack = s.visitStack[:len(s.visitStack)-1]
+		n := s.nodes[v.id]
+		if !n.Visible {
+			continue
+		}
+		eff := v.order
+		if n.drawOrder != (DrawOrder{}) {
+			eff = n.drawOrder
+		}
+		if n.geometry != nil {
+			if hasPrev {
+				if c := prevOrder.compare(eff); c > 0 || (c == 0 && prevSeq > n.creationSeq) {
+					monotonic = false
+				}
+			}
+			prevOrder, prevSeq, hasPrev = eff, n.creationSeq, true
+			s.placedScratch = append(s.placedScratch, visiblePlaced{node: n, order: eff})
+		}
+		for i := len(n.Children) - 1; i >= 0; i-- {
+			s.visitStack = append(s.visitStack, visibleVisit{id: n.Children[i], order: eff})
+		}
+	}
+
+	if !monotonic {
+		slices.SortFunc(s.placedScratch, func(a, b visiblePlaced) int {
+			return cmp.Or(a.order.compare(b.order), cmp.Compare(a.node.creationSeq, b.node.creationSeq))
+		})
+	}
+	if cap(s.visibleSeq) < len(s.placedScratch) {
+		s.visibleSeq = make([]*sceneNode, len(s.placedScratch))
+	} else {
+		s.visibleSeq = s.visibleSeq[:len(s.placedScratch)]
+	}
+	for i, p := range s.placedScratch {
+		s.visibleSeq[i] = p.node
+	}
+	s.visibleSeqValid = true
+	return s.visibleSeq
 }

@@ -86,6 +86,9 @@ func hasDuplicatePositions(vertices []Vertex) bool {
 // SetNodeVerticesWithTangents when supplying analytic tangents directly.
 func (s *Scene) SetNodeVertices(id NodeID, vertices []Vertex, bounds nt3dmath.AABB) error {
 	n := s.nodes[id]
+	if n != nil && n.geometry != nil && n.geometry.cpuReleased() {
+		return cpuReleasedNodeError(id, n.Name)
+	}
 	if n == nil || n.geometry == nil || len(n.geometry.Indices) == 0 || len(vertices) != len(n.geometry.Vertices) {
 		return fmt.Errorf("nt3d: SetNodeVertices requires an existing indexed mesh with the same vertex count")
 	}
@@ -100,6 +103,9 @@ func (s *Scene) SetNodeVertices(id NodeID, vertices []Vertex, bounds nt3dmath.AA
 // shared geometry, LOD chains, or skeletal/morph deformations.
 func (s *Scene) UpdateNodeVertices(id NodeID, first int, vertices []Vertex, bounds nt3dmath.AABB) error {
 	n := s.nodes[id]
+	if n != nil && n.geometry != nil && n.geometry.cpuReleased() {
+		return cpuReleasedNodeError(id, n.Name)
+	}
 	if id == Root || n == nil || n.geometry == nil || n.shared != nil || n.deformation != nil || len(n.lod) > 0 || len(n.geometry.Indices) == 0 {
 		return fmt.Errorf("nt3d: invalid vertex update node %d", id)
 	}
@@ -147,6 +153,7 @@ func (s *Scene) UpdateNodeVertices(id NodeID, first int, vertices []Vertex, boun
 	g.Bounds = padGeometryBounds(bounds, len(g.Vertices) > 0, g.Displacement.MaxDisplacement())
 	g.meshUpdate = &meshUpdate{revision: s.stateRevision}
 	g.meshCert = newMeshCertificate(&g.Geometry, old.splitOutlines(&old.Geometry))
+	newCPUGeometryStore(&g)
 	n.geometry, n.pickIndex = &g, nil
 	return nil
 }
@@ -158,6 +165,9 @@ func (s *Scene) UpdateNodeVertices(id NodeID, first int, vertices []Vertex, boun
 // remove tangent frames.
 func (s *Scene) SetNodeVerticesWithTangents(id NodeID, vertices []Vertex, tangents []Tangent, bounds nt3dmath.AABB) error {
 	n := s.nodes[id]
+	if n != nil && n.geometry != nil && n.geometry.cpuReleased() {
+		return cpuReleasedNodeError(id, n.Name)
+	}
 	if id == Root || n == nil || n.geometry == nil || n.shared != nil || n.deformation != nil || len(n.lod) > 0 || len(n.geometry.Indices) == 0 {
 		return fmt.Errorf("nt3d: invalid vertex update node %d", id)
 	}
@@ -191,6 +201,7 @@ func (s *Scene) SetNodeVerticesWithTangents(id NodeID, vertices []Vertex, tangen
 	g.Bounds = padGeometryBounds(bounds, len(g.Vertices) > 0, g.Displacement.MaxDisplacement())
 	g.meshUpdate = &meshUpdate{revision: s.stateRevision}
 	g.meshCert = newMeshCertificate(&g.Geometry, old.splitOutlines(&old.Geometry))
+	newCPUGeometryStore(&g)
 	n.geometry, n.pickIndex = &g, nil
 	return nil
 }

@@ -46,6 +46,7 @@ type params struct {
 	scale    float64 // The render scale; zero means 1.
 	budget   int     // The most splats to draw; zero means all.
 	batches  int     // Distinct textured mesh batches instead of splats.
+	city     bool    // 4,081-node normal-mapped + textured city scene with background sky.
 	bgload   bool    // Stream mesh batches on a background goroutine while drawing.
 	memcheck bool    // Measure memory before, during, and after 2M splats.
 	bench    bool    // Measure every size at every render scale.
@@ -90,19 +91,22 @@ type app struct {
 	session *nt3d.GPUSession
 	loader  *bgLoader
 
-	frames     int
-	held       bool // A finger is dragging: the flight waits.
-	scale      float64
-	budget     int
-	cost       time.Duration // Spent in Frame since the last readout.
-	frameCost  time.Duration // Of cost, Scene.Frame.
-	encodeCost time.Duration // Of cost, GPUSession.Encode.
-	last       time.Duration // When the frame before was offered.
-	camera     nt3d.Camera   // What the last frame was drawn with, for a tap to pick in.
-	frame      nt3d.Frame
-	drawn      bool
-	pending    int // A cloud size asked for from the panel, made after the frame.
-	bgCursor   int
+	frames      int
+	held        bool // A finger is dragging: the flight waits.
+	scale       float64
+	budget      int
+	cost        time.Duration // Spent in Frame since the last readout.
+	frameCost   time.Duration // Of cost, Scene.Frame.
+	encodeCost  time.Duration // Of cost, GPUSession.Encode.
+	last        time.Duration // When the frame before was offered.
+	camera      nt3d.Camera   // What the last frame was drawn with, for a tap to pick in.
+	frame       nt3d.Frame
+	cityDraws   []nt3d.Draw
+	cityUpload  nt3d.Frame
+	cityPending bool
+	drawn       bool
+	pending     int // A cloud size asked for from the panel, made after the frame.
+	bgCursor    int
 
 	run        *run
 	results    []result
@@ -149,6 +153,16 @@ func (a *app) load() error {
 	switch {
 	case a.p.memcheck:
 		return a.world.clear()
+	case a.p.city:
+		if a.p.bench || a.p.exit {
+			a.run = newRun(singleBatchPlan(cityTotalNodes, a.scale))
+			s, _ := a.run.begin()
+			a.scale = s.scale
+		}
+		status(fmt.Sprintf("Making %d-node city scene…", cityTotalNodes))
+		err := a.world.setCity()
+		note("cityMadeMs", a.world.madeMs)
+		return err
 	case a.p.batches > 0:
 		if a.p.bench {
 			a.run = newRun(batchBenchPlan(a.p.batches))
@@ -214,6 +228,15 @@ func (a *app) setup(h *nt3dhost.Host) error {
 	if err != nil {
 		return err
 	}
+	if a.world.cityMode {
+		a.session.SetReleaseCPU(true)
+		if a.world.cityPreload != 0 {
+			if uf, err := a.world.scene.UploadFrame(nil, a.world.cityPreload); err == nil {
+				a.cityUpload = uf
+				a.cityPending = true
+			}
+		}
+	}
 	if a.p.bgload {
 		a.loader = startBgLoader(4)
 	}
@@ -227,8 +250,29 @@ func (a *app) draw(f *nt3dhost.Frame) error {
 	}
 	camera := a.world.flight.camera()
 
+	if a.world.cityMode && a.cityPending && a.frames > 0 && a.frames < 45 {
+		_, rem, err := a.session.Upload(a.cityUpload, 2<<20)
+		if err != nil {
+			return err
+		}
+		if rem == 0 {
+			a.cityUpload = nt3d.Frame{}
+			a.cityPending = false
+			reclaimMemory()
+		}
+	}
+	if a.world.cityMode && a.frames == 45 && a.world.cityPreload != 0 {
+		_ = a.world.scene.SetVisible(a.world.cityPreload, true)
+	}
 	tFrame := time.Now()
-	frame, err := a.world.scene.Frame(camera, f.Size.Width, f.Size.Height)
+	var frame nt3d.Frame
+	var err error
+	if a.world.cityMode {
+		frame, err = a.world.scene.FrameInto(a.cityDraws, camera, f.Size.Width, f.Size.Height, nt3d.FrameOptions{SkipHidden: true, SkipCulled: true})
+		a.cityDraws = frame.Draws
+	} else {
+		frame, err = a.world.scene.Frame(camera, f.Size.Width, f.Size.Height)
+	}
 	frameDur := time.Since(tFrame)
 	if err != nil {
 		return err
@@ -239,6 +283,16 @@ func (a *app) draw(f *nt3dhost.Frame) error {
 	encodeDur := time.Since(tEnc)
 	if err != nil {
 		return err
+	}
+	if a.frames == 0 {
+		note("firstFrameMs", ms64(frameDur+encodeDur))
+		if a.world.cityMode {
+			reclaimMemory()
+		}
+	}
+	if a.world.cityMode && a.frames == 45 {
+		note("firstShownMs", ms64(frameDur+encodeDur))
+		note("releasedCPUMB", float64(a.session.ReleasedCPUBytes())/(1<<20))
 	}
 
 	a.camera, a.frame, a.drawn = camera, frame, true

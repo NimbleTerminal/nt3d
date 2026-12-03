@@ -39,7 +39,7 @@ func readParams() params {
 	}
 	return params{
 		splat: text("splat"), up: text("up"), n: int(min(number("n"), 1e8)), scale: min(number("scale"), 1), budget: int(min(number("budget"), 1e9)),
-		batches: batches, bgload: q.Call("has", "bgload").Bool(), memcheck: q.Call("has", "memcheck").Bool(),
+		batches: batches, city: q.Call("has", "city").Bool(), bgload: q.Call("has", "bgload").Bool(), memcheck: q.Call("has", "memcheck").Bool(),
 		bench: q.Call("has", "bench").Bool(), grow: q.Call("has", "grow").Bool(),
 	}
 }

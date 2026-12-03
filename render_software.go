@@ -358,7 +358,8 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			drawPoint(g, world, m, i, step, shFromWorld, 1)
 		}
 	}
-	for gi := range f.Draws {
+	for pos := range f.Draws {
+		gi := f.drawIndex(pos)
 		g := f.Draws[gi].Geometry
 		if !drawn[gi] {
 			continue
@@ -429,7 +430,8 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 
 		mesh.drawMesh(&m, &world, &normals, g, verts, &material, side)
 	}
-	for gi := range f.Draws {
+	for pos := range f.Draws {
+		gi := f.drawIndex(pos)
 		if !transparent(&f.Draws[gi].Geometry) && !holdout(&f.Draws[gi].Geometry) {
 			drawOutline(gi, outlineOpaque)
 		}
@@ -507,7 +509,8 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			})
 		}
 	}
-	for gi := range f.Draws {
+	for pos := range f.Draws {
+		gi := f.drawIndex(pos)
 		if !transparent(&f.Draws[gi].Geometry) && !transmitting(&f.Draws[gi].Geometry) && !holdout(&f.Draws[gi].Geometry) {
 			drawCrease(gi)
 		}
@@ -541,7 +544,8 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		}
 	}
 
-	for gi := range f.Draws {
+	for pos := range f.Draws {
+		gi := f.drawIndex(pos)
 		if !drawn[gi] {
 			continue
 		}
@@ -570,7 +574,8 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 	if needsSceneSnapshot(f, drawn) {
 		mesh.opaqueColor = append([]byte(nil), img.Pix...)
 		mesh.opaqueDepth = append([]float32(nil), depth...)
-		for gi := range f.Draws {
+		for pos := range f.Draws {
+			gi := f.drawIndex(pos)
 			g := &f.Draws[gi].Geometry
 			if !drawn[gi] || !transmitting(g) {
 				continue
@@ -582,7 +587,8 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			normals := inv.Transpose()
 			mesh.drawMesh(&m, &world, &normals, g, verts, g.Material, opaqueFaces)
 		}
-		for gi := range f.Draws {
+		for pos := range f.Draws {
+			gi := f.drawIndex(pos)
 			if transmitting(&f.Draws[gi].Geometry) {
 				drawCrease(gi)
 			}
@@ -596,7 +602,8 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			dst.oitReveal[i] = 1
 		}
 		dst.oitMode = true
-		for gi := range f.Draws {
+		for pos := range f.Draws {
+			gi := f.drawIndex(pos)
 			g := &f.Draws[gi].Geometry
 			if !drawn[gi] || !transparent(g) {
 				continue
@@ -716,12 +723,14 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			drawPoint(s.g, s.world, &s.m, int(i), s.step, s.shFromWorld, scale)
 		}
 	}
-	for gi := range f.Draws {
+	for pos := range f.Draws {
+		gi := f.drawIndex(pos)
 		if holdout(&f.Draws[gi].Geometry) {
 			drawOutline(gi, outlineOpaque)
 		}
 	}
-	for gi := range f.Draws {
+	for pos := range f.Draws {
+		gi := f.drawIndex(pos)
 		if holdout(&f.Draws[gi].Geometry) {
 			drawCrease(gi)
 		}

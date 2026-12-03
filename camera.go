@@ -108,7 +108,7 @@ func DefaultCamera() Camera {
 // drag add to them freely.
 func (c Camera) Validate() error {
 	for _, rule := range cameraRules {
-		if why := rule.broken(&c); why != "" {
+		if why := rule.broken(c); why != "" {
 			return errors.New("nt3d: camera " + why)
 		}
 	}
@@ -121,8 +121,8 @@ func (c Camera) Validate() error {
 // that Validate accepts whatever valid returns: both read cameraRules.
 func (c Camera) valid() Camera {
 	for _, rule := range cameraRules {
-		if rule.broken(&c) != "" {
-			rule.reset(&c)
+		if rule.broken(c) != "" {
+			c = rule.reset(c)
 		}
 	}
 	return c.filled()
@@ -147,9 +147,9 @@ func (c Camera) filled() Camera {
 type cameraRule struct {
 	// broken says why the camera breaks the rule, naming the fields, or is
 	// empty when it holds. It may assume the rules before it hold.
-	broken func(c *Camera) string
+	broken func(c Camera) string
 	// reset puts the fields the rule concerns back to their defaults.
-	reset func(c *Camera)
+	reset func(c Camera) Camera
 }
 
 // sized reports why a field that holds a size cannot: it is not finite, or
@@ -188,7 +188,7 @@ func finite3(name string, x, y, z float64) string {
 // they are checked: each field by itself first, then what the fields make
 // together. Validate reports the first one broken; valid resets it.
 var cameraRules = []cameraRule{
-	{func(c *Camera) string {
+	{func(c Camera) string {
 		if c.FrustumOffset != ([2]float32{}) && c.Projection != Perspective {
 			return "FrustumOffset requires a perspective camera"
 		}
@@ -198,29 +198,29 @@ var cameraRules = []cameraRule{
 			}
 		}
 		return ""
-	}, func(c *Camera) { c.FrustumOffset = [2]float32{} }},
-	{func(c *Camera) string { return finite3("Elevation", c.Elevation, 0, 0) }, func(c *Camera) { c.Elevation = 25 }},
-	{func(c *Camera) string { return finite3("Azimuth", c.Azimuth, 0, 0) }, func(c *Camera) { c.Azimuth = 40 }},
-	{func(c *Camera) string { return sized("Distance", c.Distance) }, func(c *Camera) { c.Distance = 0 }},
-	{func(c *Camera) string { return sized("ResumeAfter", c.ResumeAfter) }, func(c *Camera) { c.ResumeAfter = 0 }},
+	}, func(c Camera) Camera { c.FrustumOffset = [2]float32{}; return c }},
+	{func(c Camera) string { return finite3("Elevation", c.Elevation, 0, 0) }, func(c Camera) Camera { c.Elevation = 25; return c }},
+	{func(c Camera) string { return finite3("Azimuth", c.Azimuth, 0, 0) }, func(c Camera) Camera { c.Azimuth = 40; return c }},
+	{func(c Camera) string { return sized("Distance", c.Distance) }, func(c Camera) Camera { c.Distance = 0; return c }},
+	{func(c Camera) string { return sized("ResumeAfter", c.ResumeAfter) }, func(c Camera) Camera { c.ResumeAfter = 0; return c }},
 	{
-		func(c *Camera) string {
+		func(c Camera) string {
 			return finite3("Target", float64(c.Target.X), float64(c.Target.Y), float64(c.Target.Z))
 		},
-		func(c *Camera) { c.Target = nt3dmath.Vec3{} },
+		func(c Camera) Camera { c.Target = nt3dmath.Vec3{}; return c },
 	},
-	{func(c *Camera) string { return finite3("Origin", c.Origin[0], c.Origin[1], c.Origin[2]) }, func(c *Camera) { c.Origin = [3]float64{} }},
+	{func(c Camera) string { return finite3("Origin", c.Origin[0], c.Origin[1], c.Origin[2]) }, func(c Camera) Camera { c.Origin = [3]float64{}; return c }},
 	{
-		func(c *Camera) string {
+		func(c Camera) string {
 			if c.Projection > Perspective {
 				return fmt.Sprintf("Projection %d is unknown", c.Projection)
 			}
 			return ""
 		},
-		func(c *Camera) { c.Projection = Orthographic },
+		func(c Camera) Camera { c.Projection = Orthographic; return c },
 	},
 	{
-		func(c *Camera) string {
+		func(c Camera) string {
 			if why := lens("FOV", c.FOV); why != "" {
 				return why
 			}
@@ -229,11 +229,11 @@ var cameraRules = []cameraRule{
 			}
 			return ""
 		},
-		func(c *Camera) { c.FOV = 0 },
+		func(c Camera) Camera { c.FOV = 0; return c },
 	},
-	{func(c *Camera) string { return lens("AspectRatio", c.AspectRatio) }, func(c *Camera) { c.AspectRatio = 0 }},
+	{func(c Camera) string { return lens("AspectRatio", c.AspectRatio) }, func(c Camera) Camera { c.AspectRatio = 0; return c }},
 	{
-		func(c *Camera) string {
+		func(c Camera) string {
 			if why := cmp.Or(lens("Near", c.Near), lens("Far", c.Far)); why != "" {
 				return why
 			}
@@ -242,10 +242,10 @@ var cameraRules = []cameraRule{
 			}
 			return ""
 		},
-		func(c *Camera) { c.Near, c.Far = 0, 0 },
+		func(c Camera) Camera { c.Near, c.Far = 0, 0; return c },
 	},
 	{
-		func(c *Camera) string {
+		func(c Camera) string {
 			if why := cmp.Or(lens("Xmag", c.Xmag), lens("Ymag", c.Ymag)); why != "" {
 				return why
 			}
@@ -254,10 +254,10 @@ var cameraRules = []cameraRule{
 			}
 			return ""
 		},
-		func(c *Camera) { c.Xmag, c.Ymag = 0, 0 },
+		func(c Camera) Camera { c.Xmag, c.Ymag = 0, 0; return c },
 	},
 	{
-		func(c *Camera) string {
+		func(c Camera) string {
 			if c.Pose == (nt3dmath.Mat4{}) {
 				return ""
 			}
@@ -274,28 +274,31 @@ var cameraRules = []cameraRule{
 			}
 			return ""
 		},
-		func(c *Camera) { c.Pose = nt3dmath.Mat4{} },
+		func(c Camera) Camera { c.Pose = nt3dmath.Mat4{}; return c },
 	},
 	// Values that each pass can still combine into a projection or a view
 	// that does not come out usable. Then the lens or the placement as a
 	// whole falls back to its default, which always does.
 	{
-		func(c *Camera) string {
+		func(c Camera) string {
 			if !usable(c.filled().projection(1)) {
 				return "projection is out of range: FOV, AspectRatio, Near, Far, Xmag, or Ymag is too large or too small together"
 			}
 			return ""
 		},
-		func(c *Camera) { c.FOV, c.AspectRatio, c.Near, c.Far, c.Xmag, c.Ymag = 0, 0, 0, 0, 0, 0 },
+		func(c Camera) Camera {
+			c.FOV, c.AspectRatio, c.Near, c.Far, c.Xmag, c.Ymag = 0, 0, 0, 0, 0, 0
+			return c
+		},
 	},
 	{
-		func(c *Camera) string {
+		func(c Camera) string {
 			if !c.filled().placed() {
 				return "Target, Distance, or Pose puts it too far out for float32 coordinates; use Origin for large ones"
 			}
 			return ""
 		},
-		func(c *Camera) { c.Pose, c.Target = nt3dmath.Mat4{}, nt3dmath.Vec3{} },
+		func(c Camera) Camera { c.Pose, c.Target = nt3dmath.Mat4{}, nt3dmath.Vec3{}; return c },
 	},
 }
 

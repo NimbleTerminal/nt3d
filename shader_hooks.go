@@ -512,20 +512,20 @@ func (s *Scene) ApplyDisplacement(root NodeID, d *VertexDisplacement) error {
 			lodChanged, lodBoundsChanged := false, false
 			for i := range n.lod {
 				lg := n.lod[i].geometry
-				if len(lg.Indices) == 0 || lg.Displacement == d {
+				if lg.indexCount(&lg.Geometry) == 0 || lg.Displacement == d {
 					continue
 				}
 				oldMapped := mapped(lg.Geometry)
 				oldPad := lg.Displacement.MaxDisplacement()
-				g := *lg
-				applyStoredDisplacement(&g, d)
+				g := cloneSceneGeometry(lg)
+				applyStoredDisplacement(g, d)
 				if mapped(g.Geometry) != oldMapped {
 					anyTexChanged = true
 				}
 				if oldPad != d.MaxDisplacement() {
 					lodBoundsChanged = true
 				}
-				n.lod[i].geometry = &g
+				n.lod[i].geometry = g
 				lodChanged = true
 			}
 			if lodChanged {
@@ -548,7 +548,7 @@ func (s *Scene) ApplyDisplacement(root NodeID, d *VertexDisplacement) error {
 			continue
 		}
 
-		if n.geometry == nil || len(n.geometry.Indices) == 0 || n.geometry.Displacement == d {
+		if n.geometry == nil || n.geometry.indexCount(&n.geometry.Geometry) == 0 || n.geometry.Displacement == d {
 			continue
 		}
 		old := n.geometry
@@ -561,8 +561,8 @@ func (s *Scene) ApplyDisplacement(root NodeID, d *VertexDisplacement) error {
 			applyStoredDisplacement(&def.base, d)
 			nextBase := def.base
 			nextBase.Material = old.Material
-			g := *old
-			applyStoredDisplacement(&g, d)
+			g := cloneSceneGeometry(old)
+			applyStoredDisplacement(g, d)
 			if mapped(oldBase.Geometry) != mapped(nextBase.Geometry) {
 				def.weights = nil
 				def.revision = nextRevision.Add(1)
@@ -573,17 +573,17 @@ func (s *Scene) ApplyDisplacement(root NodeID, d *VertexDisplacement) error {
 				p.source.Displacement = d
 				g.posed = &p
 			}
-			n.geometry = &g
+			n.geometry = g
 			anyChanged = true
 			continue
 		}
 
-		g := *old
-		applyStoredDisplacement(&g, d)
+		g := cloneSceneGeometry(old)
+		applyStoredDisplacement(g, d)
 		if mapped(g.Geometry) != oldMapped {
 			anyTexChanged = true
 		}
-		n.geometry = &g
+		n.geometry = g
 		anyChanged = true
 	}
 
@@ -640,7 +640,7 @@ func (s *Scene) ApplyMaterialShader(root NodeID, shader *MaterialShader) error {
 			lodChanged := false
 			for i := range n.lod {
 				lg := n.lod[i].geometry
-				if len(lg.Indices) == 0 {
+				if lg.indexCount(&lg.Geometry) == 0 {
 					continue
 				}
 				nextMat, ok := withShader(lg.Material)
@@ -649,12 +649,12 @@ func (s *Scene) ApplyMaterialShader(root NodeID, shader *MaterialShader) error {
 				}
 				oldMapped := mapped(lg.Geometry)
 				oldMat := lg.Material
-				g := *lg
+				g := cloneSceneGeometry(lg)
 				g.Material = nextMat
 				if mapped(g.Geometry) != oldMapped || !textureBindingsEqual(oldMat, nextMat) {
 					anyTexChanged = true
 				}
-				n.lod[i].geometry = &g
+				n.lod[i].geometry = g
 				lodChanged = true
 			}
 			if lodChanged {
@@ -664,7 +664,7 @@ func (s *Scene) ApplyMaterialShader(root NodeID, shader *MaterialShader) error {
 			continue
 		}
 
-		if n.geometry == nil || len(n.geometry.Indices) == 0 {
+		if n.geometry == nil || n.geometry.indexCount(&n.geometry.Geometry) == 0 {
 			continue
 		}
 		old := n.geometry
@@ -681,7 +681,7 @@ func (s *Scene) ApplyMaterialShader(root NodeID, shader *MaterialShader) error {
 			def.base.Material = cloneMaterial(nextMat)
 			nextBase := def.base
 			nextBase.Displacement = old.Displacement
-			g := *old
+			g := cloneSceneGeometry(old)
 			g.Material = nextMat
 			if mapped(oldBase.Geometry) != mapped(nextBase.Geometry) {
 				def.weights = nil
@@ -698,17 +698,17 @@ func (s *Scene) ApplyMaterialShader(root NodeID, shader *MaterialShader) error {
 					g.posed = &p
 				}
 			}
-			n.geometry = &g
+			n.geometry = g
 			anyChanged = true
 			continue
 		}
 
-		g := *old
+		g := cloneSceneGeometry(old)
 		g.Material = nextMat
 		if mapped(g.Geometry) != oldMapped || !textureBindingsEqual(old.Material, nextMat) {
 			anyTexChanged = true
 		}
-		n.geometry = &g
+		n.geometry = g
 		anyChanged = true
 	}
 

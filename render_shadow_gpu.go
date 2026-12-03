@@ -140,8 +140,9 @@ func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face
 	// Never bind the map being written; this group is required by the layouts.
 	hasCutout := false
 	for _, d := range g.draws {
-		geom := &f.Draws[d.index].Geometry
-		if !transparent(geom) && !transmitting(geom) {
+		fd := &f.Draws[d.index]
+		geom := &fd.Geometry
+		if !fd.transparent() && !fd.transmitting() {
 			if mapped(*geom) {
 				if d.geom.batches[slotTextured].count > 0 {
 					if geom.Material != nil && geom.Material.cutout() {
@@ -178,8 +179,9 @@ func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face
 		return err
 	}
 	for _, d := range g.draws {
-		geom := &f.Draws[d.index].Geometry
-		if !transparent(geom) && !transmitting(geom) && mapped(*geom) && d.geom.batches[slotTextured].count > 0 && geom.Material != nil && geom.Material.cutout() {
+		fd := &f.Draws[d.index]
+		geom := &fd.Geometry
+		if !fd.transparent() && !fd.transmitting() && mapped(*geom) && d.geom.batches[slotTextured].count > 0 && geom.Material != nil && geom.Material.cutout() {
 			pass.SetPipeline(g.hookOrShadowPipeline(geom, 3, 1))
 			pass.SetBindGroup(1, g.noShadow.bind, nil)
 			g.drawTexturedOffset(pass, f, d, uint32(face)<<28)

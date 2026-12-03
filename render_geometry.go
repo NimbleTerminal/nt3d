@@ -4,6 +4,7 @@ package nt3d
 
 import (
 	"encoding/binary"
+	"errors"
 	"slices"
 	"unsafe"
 
@@ -93,6 +94,15 @@ type sharedGeometry struct {
 	batches       [slotCount]gpuBatch
 }
 
+func (sg *sharedGeometry) byteSize() int64 {
+	var total uint64
+	for _, b := range sg.batches {
+		total += b.size
+	}
+	total += sg.sh.size + sg.sprite.size + sg.axes.size + sg.shBytes.size + sg.order.size
+	return int64(total)
+}
+
 // gpuGeometry is a geometry's uploaded primitives and the instance sets that
 // draw them: one set for each draw of the frame, reused across frames.
 type gpuGeometry struct {
@@ -107,7 +117,11 @@ type gpuGeometry struct {
 	batches       [slotCount]gpuBatch // Same primitive slots as gpuRenderer; slot 7 is textured triangles, slot 8 drop discs.
 	sets          []*instanceSet
 	used          int // Sets drawn from this frame.
+	warmSets      int // Sets pre-allocated by GPUSession.Upload.
 	shared        *sharedGeometry
+	owner         assetOwner
+	inActiveList  bool
+	evicted       bool
 	// creases are the mesh's crease edges, by angle, cutout/opacity mode, and
 	// shader flags: nodes that share the mesh may differ. They live as long as
 	// the uploaded mesh; ApplyOutline does not replace it.
@@ -150,6 +164,7 @@ func (n *gpuGeometry) clearCreases() {
 }
 
 func (n *gpuGeometry) release(shared *gpuShared) {
+	n.evicted = true
 	for _, s := range n.sets {
 		s.release()
 	}
@@ -254,10 +269,40 @@ type transformState struct {
 type gpuDraw struct {
 	geom    *gpuGeometry
 	set     *instanceSet
+	matBind *wgpu.BindGroup
 	count   uint32
 	index   int   // The frame geometry of its first instance: material and texture.
 	blended bool  // One instance with transparent triangles or blended points, drawn in blending order.
 	members []int // Its instances' frame geometries, by instance (GPU picking culls by them).
+}
+
+// geomGroupKey stays <= 128 bytes so Go's map stores keys inline without
+// heap-allocating indirect key pointers on every group insertion.
+type geomGroupKey struct {
+	geometry     geometryKey
+	outline      OutlineStyle
+	base         *Texture
+	normal       *Texture
+	orm          *Texture
+	emissive     *Texture
+	lightMap     *Texture
+	displacement *VertexDisplacement
+	shader       *MaterialShader
+	cutoff       float32
+	flags        uint16
+}
+
+var _ [128 - unsafe.Sizeof(geomGroupKey{})]byte
+
+type geomGroup struct {
+	key     geometryKey
+	members []int
+	blended bool
+	// What has been drawn since the group began, for deciding whether a
+	// later draw may still join it; see joins.
+	seen   int   // Active draw slots up to here have been looked at.
+	others []int // Opaque active draw slots since the first member that are not members.
+	closed bool  // Too much has been drawn since for it to take more.
 }
 
 func frameGeometryKey(f Frame, i int) geometryKey {
@@ -274,339 +319,415 @@ func frameGeometryKey(f Frame, i int) geometryKey {
 	return geometryKey{revision: f.Revision, index: i, manual: true}
 }
 
-// prepareGeometry uploads geometry the cache lacks and groups the frame's
-// drawn instances into draws: each geometry's opaque instances together,
-// split only by texture, and each transparent instance alone, as blending
-// order needs.
-func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, drawn []bool) error {
-	if g.geometries == nil {
-		g.geometries = make(map[geometryKey]*gpuGeometry)
-	}
-	keys := make([]geometryKey, len(f.Draws))
-	used := make(map[geometryKey]bool, len(f.Draws))
-	// A frame that names its geometry, by node or as shared, keeps the other
-	// levels of detail of what it draws uploaded.
-	retainLOD := slices.ContainsFunc(f.Draws, func(d Draw) bool { return d.Revision != 0 || d.Shared != 0 })
-	for i := range f.Draws {
-		keys[i] = frameGeometryKey(f, i)
-		used[keys[i]] = true
-		if retainLOD {
-			for _, k := range f.Draws[i].state.retainKeys {
-				used[k] = true
+func (g *gpuRenderer) evictRetiredGeometries(live *sceneLiveSet, manualUsed map[geometryKey]bool) {
+	if live != nil {
+		if g.geomRetireSeq == nil {
+			g.geomRetireSeq = make(map[uint64]uint64, 2)
+		}
+		if g.geomRetireSeq[live.sceneID] == live.seq {
+			return
+		}
+		g.geomRetireSeq[live.sceneID] = live.seq
+		for key, node := range g.geometries {
+			if !node.owner.hasScene(live.sceneID) {
+				continue
+			}
+			if _, ok := live.geoms[key]; ok {
+				continue
+			}
+			node.owner.removeScene(live.sceneID)
+			if node.owner.empty() {
+				node.release(g.shared)
+				delete(g.geometries, key)
 			}
 		}
+		return
 	}
 	for key, node := range g.geometries {
-		if !used[key] {
+		if !node.owner.manual || manualUsed[key] {
+			continue
+		}
+		node.owner.manual = false
+		if node.owner.empty() {
 			node.release(g.shared)
 			delete(g.geometries, key)
 		}
-		node.used = 0
 	}
-	type groupKey struct {
-		outline      OutlineStyle
-		geometry     geometryKey
-		base         textureKey
-		normal       textureKey
-		orm          textureKey
-		emissive     textureKey
-		lightMap     textureKey
-		displacement *VertexDisplacement
-		shader       *MaterialShader
-		cutoff       float32
-		transmitting bool
-		holdout      bool
+}
+
+func (g *gpuRenderer) ensureGeometryNode(dev *wgpu.Device, key geometryKey, geom Geometry, st *geometryState, sceneID uint64, manual bool) (node *gpuGeometry, uploadedBytes int64, err error) {
+	node = g.geometries[key]
+	if node == nil {
+		g.shared.mu.Lock()
+		if sg := g.shared.geometries[key]; sg != nil && (!key.manual || sg.manual == manualSig(geom)) {
+			sg.refs++
+			node = &gpuGeometry{
+				sh:            sg.sh,
+				sprite:        sg.sprite,
+				axes:          sg.axes,
+				shBytes:       sg.shBytes,
+				order:         sg.order,
+				pointRevision: sg.pointRevision,
+				meshRevision:  sg.meshRevision,
+				creasesRev:    sg.meshRevision,
+				skin:          sg.skin,
+				batches:       sg.batches,
+				shared:        sg,
+			}
+			g.geometries[key] = node
+		}
+		g.shared.mu.Unlock()
 	}
-	type group struct {
-		key     geometryKey
-		members []int
-		blended bool
-		// What has been drawn since the group began, for deciding whether a
-		// later draw may still join it; see joins.
-		seen   int   // Draws up to here have been looked at.
-		others []int // Opaque draws since the first member that are not members.
-		closed bool  // Too much has been drawn since for it to take more.
-	}
-	var groups []*group
-	byKey := map[groupKey]*group{}
-	groupOf := make([]*group, len(f.Draws))
-	bounds := make([]nt3dmath.AABB, len(f.Draws))
-	bounded := make([]int8, len(f.Draws)) // 0 unknown, 1 bounded, -1 not.
-	// worldBounds is where a draw's geometry lies, when its bounds can be
-	// trusted to hold it: a shader or a pose may move vertices past them.
-	worldBounds := func(i int) (nt3dmath.AABB, bool) {
-		if bounded[i] == 0 {
-			bounded[i] = -1
-			d := &f.Draws[i]
-			if b := d.Geometry.Bounds; b.IsValid() && d.Geometry.Displacement == nil && d.state.posed == nil {
-				bounds[i], bounded[i] = b.Transformed(f.Draws[i].world()), 1
+	if node == nil {
+		if st.cpuReleased() {
+			return nil, 0, ErrCPUReleased
+		}
+		node = &gpuGeometry{}
+		for kind, data := range geometryData(geom, st) {
+			record := 48
+			if kind == slotPoint {
+				record = pointRecord
+			}
+			if err := g.uploadData(dev, &node.batches[kind], data, record); err != nil {
+				node.release(nil)
+				return nil, 0, err
 			}
 		}
-		return bounds[i], bounded[i] > 0
+		if extended(geom) {
+			node.batches[slotTextured].count = uint32(len(geom.Indices))
+		}
+		if st.pointUpdate != nil {
+			node.pointRevision = st.pointUpdate.revision
+		}
+		if st.meshUpdate != nil {
+			node.meshRevision = st.meshUpdate.revision
+			node.creasesRev = st.meshUpdate.revision
+		}
+		if err := g.uploadData(dev, &node.sh, gaussianSHData(&geom), 4); err != nil {
+			node.release(nil)
+			return nil, 0, err
+		}
+		if err := g.uploadData(dev, &node.sprite, spriteData(geom.PointStyle, geom.Points), 48); err != nil {
+			node.release(nil)
+			return nil, 0, err
+		}
+		if compactGaussians(geom.PointStyle) {
+			if err := g.uploadData(dev, &node.axes, compactAxisData(geom.Points), 4); err != nil {
+				node.release(nil)
+				return nil, 0, err
+			}
+		}
+		if compactGaussians(geom.PointStyle) || geom.GaussianSHPalette != nil {
+			if err := g.uploadData(dev, &node.shBytes, compactSHData(&geom), 4); err != nil {
+				node.release(nil)
+				return nil, 0, err
+			}
+		}
+		if geom.Clusters != nil && geom.PointStyle.Blend == AlphaBlend {
+			if err := g.uploadData(dev, &node.order, orderData(geom.Clusters.Order), 4); err != nil {
+				node.release(nil)
+				return nil, 0, err
+			}
+		}
+		sg := &sharedGeometry{
+			key:           key,
+			refs:          1,
+			sh:            node.sh,
+			sprite:        node.sprite,
+			axes:          node.axes,
+			shBytes:       node.shBytes,
+			order:         node.order,
+			pointRevision: node.pointRevision,
+			meshRevision:  node.meshRevision,
+			batches:       node.batches,
+		}
+		if key.manual {
+			sg.manual = manualSig(geom)
+		}
+		uploadedBytes = sg.byteSize()
+		node.shared = sg
+		g.shared.mu.Lock()
+		g.shared.geometries[key] = sg
+		g.shared.mu.Unlock()
+		g.geometries[key] = node
+		g.uploads++
 	}
-	// joins reports whether draw i may be drawn with grp, where grp is drawn,
-	// which is ahead of every draw since grp's first that is not a member.
-	// That is the frame's picture only if none of those could share a depth
-	// with it anywhere, and the frame's order is what decides between
-	// surfaces at one depth: so i joins only when its bounds overlap none of
-	// theirs. A run of instances with nothing between them always joins; a
-	// group that instanceReach other draws have followed takes no more, which
-	// bounds the search.
-	joins := func(grp *group, i int) bool {
+	if sceneID != 0 {
+		node.owner.addScene(sceneID)
+	} else if manual {
+		node.owner.manual = true
+	}
+	if node.shared != nil {
+		node.order = node.shared.order
+		node.pointRevision = node.shared.pointRevision
+		node.meshRevision = node.shared.meshRevision
+		node.skin = node.shared.skin
+	}
+	if st.indexCount(&geom) > 0 {
+		slot := slotMesh
+		if mapped(geom) {
+			slot = slotTextured
+		}
+		if node.batches[slot].buffer == nil && node.shared != nil {
+			g.shared.mu.Lock()
+			node.batches[slot] = node.shared.batches[slot]
+			g.shared.mu.Unlock()
+		}
+		if node.batches[slot].buffer == nil {
+			if st.cpuReleased() && len(geom.Indices) == 0 {
+				return nil, uploadedBytes, ErrCPUReleased
+			}
+			data, _ := appendMeshRecords(nil, nil, geom, st)
+			if err := g.uploadData(dev, &node.batches[slot], data, 48); err != nil {
+				return nil, uploadedBytes, err
+			}
+			uploadedBytes += int64(node.batches[slot].size)
+			if slot == slotTextured && st.isExtended(&geom) {
+				node.batches[slotTextured].count = uint32(st.indexCount(&geom))
+			}
+			if node.shared != nil {
+				g.shared.mu.Lock()
+				if node.shared.batches[slot].buffer == nil {
+					node.shared.batches[slot] = node.batches[slot]
+				} else {
+					releaseBatch(node.batches[slot])
+					node.batches[slot] = node.shared.batches[slot]
+				}
+				g.shared.mu.Unlock()
+			}
+		}
+	}
+	if geom.Clusters == nil && node.order.buffer != nil {
+		// A point update dropped the clusters the order was uploaded for.
+		releaseBatch(node.order)
+		node.order = gpuBatch{}
+	} else if geom.Clusters != nil && geom.PointStyle.Blend == AlphaBlend && node.order.buffer == nil {
+		// An older snapshot, from before that update, still has them.
+		if err := g.uploadData(dev, &node.order, orderData(geom.Clusters.Order), 4); err != nil {
+			return nil, uploadedBytes, err
+		}
+		uploadedBytes += int64(node.order.size)
+	}
+	u := st.pointUpdate
+	revision := uint64(0)
+	if u != nil {
+		revision = u.revision
+	}
+	if node.pointRevision != revision {
+		first, end := 0, len(geom.Points)
+		if u != nil && node.pointRevision == u.previous {
+			first, end = u.first, u.end
+		}
+		data := geometryData(Geometry{Points: geom.Points[first:end], PointStyle: geom.PointStyle}, &noState)[0]
+		if err := dev.Queue().WriteBuffer(node.batches[slotPoint].buffer, uint64(first*pointRecord), data); err != nil {
+			return nil, uploadedBytes, err
+		}
+		if geom.DropShadow.Strength > 0 {
+			data := geometryData(Geometry{Bounds: geom.Bounds, DropShadow: geom.DropShadow}, &noState)[8]
+			if err := dev.Queue().WriteBuffer(node.batches[slotDrop].buffer, 0, data); err != nil {
+				return nil, uploadedBytes, err
+			}
+		}
+		if node.sprite.buffer != nil {
+			if err := dev.Queue().WriteBuffer(node.sprite.buffer, uint64(first*48), spriteData(geom.PointStyle, geom.Points[first:end])); err != nil {
+				return nil, uploadedBytes, err
+			}
+		}
+		if node.axes.buffer != nil {
+			if err := dev.Queue().WriteBuffer(node.axes.buffer, uint64(first*24), compactAxisData(geom.Points[first:end])); err != nil {
+				return nil, uploadedBytes, err
+			}
+		}
+		node.pointRevision = revision
+	}
+	mu := st.meshUpdate
+	meshRev := uint64(0)
+	if mu != nil {
+		meshRev = mu.revision
+	}
+	if node.creasesRev != meshRev {
+		node.clearCreases()
+		node.creasesRev = meshRev
+	}
+	if node.meshRevision != meshRev && len(geom.Indices) > 0 {
+		slot := slotMesh
+		if mapped(geom) {
+			slot = slotTextured
+		}
+		g.meshScratch, g.flowScratch = appendMeshRecords(g.meshScratch[:0], g.flowScratch, geom, st)
+		if err := dev.Queue().WriteBuffer(node.batches[slot].buffer, 0, g.meshScratch); err != nil {
+			return nil, uploadedBytes, err
+		}
+		if slot == slotTextured && node.batches[slotMesh].buffer != nil {
+			unmapped := geom
+			unmapped.Material = nil
+			unmapped.Displacement = nil
+			g.meshScratch, g.flowScratch = appendMeshRecords(g.meshScratch[:0], g.flowScratch, unmapped, st)
+			if err := dev.Queue().WriteBuffer(node.batches[slotMesh].buffer, 0, g.meshScratch); err != nil {
+				return nil, uploadedBytes, err
+			}
+		} else if slot == slotMesh && node.batches[slotTextured].buffer != nil && !extended(geom) {
+			mappedGeom := geom
+			mappedGeom.Displacement = &VertexDisplacement{}
+			g.meshScratch, g.flowScratch = appendMeshRecords(g.meshScratch[:0], g.flowScratch, mappedGeom, st)
+			if err := dev.Queue().WriteBuffer(node.batches[slotTextured].buffer, 0, g.meshScratch); err != nil {
+				return nil, uploadedBytes, err
+			}
+		}
+		if geom.DropShadow.Strength > 0 && geom.Bounds.IsValid() && node.batches[slotDrop].buffer != nil {
+			if err := dev.Queue().WriteBuffer(node.batches[slotDrop].buffer, 0, dropShadowData(&geom, st)); err != nil {
+				return nil, uploadedBytes, err
+			}
+		}
+		node.meshRevision = meshRev
+	}
+	if node.shared != nil {
+		node.shared.order = node.order
+		node.shared.pointRevision = node.pointRevision
+		node.shared.meshRevision = node.meshRevision
+	}
+	return node, uploadedBytes, nil
+}
+
+// prepareGeometry uploads geometry the cache lacks on active draws and groups
+// the frame's drawn instances into draws: each geometry's opaque instances
+// together, split only by texture, and each transparent instance alone, as
+// blending order needs.
+func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []int) error {
+	if g.geometries == nil {
+		g.geometries = make(map[geometryKey]*gpuGeometry)
+	}
+	var sceneID uint64
+	manual := f.sceneLive == nil
+	var manualUsed map[geometryKey]bool
+	if f.sceneLive != nil {
+		sceneID = f.sceneLive.sceneID
+		g.evictRetiredGeometries(f.sceneLive, nil)
+	} else {
+		manualUsed = make(map[geometryKey]bool, len(f.Draws))
+		for i := range f.Draws {
+			k := frameGeometryKey(f, i)
+			manualUsed[k] = true
+			for _, rk := range f.Draws[i].state.retainKeys {
+				manualUsed[rk] = true
+			}
+		}
+	}
+
+	// Reset per-frame instance-set counters on nodes used by the previous frame.
+	g.prevGeomNodes, g.activeGeomNodes = g.activeGeomNodes, g.prevGeomNodes[:0]
+	for _, node := range g.prevGeomNodes {
+		node.used = 0
+		node.inActiveList = false
+	}
+
+	if cap(g.nodes) < len(f.Draws) {
+		g.nodes = make([]*gpuGeometry, len(f.Draws))
+	} else {
+		g.nodes = g.nodes[:len(f.Draws)]
+		clear(g.nodes)
+	}
+
+	nActive := len(activeDraws)
+	if cap(g.groupOfScratch) < nActive {
+		g.groupOfScratch = make([]*geomGroup, nActive)
+	} else {
+		g.groupOfScratch = g.groupOfScratch[:nActive]
+		clear(g.groupOfScratch)
+	}
+	if cap(g.groupBounds) < len(f.Draws) {
+		g.groupBounds = make([]nt3dmath.AABB, len(f.Draws))
+		g.groupBounded = make([]int8, len(f.Draws))
+	} else {
+		g.groupBounds = g.groupBounds[:len(f.Draws)]
+		g.groupBounded = g.groupBounded[:len(f.Draws)]
+		clear(g.groupBounded)
+	}
+	if g.byGroupKey == nil {
+		g.byGroupKey = make(map[geomGroupKey]*geomGroup, 64)
+	} else {
+		clear(g.byGroupKey)
+	}
+	g.groupPool = g.groupPool[:0]
+	g.groupsScratch = g.groupsScratch[:0]
+
+	worldBounds := func(i int) (nt3dmath.AABB, bool) {
+		if g.groupBounded[i] == 0 {
+			g.groupBounded[i] = -1
+			d := &f.Draws[i]
+			if b := d.Geometry.Bounds; b.IsValid() && d.Geometry.Displacement == nil && d.state.posed == nil {
+				g.groupBounds[i], g.groupBounded[i] = b.Transformed(d.world()), 1
+			}
+		}
+		return g.groupBounds[i], g.groupBounded[i] > 0
+	}
+	joins := func(grp *geomGroup, slot int) bool {
 		if grp.closed {
 			return false
 		}
-		for k := grp.seen + 1; k < i; k++ {
-			if o := groupOf[k]; o != nil && o != grp && !o.blended {
-				if grp.others = append(grp.others, k); len(grp.others) > instanceReach {
+		for k := grp.seen + 1; k < slot; k++ {
+			if o := g.groupOfScratch[k]; o != nil && o != grp && !o.blended {
+				if grp.others = append(grp.others, activeDraws[k]); len(grp.others) > instanceReach {
 					grp.closed = true
 					return false
 				}
 			}
 		}
-		grp.seen = i
+		grp.seen = slot
 		if len(grp.others) == 0 {
 			return true
 		}
-		b, ok := worldBounds(i)
+		b, ok := worldBounds(activeDraws[slot])
 		if !ok {
 			return false
 		}
-		for _, k := range grp.others {
-			if o, ok := worldBounds(k); !ok || b.Min.X <= o.Max.X && o.Min.X <= b.Max.X && b.Min.Y <= o.Max.Y && o.Min.Y <= b.Max.Y && b.Min.Z <= o.Max.Z && o.Min.Z <= b.Max.Z {
+		for _, di := range grp.others {
+			if o, ok := worldBounds(di); !ok || b.Min.X <= o.Max.X && o.Min.X <= b.Max.X && b.Min.Y <= o.Max.Y && o.Min.Y <= b.Max.Y && b.Min.Z <= o.Max.Z && o.Min.Z <= b.Max.Z {
 				return false
 			}
 		}
 		return true
 	}
-	g.nodes = make([]*gpuGeometry, len(f.Draws))
-	for i := range f.Draws {
-		geom, st := f.Draws[i].Geometry, &f.Draws[i].state
-		node := g.geometries[keys[i]]
-		if node == nil {
-			g.shared.mu.Lock()
-			if sg := g.shared.geometries[keys[i]]; sg != nil && (!keys[i].manual || sg.manual == manualSig(geom)) {
-				sg.refs++
-				node = &gpuGeometry{
-					sh:            sg.sh,
-					sprite:        sg.sprite,
-					axes:          sg.axes,
-					shBytes:       sg.shBytes,
-					order:         sg.order,
-					pointRevision: sg.pointRevision,
-					meshRevision:  sg.meshRevision,
-					creasesRev:    sg.meshRevision,
-					skin:          sg.skin,
-					batches:       sg.batches,
-					shared:        sg,
-				}
-				g.geometries[keys[i]] = node
-			}
-			g.shared.mu.Unlock()
+	allocGroup := func(key geometryKey, firstIdx, slot int, blended bool) *geomGroup {
+		if len(g.groupPool) < cap(g.groupPool) {
+			g.groupPool = g.groupPool[:len(g.groupPool)+1]
+		} else {
+			g.groupPool = append(g.groupPool, geomGroup{})
 		}
-		if node == nil {
-			node = &gpuGeometry{}
-			for kind, data := range geometryData(geom, st) {
-				record := 48
-				if kind == slotPoint {
-					record = pointRecord
-				}
-				if err := g.uploadData(dev, &node.batches[kind], data, record); err != nil {
-					node.release(nil)
-					return err
-				}
-			}
-			if extended(geom) {
-				node.batches[slotTextured].count = uint32(len(geom.Indices))
-			}
-			if st.pointUpdate != nil {
-				node.pointRevision = st.pointUpdate.revision
-			}
-			if st.meshUpdate != nil {
-				node.meshRevision = st.meshUpdate.revision
-				node.creasesRev = st.meshUpdate.revision
-			}
-			if err := g.uploadData(dev, &node.sh, gaussianSHData(&geom), 4); err != nil {
-				node.release(nil)
-				return err
-			}
-			if err := g.uploadData(dev, &node.sprite, spriteData(geom.PointStyle, geom.Points), 48); err != nil {
-				node.release(nil)
-				return err
-			}
-			if compactGaussians(geom.PointStyle) {
-				if err := g.uploadData(dev, &node.axes, compactAxisData(geom.Points), 4); err != nil {
-					node.release(nil)
-					return err
-				}
-			}
-			if compactGaussians(geom.PointStyle) || geom.GaussianSHPalette != nil {
-				if err := g.uploadData(dev, &node.shBytes, compactSHData(&geom), 4); err != nil {
-					node.release(nil)
-					return err
-				}
-			}
-			if geom.Clusters != nil && geom.PointStyle.Blend == AlphaBlend {
-				if err := g.uploadData(dev, &node.order, orderData(geom.Clusters.Order), 4); err != nil {
-					node.release(nil)
-					return err
-				}
-			}
-			sg := &sharedGeometry{
-				key:           keys[i],
-				refs:          1,
-				sh:            node.sh,
-				sprite:        node.sprite,
-				axes:          node.axes,
-				shBytes:       node.shBytes,
-				order:         node.order,
-				pointRevision: node.pointRevision,
-				meshRevision:  node.meshRevision,
-				batches:       node.batches,
-			}
-			if keys[i].manual {
-				sg.manual = manualSig(geom)
-			}
-			node.shared = sg
-			g.shared.mu.Lock()
-			g.shared.geometries[keys[i]] = sg
-			g.shared.mu.Unlock()
-			g.geometries[keys[i]] = node
-			g.uploads++
-		}
-		if node.shared != nil {
-			node.order = node.shared.order
-			node.pointRevision = node.shared.pointRevision
-			node.meshRevision = node.shared.meshRevision
-			node.skin = node.shared.skin
-		}
-		if len(geom.Indices) > 0 {
-			slot := slotMesh
-			if mapped(geom) {
-				slot = slotTextured
-			}
-			if node.batches[slot].buffer == nil && node.shared != nil {
-				g.shared.mu.Lock()
-				node.batches[slot] = node.shared.batches[slot]
-				g.shared.mu.Unlock()
-			}
-			if node.batches[slot].buffer == nil {
-				data, _ := appendMeshRecords(nil, nil, geom, st)
-				if err := g.uploadData(dev, &node.batches[slot], data, 48); err != nil {
-					return err
-				}
-				if slot == slotTextured && extended(geom) {
-					node.batches[slotTextured].count = uint32(len(geom.Indices))
-				}
-				if node.shared != nil {
-					g.shared.mu.Lock()
-					if node.shared.batches[slot].buffer == nil {
-						node.shared.batches[slot] = node.batches[slot]
-					} else {
-						releaseBatch(node.batches[slot])
-						node.batches[slot] = node.shared.batches[slot]
-					}
-					g.shared.mu.Unlock()
-				}
-			}
-		}
-		if geom.Clusters == nil && node.order.buffer != nil {
-			// A point update dropped the clusters the order was uploaded for.
-			releaseBatch(node.order)
-			node.order = gpuBatch{}
-		} else if geom.Clusters != nil && geom.PointStyle.Blend == AlphaBlend && node.order.buffer == nil {
-			// An older snapshot, from before that update, still has them.
-			if err := g.uploadData(dev, &node.order, orderData(geom.Clusters.Order), 4); err != nil {
-				return err
-			}
-		}
-		u := st.pointUpdate
-		revision := uint64(0)
-		if u != nil {
-			revision = u.revision
-		}
-		if node.pointRevision != revision {
-			first, end := 0, len(geom.Points)
-			if u != nil && node.pointRevision == u.previous {
-				first, end = u.first, u.end
-			}
-			data := geometryData(Geometry{Points: geom.Points[first:end], PointStyle: geom.PointStyle}, &noState)[0]
-			if err := dev.Queue().WriteBuffer(node.batches[slotPoint].buffer, uint64(first*pointRecord), data); err != nil {
-				return err
-			}
-			if geom.DropShadow.Strength > 0 {
-				data := geometryData(Geometry{Bounds: geom.Bounds, DropShadow: geom.DropShadow}, &noState)[8]
-				if err := dev.Queue().WriteBuffer(node.batches[slotDrop].buffer, 0, data); err != nil {
-					return err
-				}
-			}
-			if node.sprite.buffer != nil {
-				if err := dev.Queue().WriteBuffer(node.sprite.buffer, uint64(first*48), spriteData(geom.PointStyle, geom.Points[first:end])); err != nil {
-					return err
-				}
-			}
-			if node.axes.buffer != nil {
-				if err := dev.Queue().WriteBuffer(node.axes.buffer, uint64(first*24), compactAxisData(geom.Points[first:end])); err != nil {
-					return err
-				}
-			}
-			node.pointRevision = revision
-		}
-		mu := st.meshUpdate
-		meshRev := uint64(0)
-		if mu != nil {
-			meshRev = mu.revision
-		}
-		if node.creasesRev != meshRev {
-			node.clearCreases()
-			node.creasesRev = meshRev
-		}
-		if node.meshRevision != meshRev && len(geom.Indices) > 0 {
-			slot := slotMesh
-			if mapped(geom) {
-				slot = slotTextured
-			}
-			g.meshScratch, g.flowScratch = appendMeshRecords(g.meshScratch[:0], g.flowScratch, geom, st)
-			if err := dev.Queue().WriteBuffer(node.batches[slot].buffer, 0, g.meshScratch); err != nil {
-				return err
-			}
-			if slot == slotTextured && node.batches[slotMesh].buffer != nil {
-				unmapped := geom
-				unmapped.Material = nil
-				unmapped.Displacement = nil
-				g.meshScratch, g.flowScratch = appendMeshRecords(g.meshScratch[:0], g.flowScratch, unmapped, st)
-				if err := dev.Queue().WriteBuffer(node.batches[slotMesh].buffer, 0, g.meshScratch); err != nil {
-					return err
-				}
-			} else if slot == slotMesh && node.batches[slotTextured].buffer != nil && !extended(geom) {
-				mappedGeom := geom
-				mappedGeom.Displacement = &VertexDisplacement{}
-				g.meshScratch, g.flowScratch = appendMeshRecords(g.meshScratch[:0], g.flowScratch, mappedGeom, st)
-				if err := dev.Queue().WriteBuffer(node.batches[slotTextured].buffer, 0, g.meshScratch); err != nil {
-					return err
-				}
-			}
-			if geom.DropShadow.Strength > 0 && geom.Bounds.IsValid() && node.batches[slotDrop].buffer != nil {
-				if err := dev.Queue().WriteBuffer(node.batches[slotDrop].buffer, 0, dropShadowData(&geom, st)); err != nil {
-					return err
-				}
-			}
-			node.meshRevision = meshRev
-		}
-		if node.shared != nil {
-			node.shared.order = node.order
-			node.shared.pointRevision = node.pointRevision
-			node.shared.meshRevision = node.meshRevision
-		}
-		g.nodes[i] = node
-		// Only a session, on the device of the caller's buffers, draws GPU
-		// boxes; a renderer with a device of its own skips them.
-		if !drawn[i] || geom.GPUBoxes != nil && !g.session {
+		grp := &g.groupPool[len(g.groupPool)-1]
+		grp.key = key
+		grp.members = append(grp.members[:0], firstIdx)
+		grp.blended = blended
+		grp.seen = slot
+		grp.others = grp.others[:0]
+		grp.closed = false
+		return grp
+	}
+
+	aniso := f.anisotropy()
+	for slot, i := range activeDraws {
+		d := &f.Draws[i]
+		geom, st := d.Geometry, &d.state
+		if geom.GPUBoxes != nil && !g.session {
 			continue
 		}
-		if transparent(&f.Draws[i].Geometry) || blendedPoints(&f.Draws[i].Geometry) {
-			groupOf[i] = &group{key: keys[i], members: []int{i}, blended: true}
-			groups = append(groups, groupOf[i])
+		key := frameGeometryKey(f, i)
+		node, _, err := g.ensureGeometryNode(dev, key, geom, st, sceneID, manual)
+		if err != nil {
+			if errors.Is(err, ErrCPUReleased) {
+				return cpuReleasedDrawError(d)
+			}
+			return err
+		}
+		g.nodes[i] = node
+		if !node.inActiveList {
+			node.inActiveList = true
+			g.activeGeomNodes = append(g.activeGeomNodes, node)
+		}
+		if d.transparent() || d.blendedPoints() {
+			grp := allocGroup(key, i, slot, true)
+			g.groupOfScratch[slot] = grp
+			g.groupsScratch = append(g.groupsScratch, grp)
 			continue
 		}
 		var matShader *MaterialShader
@@ -617,42 +738,89 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, drawn []bool) e
 				cutoff = geom.Material.threshold()
 			}
 		}
-		k := groupKey{
-			geometry:     keys[i],
+		var flags uint16
+		if d.transmitting() {
+			flags |= 1 << 0
+		}
+		if d.holdout() {
+			flags |= 1 << 1
+		}
+		k := geomGroupKey{
+			geometry:     key,
 			outline:      geom.Outline,
 			displacement: geom.Displacement,
 			shader:       matShader,
 			cutoff:       cutoff,
-			transmitting: transmitting(&geom),
-			holdout:      holdout(&geom),
+			flags:        flags,
 		}
 		if mapped(geom) {
 			m := materialOrZero(geom.Material)
-			aniso := f.anisotropy()
-			k.lightMap = textureKey{src: lightMapTexture(&m), aniso: aniso}
-			k.base = baseKey(geom.Material, aniso)
-			k.normal = textureKey{src: normalMap(&m), repeat: m.Normal.Repeat, aniso: aniso}
-			k.orm = textureKey{src: ormMap(&m), repeat: m.PBR.ORMRepeat, aniso: aniso}
-			k.emissive = textureKey{src: emissiveMap(&m), repeat: m.Emission.Repeat, aniso: aniso}
+			bk := baseKey(geom.Material, aniso)
+			k.base = bk.src
+			k.normal = normalMap(&m)
+			k.orm = ormMap(&m)
+			k.emissive = emissiveMap(&m)
+			k.lightMap = lightMapTexture(&m)
+			if bk.repeat {
+				flags |= 1 << 2
+			}
+			if bk.cutout {
+				flags |= 1 << 3
+			}
+			if bk.fullSize {
+				flags |= 1 << 4
+			}
+			if m.Normal.Repeat {
+				flags |= 1 << 5
+			}
+			if m.PBR.ORMRepeat {
+				flags |= 1 << 6
+			}
+			if m.Emission.Repeat {
+				flags |= 1 << 7
+			}
+			k.flags = flags
 		}
-		if grp := byKey[k]; grp != nil && joins(grp, i) {
+		if grp := g.byGroupKey[k]; grp != nil && joins(grp, slot) {
 			grp.members = append(grp.members, i)
 		} else {
-			byKey[k] = &group{key: keys[i], members: []int{i}, seen: i}
-			groups = append(groups, byKey[k])
+			grp = allocGroup(key, i, slot, false)
+			g.byGroupKey[k] = grp
+			g.groupsScratch = append(g.groupsScratch, grp)
 		}
-		groupOf[i] = byKey[k]
+		g.groupOfScratch[slot] = g.byGroupKey[k]
 	}
-	g.draws, g.blendDraw = g.draws[:0], map[int]int{}
-	for _, grp := range groups {
+
+	if g.warming && len(f.extraUploads) > 0 {
+		for _, ex := range f.extraUploads {
+			st := ex.state
+			if _, _, err := g.ensureGeometryNode(dev, ex.key, ex.geom, &st, sceneID, manual); err != nil {
+				if errors.Is(err, ErrCPUReleased) {
+					return cpuReleasedNodeError(ex.node, ex.name)
+				}
+				return err
+			}
+		}
+	}
+	if manual {
+		g.evictRetiredGeometries(nil, manualUsed)
+	}
+
+	g.draws = g.draws[:0]
+	if g.blendDraw == nil {
+		g.blendDraw = make(map[int]int)
+	} else {
+		clear(g.blendDraw)
+	}
+	for _, grp := range g.groupsScratch {
 		node := g.geometries[grp.key]
 		set, err := g.instanceSet(dev, node, len(grp.members))
 		if err != nil {
 			return err
 		}
-		// Alpha points draw from the frame's sort when it runs.
-		geom := &f.Draws[grp.members[0]].Geometry
-		sorted := grp.blended && g.plan.points > 0 && blendedPoints(geom) && geom.PointStyle.Blend == AlphaBlend
+		d0 := &f.Draws[grp.members[0]]
+		geom := &d0.Geometry
+		sorted := grp.blended && g.plan.points > 0 && d0.blendedPoints() && geom.PointStyle.Blend == AlphaBlend
 		if err := g.bindPoints(dev, node, set, sorted); err != nil {
 			return err
 		}
@@ -661,27 +829,286 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, drawn []bool) e
 				return err
 			}
 		} else if set.gpuBoxes != nil {
-			// The set outlived its boxes: let go of the caller's buffers,
-			// which this frame no longer names.
 			set.gpuBoxes.release()
 			set.gpuBoxes = nil
 		}
-		if err := writeTransforms(dev, set, f, grp.members); err != nil {
+		if err := g.writeTransforms(dev, set, f, grp.members); err != nil {
 			return err
 		}
 		if grp.blended {
 			g.blendDraw[grp.members[0]] = len(g.draws)
 		}
-		g.draws = append(g.draws, gpuDraw{node, set, uint32(len(grp.members)), grp.members[0], grp.blended, grp.members})
+		var matBind *wgpu.BindGroup
+		if mapped(*geom) && d0.indexCount() > 0 {
+			matBind = g.materialBinds[g.materialKey(geom.Material, aniso)]
+		}
+		g.draws = append(g.draws, gpuDraw{
+			geom:    node,
+			set:     set,
+			matBind: matBind,
+			count:   uint32(len(grp.members)),
+			index:   grp.members[0],
+			blended: grp.blended,
+			members: grp.members,
+		})
 	}
-	// Sets no draw used this frame are freed.
-	for _, node := range g.geometries {
-		for _, s := range node.sets[node.used:] {
+
+	// Trim excess instance sets while keeping one normal set (plus any sets
+	// pre-warmed by GPUSession.Upload) cached on resident nodes so camera pans
+	// and unhiding preloaded subtrees do not recreate transform buffers/binds.
+	for _, node := range g.activeGeomNodes {
+		keep := max(node.used, node.warmSets)
+		if keep > len(node.sets) {
+			keep = len(node.sets)
+		}
+		for _, s := range node.sets[keep:] {
 			s.release()
 		}
-		node.sets = node.sets[:node.used]
+		node.sets = node.sets[:keep]
+	}
+	for _, node := range g.prevGeomNodes {
+		if node.inActiveList || node.evicted || len(node.sets) == 0 {
+			continue
+		}
+		keep := max(1, node.warmSets)
+		if node.sets[0].gpuBoxes != nil {
+			keep = 0
+		}
+		if keep > len(node.sets) {
+			keep = len(node.sets)
+		}
+		for _, s := range node.sets[keep:] {
+			s.release()
+		}
+		node.sets = node.sets[:keep]
 	}
 	return nil
+}
+
+// uploadFrame uploads GPU textures, geometry buffers, and material bind groups
+// for f.Draws and f.extraUploads without encoding a render pass. When
+// budgetBytes > 0, it stops once uploadedBytes >= budgetBytes and returns the
+// count of items in f that still need uploading.
+func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) (uploadedBytes int64, remaining int, err error) {
+	if g.textures == nil {
+		g.textures = make(map[textureKey]*gpuTexture)
+	}
+	if g.materialBinds == nil {
+		g.materialBinds = make(map[materialBindKey]*wgpu.BindGroup)
+	}
+	if g.geometries == nil {
+		g.geometries = make(map[geometryKey]*gpuGeometry)
+	}
+	var sceneID uint64
+	manual := f.sceneLive == nil
+	if f.sceneLive != nil {
+		sceneID = f.sceneLive.sceneID
+		g.evictRetiredTextures(f.sceneLive, nil)
+		g.evictRetiredGeometries(f.sceneLive, nil)
+	}
+	aniso := f.anisotropy()
+	var keyBuf [7]textureKey
+	var usedExternal map[externalKey]bool
+
+	type uploadSetGroup struct {
+		key  geometryKey
+		base *Texture
+		norm *Texture
+	}
+	seenSetGroups := make(map[uploadSetGroup]bool, len(f.Draws))
+	wantSetsPerKey := make(map[geometryKey]int, len(f.Draws)/2+1)
+	for pos := range f.Draws {
+		i := f.drawIndex(pos)
+		d := &f.Draws[i]
+		if d.Geometry.GPUBoxes != nil {
+			continue
+		}
+		k := frameGeometryKey(f, i)
+		if d.transparent() || d.blendedPoints() {
+			wantSetsPerKey[k]++
+			continue
+		}
+		sg := uploadSetGroup{key: k}
+		if d.Geometry.Material != nil {
+			sg.base = baseMap(d.Geometry.Material)
+			sg.norm = normalMap(d.Geometry.Material)
+		}
+		if !seenSetGroups[sg] {
+			seenSetGroups[sg] = true
+			wantSetsPerKey[k]++
+		}
+	}
+	for idx := range f.extraUploads {
+		ex := &f.extraUploads[idx]
+		if wantSetsPerKey[ex.key] < 1 {
+			wantSetsPerKey[ex.key] = 1
+		}
+	}
+
+	itemNeedsUpload := func(key geometryKey, geom *Geometry, st *geometryState) bool {
+		keys, _, _, _ := drawTextureKeys(&keyBuf, geom, st, aniso)
+		for _, tk := range keys {
+			if tk.src == nil || tk.src.shader != "" || tk.src.external.Load() != nil {
+				continue
+			}
+			if g.textures[tk] == nil {
+				return true
+			}
+		}
+		node := g.geometries[key]
+		if node == nil {
+			return true
+		}
+		if st.indexCount(geom) > 0 {
+			slot := slotMesh
+			if mapped(*geom) {
+				slot = slotTextured
+			}
+			if node.batches[slot].buffer == nil {
+				return true
+			}
+		}
+		if mapped(*geom) && st.indexCount(geom) > 0 {
+			if g.materialBindLayout == nil {
+				return true
+			}
+			if g.materialBinds[g.materialKey(geom.Material, aniso)] == nil {
+				return true
+			}
+		}
+		wantSets := max(1, len(node.sets)+wantSetsPerKey[key]-node.warmSets)
+		if geom.GPUBoxes == nil && len(node.sets) < wantSets {
+			return true
+		}
+		return false
+	}
+
+	releaseCPU := g.shared != nil && g.shared.releaseCPU.Load()
+	uploadOne := func(key geometryKey, geom Geometry, st *geometryState, nodeID NodeID, nodeName string) (int64, error) {
+		var itemBytes int64
+		keys, sk, hasSprite, texNeeded := drawTextureKeys(&keyBuf, &geom, st, aniso)
+		if texNeeded && (g.materialBindLayout == nil || g.spriteBindLayout == nil || g.textureLayout == nil || g.spriteLayout == nil) {
+			if err := g.ensureTexturePipelines(dev); err != nil {
+				return 0, err
+			}
+		}
+		for _, tk := range keys {
+			tb, err := g.ensureUploadedTexture(dev, tk, sceneID, manual, &usedExternal)
+			if err != nil {
+				if errors.Is(err, ErrCPUReleased) {
+					return itemBytes, cpuReleasedNodeError(nodeID, nodeName)
+				}
+				return itemBytes, err
+			}
+			itemBytes += tb
+		}
+		if hasSprite {
+			if e := g.externalSlots[sk]; e != nil {
+				if err := e.ensureSpriteBind(dev, g.spriteBindLayout); err != nil {
+					return itemBytes, err
+				}
+			} else if t := g.textures[sk]; t != nil {
+				if err := t.ensureSpriteBind(dev, g.spriteBindLayout); err != nil {
+					return itemBytes, err
+				}
+			}
+		}
+		node, gb, err := g.ensureGeometryNode(dev, key, geom, st, sceneID, manual)
+		itemBytes += gb
+		if err != nil {
+			if errors.Is(err, ErrCPUReleased) {
+				return itemBytes, cpuReleasedNodeError(nodeID, nodeName)
+			}
+			return itemBytes, err
+		}
+		if geom.GPUBoxes == nil {
+			wantTotal := max(1, node.used+wantSetsPerKey[key])
+			if wantTotal > node.warmSets {
+				savedUsed := node.used
+				node.used = len(node.sets)
+				for len(node.sets) < wantTotal {
+					set, err := g.instanceSet(dev, node, 1)
+					if err != nil {
+						node.used = savedUsed
+						return itemBytes, err
+					}
+					if err := g.bindPoints(dev, node, set, false); err != nil {
+						node.used = savedUsed
+						return itemBytes, err
+					}
+					itemBytes += instanceRecordSize
+				}
+				node.used = savedUsed
+				node.warmSets = len(node.sets)
+			}
+		}
+		if mapped(geom) && st.indexCount(&geom) > 0 {
+			if _, err := g.ensureMaterialBind(dev, geom.Material, aniso); err != nil {
+				return itemBytes, err
+			}
+		}
+		if releaseCPU {
+			for _, tk := range keys {
+				if tk.src != nil {
+					tk.src.releaseCPU(g.shared)
+				}
+			}
+			if st.posed == nil && !(geom.Outline.Width > 0 && geom.Outline.Crease > 0) && st.cpu != nil {
+				st.cpu.release(g.shared)
+			}
+		}
+		return itemBytes, nil
+	}
+
+	for pos := range f.Draws {
+		i := f.drawIndex(pos)
+		d := &f.Draws[i]
+		if d.Geometry.GPUBoxes != nil {
+			continue
+		}
+		key := frameGeometryKey(f, i)
+		if !itemNeedsUpload(key, &d.Geometry, &d.state) {
+			// Ensure scene ownership is recorded even when shared cache already held it.
+			if sceneID != 0 {
+				if node := g.geometries[key]; node != nil {
+					node.owner.addScene(sceneID)
+				}
+			}
+			continue
+		}
+		if budgetBytes > 0 && uploadedBytes >= budgetBytes {
+			remaining++
+			continue
+		}
+		added, err := uploadOne(key, d.Geometry, &d.state, d.Node, d.Name)
+		uploadedBytes += added
+		if err != nil {
+			return uploadedBytes, remaining, err
+		}
+	}
+
+	for idx := range f.extraUploads {
+		ex := &f.extraUploads[idx]
+		if !itemNeedsUpload(ex.key, &ex.geom, &ex.state) {
+			if sceneID != 0 {
+				if node := g.geometries[ex.key]; node != nil {
+					node.owner.addScene(sceneID)
+				}
+			}
+			continue
+		}
+		if budgetBytes > 0 && uploadedBytes >= budgetBytes {
+			remaining++
+			continue
+		}
+		added, err := uploadOne(ex.key, ex.geom, &ex.state, ex.node, ex.name)
+		uploadedBytes += added
+		if err != nil {
+			return uploadedBytes, remaining, err
+		}
+	}
+
+	return uploadedBytes, remaining, nil
 }
 
 // instanceReach is how many other draws may follow an instanced group before
@@ -799,57 +1226,65 @@ func pbrParams(m *Material, linear bool) ([4]float32, float32) {
 }
 
 // writeTransforms writes a draw's instance transforms, when they changed.
-func writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame, members []int) error {
-	states := make([]transformState, len(members))
+func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame, members []int) error {
+	if cap(g.transformScratch) < len(members) {
+		g.transformScratch = make([]transformState, len(members))
+	}
+	states := g.transformScratch[:len(members)]
 	for k, i := range members {
-		m := f.Draws[i].Geometry.Material
-		states[k].world = f.Draws[i].world()
-		states[k].tag = pickTag(i)
-		states[k].optics = opticalParams(m, f.Draws[i].Geometry.PointStyle)
+		d := &f.Draws[i]
+		m := d.Geometry.Material
+		var st transformState
+		st.world = d.world()
+		st.tag = pickTag(i)
+		st.optics = opticalParams(m, d.Geometry.PointStyle)
 		var specPacked float32
-		states[k].pbr, specPacked = pbrParams(m, f.Linear)
-		states[k].coat = coatParams(m)
-		states[k].sheen = sheenParams(m, f.Linear)
+		st.pbr, specPacked = pbrParams(m, f.Linear)
+		st.coat = coatParams(m)
+		st.sheen = sheenParams(m, f.Linear)
 		em := emissiveFactor(m, f.Linear)
-		states[k].emissive = [4]float32{em[0], em[1], em[2], specPacked}
-		states[k].outline = f.Draws[i].Geometry.Outline
-		states[k].unlit = m != nil && m.unlit()
-		states[k].toon = toonParams(m)
-		states[k].pointToon = f.Draws[i].Geometry.PointStyle.ToonBands
+		st.emissive = [4]float32{em[0], em[1], em[2], specPacked}
+		st.outline = d.Geometry.Outline
+		st.unlit = m != nil && m.unlit()
+		st.toon = toonParams(m)
+		st.pointToon = d.Geometry.PointStyle.ToonBands
 		if m != nil && m.Phong.Specular > 0 && !m.unlit() {
-			states[k].specular, states[k].shininess = m.Phong.Specular, m.shininess()
+			st.specular, st.shininess = m.Phong.Specular, m.shininess()
 		}
 		if m != nil && !m.unlit() {
-			states[k].reflectivity = m.Phong.Reflectivity
+			st.reflectivity = m.Phong.Reflectivity
 		}
-		if mapped(f.Draws[i].Geometry) {
-			states[k].procedural = baseMap(m).shader != ""
+		if mapped(d.Geometry) {
+			st.procedural = baseMap(m).shader != ""
 		}
-		if extended(f.Draws[i].Geometry) {
-			states[k].extension = uint32(len(f.Draws[i].Geometry.Indices))
+		if d.isExtended() {
+			st.extension = uint32(d.indexCount())
 		}
+		states[k] = st
 	}
 	if slices.Equal(states, s.last) {
 		return nil
 	}
-	data := make([]byte, 0, instanceRecordSize*len(states))
-	for _, st := range states {
-		data = append(data, transformRecord(st.world, st.specular, st.shininess, st.reflectivity, st.procedural, st.tag, st.outline, st.unlit, st.extension, st.optics, st.toon, st.pointToon, st.pbr, st.emissive, st.coat, st.sheen)...)
+	need := instanceRecordSize * len(states)
+	if cap(g.transformBytes) < need {
+		g.transformBytes = make([]byte, 0, need)
 	}
-	s.last = states
+	data := g.transformBytes[:0]
+	for i := range states {
+		st := &states[i]
+		data = appendTransformRecord(data, st.world, st.specular, st.shininess, st.reflectivity, st.procedural, st.tag, st.outline, st.unlit, st.extension, st.optics, st.toon, st.pointToon, st.pbr, st.emissive, st.coat, st.sheen)
+	}
+	g.transformBytes = data
+	if cap(s.last) < len(states) {
+		s.last = slices.Clone(states)
+	} else {
+		s.last = s.last[:len(states)]
+		copy(s.last, states)
+	}
 	return dev.Queue().WriteBuffer(s.transform, 0, data)
 }
 
-// transformRecord is an instance's world and normal matrices. The normal
-// matrix only turns directions, so its last column is free: it carries the
-// material's specular strength and exponent, whether its texture is
-// procedural, and whether the node shows: tag, zero when it does not, else
-// its frame geometry index plus one, which the GPU pick reports (pickTag;
-// the scene shader tests only for zero). Its last row is free too: the
-// unlit flag, reflection F0, and where the mesh's extension records start (its index
-// count; the shader cannot trust arrayLength, which Metal reports from
-// the allocation, not the binding).
-func transformRecord(world nt3dmath.Mat4, specular, shininess, reflectivity float32, procedural bool, tag uint32, outline OutlineStyle, unlit bool, extension uint32, optics [8]float32, toon ToonStyle, pointToon int, pbr [4]float32, emissive [4]float32, coat [4]float32, sheen [4]float32) []byte {
+func appendTransformRecord(data []byte, world nt3dmath.Mat4, specular, shininess, reflectivity float32, procedural bool, tag uint32, outline OutlineStyle, unlit bool, extension uint32, optics [8]float32, toon ToonStyle, pointToon int, pbr [4]float32, emissive [4]float32, coat [4]float32, sheen [4]float32) []byte {
 	inv, _ := world.InverseAffine()
 	normal := inv.Transpose()
 	normal[12], normal[13], normal[14], normal[15] = specular, shininess, 0, 0
@@ -857,12 +1292,12 @@ func transformRecord(world nt3dmath.Mat4, specular, shininess, reflectivity floa
 		normal[14] = 1
 	}
 	normal[15] = float32(tag)
-	// The normal matrix's unused last row carries the unlit flag.
 	normal[3], normal[7], normal[11] = 0, float32(extension), reflectivity
 	if unlit {
 		normal[3] = 1
 	}
-	data := append(floats(world[:]...), floats(normal[:]...)...)
+	data = appendFloats(data, world[:]...)
+	data = appendFloats(data, normal[:]...)
 	c := outline.Color
 	outlineW := outline.Width
 	if outline.Units == WorldUnits {
@@ -871,9 +1306,12 @@ func transformRecord(world nt3dmath.Mat4, specular, shininess, reflectivity floa
 	data = appendFloats(data, float32(c.R)/255, float32(c.G)/255, float32(c.B)/255, outlineW)
 	data = appendFloats(data, optics[:]...)
 	shade := toon.shade()
-	// toonStyle.z carries PointStyle.ToonBands for point and Gaussian draws.
 	data = appendFloats(data, shade[0], shade[1], shade[2], toon.Rim, float32(toon.Bands), toon.Softness, float32(pointToon), toon.ShadowSoftness)
 	return appendFloats(data, pbr[0], pbr[1], pbr[2], pbr[3], emissive[0], emissive[1], emissive[2], emissive[3], coat[0], coat[1], coat[2], coat[3], sheen[0], sheen[1], sheen[2], sheen[3])
+}
+
+func transformRecord(world nt3dmath.Mat4, specular, shininess, reflectivity float32, procedural bool, tag uint32, outline OutlineStyle, unlit bool, extension uint32, optics [8]float32, toon ToonStyle, pointToon int, pbr [4]float32, emissive [4]float32, coat [4]float32, sheen [4]float32) []byte {
+	return appendTransformRecord(make([]byte, 0, instanceRecordSize), world, specular, shininess, reflectivity, procedural, tag, outline, unlit, extension, optics, toon, pointToon, pbr, emissive, coat, sheen)
 }
 
 func writeTransform(dev *wgpu.Device, buffer *wgpu.Buffer, world nt3dmath.Mat4, visible bool, m *Material) error {
