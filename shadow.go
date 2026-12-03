@@ -545,7 +545,7 @@ func rasterShadowTriangle(f *Frame, m *shadowMap, corners [3]clipCorner, materia
 					for k := range 3 {
 						base[k] = tex[k] * (qa*corners[0].shade[k] + qb*corners[1].shade[k] + qc*corners[2].shade[k])
 					}
-					alpha = evalMaterialColor(material.Shader, p, n, f.viewAt(p), uv, base)[3]
+					alpha = evalMaterialColor(material.Shader, p, n, f.viewAt(p), uv, UV{}, UV{}, base, 1)[3]
 				}
 				if alpha < material.threshold() {
 					continue

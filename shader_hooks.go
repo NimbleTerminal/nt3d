@@ -188,13 +188,34 @@ func (d *VertexDisplacement) valid() bool {
 // (unless Shading is ShadeUnlit), emissive, and fog; returned alpha is clamped
 // to 0..1 for cutout testing, alpha blending, and WBOIT.
 type MaterialColorInput struct {
-	World  nt3dmath.Vec3 // World-space fragment position.
-	Normal nt3dmath.Vec3 // Unit world-space shading normal (zero if mesh normals are zero).
-	View   nt3dmath.Vec3 // Unit world-space direction from World toward the camera.
-	UV     UV            // Interpolated UV, or zero when the mesh has no UVs.
-	Color  [4]float32    // Linear-light RGBA base color and alpha.
-	Time   float32       // Animation time in seconds.
-	Params [MaxShaderParameters][4]float32
+	World      nt3dmath.Vec3 // World-space fragment position.
+	Normal     nt3dmath.Vec3 // Unit world-space shading normal (zero if mesh normals are zero).
+	View       nt3dmath.Vec3 // Unit world-space direction from World toward the camera.
+	UV         UV            // Interpolated UV, or zero when the mesh has no UVs.
+	UVDX, UVDY UV            // Screen-space UV derivatives (one pixel right and down), or zero.
+	Color      [4]float32    // Linear-light RGBA base color and alpha.
+	Time       float32       // Animation time in seconds.
+	Params     [MaxShaderParameters][4]float32
+
+	texture *Texture
+	repeat  bool
+	aniso   int
+}
+
+// SampleTexture samples the MaterialShader's attached Texture (WithTexture) in
+// linear light using uv and screen-space UV derivatives gx and gy, matching
+// WGSL's nt3dSampleTexture(uv, gx, gy). When no texture is attached, it returns
+// opaque white ([4]float32{1, 1, 1, 1}).
+func (in MaterialColorInput) SampleTexture(uv, gx, gy UV) [4]float32 {
+	if in.texture == nil {
+		return [4]float32{1, 1, 1, 1}
+	}
+	if in.texture.shader != "" && in.repeat {
+		return in.texture.sampleLinear(uv, true, 0, false)
+	}
+	dx := UV{U: uv.U + gx.U, V: uv.V + gx.V}
+	dy := UV{U: uv.U + gy.U, V: uv.V + gy.V}
+	return in.texture.sampleFootprint(uv, dx, dy, in.repeat, max(1, in.aniso))
 }
 
 // MaterialColorFunc evaluates custom per-fragment linear-light RGBA surface
@@ -204,8 +225,9 @@ type MaterialColorFunc func(MaterialColorInput) [4]float32
 // MaterialShader customizes a Material's per-fragment base color and alpha in
 // the GPU fragment shader with a pure-Go fallback for software rendering.
 // MaterialShader values are immutable and safe to share across materials,
-// scenes, and goroutines; call WithParameters to advance time or update uniform
-// parameters without recompiling WGSL or re-uploading mesh buffers.
+// scenes, and goroutines; call WithParameters or WithTexture to advance time,
+// update uniform parameters, or attach a secondary color texture without
+// recompiling WGSL or re-uploading mesh buffers.
 //
 // In WGSL, nt3d supplies:
 //
@@ -214,19 +236,24 @@ type MaterialColorFunc func(MaterialColorInput) [4]float32
 //	    normal: vec3<f32>,
 //	    view: vec3<f32>,
 //	    uv: vec2<f32>,
+//	    uvDX: vec2<f32>,
+//	    uvDY: vec2<f32>,
 //	    color: vec4<f32>,
 //	    time: f32,
 //	};
 //	fn nt3dMaterialParam(i: u32) -> vec4<f32>; // also nt3dHooks.material.params[i]
+//	fn nt3dSampleTexture(uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32>;
 //
 // and calls:
 //
 //	fn nt3dMaterial(in: NT3DMaterialInput) -> vec4<f32>
 type MaterialShader struct {
-	shader string
-	fn     MaterialColorFunc
-	time   float32
-	params [MaxShaderParameters][4]float32
+	shader  string
+	fn      MaterialColorFunc
+	time    float32
+	params  [MaxShaderParameters][4]float32
+	texture *Texture
+	repeat  bool
 }
 
 // NewMaterialShader builds an immutable MaterialShader from WGSL source
@@ -303,8 +330,43 @@ func (s *MaterialShader) Parameters() [MaxShaderParameters][4]float32 {
 	return s.params
 }
 
+// WithTexture returns a copy of s carrying tex (and whether it repeats across
+// [0, 1] UV boundaries) as its secondary color texture, sampled via
+// nt3dSampleTexture in WGSL and MaterialColorInput.SampleTexture in software.
+// Pass nil to clear an attached texture. Linear data maps (NewNormalMap,
+// NewORMMap) are refused.
+func (s *MaterialShader) WithTexture(tex *Texture, repeat bool) (*MaterialShader, error) {
+	if !s.valid() {
+		return nil, errors.New("nt3d: invalid material shader")
+	}
+	if tex == nil {
+		repeat = false
+	} else if !tex.valid() || tex.data || len(tex.hdr) > 0 {
+		return nil, errors.New("nt3d: material shader texture requires a color texture")
+	}
+	if s.texture == tex && s.repeat == repeat {
+		return s, nil
+	}
+	next := *s
+	next.texture = tex
+	next.repeat = repeat
+	return &next, nil
+}
+
+// Texture returns s's attached color texture and its repeat setting, or
+// (nil, false) when s is nil or has none.
+func (s *MaterialShader) Texture() (*Texture, bool) {
+	if s == nil || s.texture == nil {
+		return nil, false
+	}
+	return s.texture, s.repeat
+}
+
 func (s *MaterialShader) valid() bool {
-	return s != nil && s.shader != "" && s.fn != nil && validFloat(s.time) && validShaderParamArray(&s.params)
+	if s == nil || s.shader == "" || s.fn == nil || !validFloat(s.time) || !validShaderParamArray(&s.params) {
+		return false
+	}
+	return s.texture == nil || (s.texture.valid() && !s.texture.data && len(s.texture.hdr) == 0)
 }
 
 func packShaderParams(params [][4]float32) ([MaxShaderParameters][4]float32, error) {
@@ -367,18 +429,23 @@ func displacedVertices(g *Geometry, world nt3dmath.Mat4) []Vertex {
 	return out
 }
 
-func evalMaterialColor(s *MaterialShader, world, normal, view nt3dmath.Vec3, uv UV, base [4]float32) [4]float32 {
+func evalMaterialColor(s *MaterialShader, world, normal, view nt3dmath.Vec3, uv, uvDX, uvDY UV, base [4]float32, aniso int) [4]float32 {
 	if s == nil || s.fn == nil {
 		return base
 	}
 	out := s.fn(MaterialColorInput{
-		World:  world,
-		Normal: normal,
-		View:   view,
-		UV:     uv,
-		Color:  base,
-		Time:   s.time,
-		Params: s.params,
+		World:   world,
+		Normal:  normal,
+		View:    view,
+		UV:      uv,
+		UVDX:    uvDX,
+		UVDY:    uvDY,
+		Color:   base,
+		Time:    s.time,
+		Params:  s.params,
+		texture: s.texture,
+		repeat:  s.repeat,
+		aniso:   aniso,
 	})
 	for k := range 3 {
 		if !validFloat(out[k]) {
@@ -581,9 +648,10 @@ func (s *Scene) ApplyMaterialShader(root NodeID, shader *MaterialShader) error {
 					continue
 				}
 				oldMapped := mapped(lg.Geometry)
+				oldMat := lg.Material
 				g := *lg
 				g.Material = nextMat
-				if mapped(g.Geometry) != oldMapped {
+				if mapped(g.Geometry) != oldMapped || !textureBindingsEqual(oldMat, nextMat) {
 					anyTexChanged = true
 				}
 				n.lod[i].geometry = &g
@@ -620,10 +688,15 @@ func (s *Scene) ApplyMaterialShader(root NodeID, shader *MaterialShader) error {
 				def.revision = nextRevision.Add(1)
 				anyTexChanged = true
 				deformSlotChanged = true
-			} else if g.posed != nil {
-				p := *g.posed
-				p.source.Material = nextMat
-				g.posed = &p
+			} else {
+				if !textureBindingsEqual(old.Material, nextMat) {
+					anyTexChanged = true
+				}
+				if g.posed != nil {
+					p := *g.posed
+					p.source.Material = nextMat
+					g.posed = &p
+				}
 			}
 			n.geometry = &g
 			anyChanged = true
@@ -632,7 +705,7 @@ func (s *Scene) ApplyMaterialShader(root NodeID, shader *MaterialShader) error {
 
 		g := *old
 		g.Material = nextMat
-		if mapped(g.Geometry) != oldMapped {
+		if mapped(g.Geometry) != oldMapped || !textureBindingsEqual(old.Material, nextMat) {
 			anyTexChanged = true
 		}
 		n.geometry = &g

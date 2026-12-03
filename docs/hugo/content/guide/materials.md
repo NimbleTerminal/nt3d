@@ -239,6 +239,8 @@ scene.ApplyMaterialShader(root, matShader)
 
 `NT3DMaterialInput` / `MaterialColorInput` supply `(world, normal, view, uv, color, time)` in **linear light** after vertex color/tint, base-color `Texture` sampling, and `Normal.Map` perturbation, and before scene lighting (unless `ShadeUnlit` is true), emissive, and fog. Returned RGB values remain unclamped above `1.0` so custom shaders can drive HDR `Bloom` and tone mapping directly, while returned alpha (`0..1`) feeds `AlphaCutout` testing (including perforated directional/point/spot shadow maps and cutout outlines), alpha blending, and Weighted Blended OIT (`Frame.OIT`). Press `w` in the [procedural demo](../demos/#procedural-plasma) to toggle both hooks live.
 
+**Secondary hook texture.** `MaterialShader.WithTexture(tex, repeat)` binds an optional secondary color `*Texture` alongside the material's base texture (`@group(3) @binding(1, 2)` on the GPU, keeping total fragment sampled textures at 15 within WebGPU's 16-texture default limit). In WGSL, call `nt3dSampleTexture(uv, gx, gy)` with explicit screen-space UV gradients (`dpdx(uv)` / `dpdy(uv)`, so sampling remains valid inside non-uniform branches); in Go, call `in.SampleTexture(uv)` (which uses `in.UVDX` and `in.UVDY` for trilinear mip selection). When no texture is bound (`WithTexture(nil, false)`), both return `vec4(0)`.
+
 ## Outlines
 
 ![Sphere, cuboid, and torus without outlines above and with three-pixel outlines below](../../images/outlines.png)

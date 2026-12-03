@@ -144,7 +144,7 @@ small, _ := scene.Frame(camera, 16, 16)
 err := session.Warm(small, target.Format) // behind a loading screen
 ```
 
-`Warm` draws the frame into a target of the session's own and throws the picture away, so everything the frame needs exists afterwards: its pipelines, compiled, and its geometry and textures, uploaded. What is made depends on what the frame holds and on its look (antialiasing, shadows, post-processing), not on its size, so a small frame warms as much as a large one. The format is the one later frames resolve into. A kind of geometry the warmed frame did not hold is made when a frame first draws it; to have no late frame when, say, a transparent panel first appears, warm with a frame of a scene that holds one.
+`Warm` draws the frame into a target of the session's own and throws the picture away, so everything the frame needs exists afterwards: its pipelines, compiled, and its geometry and textures, uploaded. Shader-hook programs compiled during `Warm` are pinned on the device so hiding that geometry for minutes never evicts and recompiles them. What is made depends on what the frame holds and on its look (antialiasing, shadows, post-processing), not on its size, so a small frame warms as much as a large one. The format is the one later frames resolve into. A kind of geometry the warmed frame did not hold is made when a frame first draws it; to have no late frame when, say, a transparent panel first appears, warm with a frame of a scene that holds one.
 
 `Warm` submits its own command buffer, as `Render` does, so the rule of [Lifetimes](#lifetimes) applies: submit the encoder of the last `Encode` first.
 

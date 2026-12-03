@@ -117,10 +117,10 @@ fn workingToLinear(c:vec3<f32>)->vec3<f32> {
  if u.viewport.z>0.5 {return c;}
  return srgbDecode3(c);
 }
-fn evalMaterialHook(o:Out,n:vec3<f32>,workRGB:vec3<f32>,alpha:f32)->vec4<f32> {
+fn evalMaterialHook(o:Out,n:vec3<f32>,workRGB:vec3<f32>,alpha:f32,gx:vec2<f32>,gy:vec2<f32>)->vec4<f32> {
  var unitN=vec3<f32>(0.0);
  if dot(n,n)>0.0 {unitN=normalize(n);}
- let m=nt3d_material(o.world,unitN,viewAt(o.world),o.uv,vec4<f32>(workingToLinear(workRGB),alpha));
+ let m=nt3d_material(o.world,unitN,viewAt(o.world),o.uv,gx,gy,vec4<f32>(workingToLinear(workRGB),alpha));
  return vec4<f32>(mapColor(m.rgb),m.a);
 }
 @fragment fn fs_texture(o:Out)->@location(0) vec4<f32> {
@@ -128,7 +128,7 @@ fn evalMaterialHook(o:Out,n:vec3<f32>,workRGB:vec3<f32>,alpha:f32)->vec4<f32> {
  let n=surfaceNormal(o,dpdx(o.normalUV.xy),dpdy(o.normalUV.xy),dpdx(o.world),dpdy(o.world));
  let t=sampleMap(o.uv,gx,gy,o.repeat);
  var base=mapColor(t.rgb)*o.color.rgb;
- if nt3dHasMaterial {base=evalMaterialHook(o,n,base,t.a).rgb;}
+ if nt3dHasMaterial {base=evalMaterialHook(o,n,base,t.a,gx,gy).rgb;}
  let orm=sampleORM(o.uv,gx,gy);
  let em=mapColor(sampleEmissive(o.uv,gx,gy));
  return vec4<f32>(shadeSurface(o,base,n,orm,em,sampleLightMap(o.normalUV.zw)),1.0);
@@ -140,7 +140,7 @@ fn evalMaterialHook(o:Out,n:vec3<f32>,workRGB:vec3<f32>,alpha:f32)->vec4<f32> {
  let n=surfaceNormal(o,dpdx(o.normalUV.xy),dpdy(o.normalUV.xy),dpdx(o.world),dpdy(o.world));
  var base=mapColor(t.rgb)*o.color.rgb;
  var alpha=t.a*o.cut;
- if nt3dHasMaterial {let m=evalMaterialHook(o,n,base,alpha);base=m.rgb;alpha=m.a;}
+ if nt3dHasMaterial {let m=evalMaterialHook(o,n,base,alpha,gx,gy);base=m.rgb;alpha=m.a;}
  let orm=sampleORM(o.uv,gx,gy);
  let em=mapColor(sampleEmissive(o.uv,gx,gy));
  return vec4<f32>(shadeSurface(o,base,n,orm,em,sampleLightMap(o.normalUV.zw)),alpha);
@@ -156,7 +156,7 @@ fn evalMaterialHook(o:Out,n:vec3<f32>,workRGB:vec3<f32>,alpha:f32)->vec4<f32> {
  let t=sampleMap(o.uv,gx*k,gy*k,o.repeat);
  var base=mapColor(t.rgb)*o.color.rgb;
  var alpha=t.a;
- if nt3dHasMaterial {let m=evalMaterialHook(o,n,base,alpha);base=m.rgb;alpha=m.a;}
+ if nt3dHasMaterial {let m=evalMaterialHook(o,n,base,alpha,gx,gy);base=m.rgb;alpha=m.a;}
  if alpha<o.cut {discard;}
  let orm=sampleORM(o.uv,gx,gy);
  let em=mapColor(sampleEmissive(o.uv,gx,gy));

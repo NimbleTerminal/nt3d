@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gogpu/gputypes"
+	"github.com/gogpu/wgpu"
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
 
@@ -104,5 +106,78 @@ fn nt3dMaterial(in: NT3DMaterialInput) -> vec4<f32> { return vec4<f32>(wobble(in
 	defer r.Close()
 	if _, err = r.Render(f); err == nil || !strings.Contains(err.Error(), `"wobble"`) {
 		t.Fatalf("rendering hooks that share a name: error %v, want one naming wobble", err)
+	}
+}
+
+// A hook program explicitly precompiled with GPUSession.Warm stays pinned even
+// when frames go more than hookProgramIdleFrames without drawing it, so a
+// cyclic scene (such as an orbital atmosphere hidden at ground level) never
+// stalls to recompile shaders mid-flight.
+func TestGPUWarmPinsHookProgramsAcrossIdleFrames(t *testing.T) {
+	defer func(n uint64) { hookProgramIdleFrames = n }(hookProgramIdleFrames)
+	hookProgramIdleFrames = 3
+
+	inst, err := wgpu.CreateInstance(nil)
+	check(t, err)
+	defer inst.Release()
+	ad, err := inst.RequestAdapter(nil)
+	if err != nil {
+		t.Fatalf("RequestAdapter: %v", err)
+	}
+	defer ad.Release()
+	dev, err := ad.RequestDevice(nil)
+	check(t, err)
+	defer dev.Release()
+
+	sess, err := NewGPUSession(dev)
+	check(t, err)
+	defer sess.Close()
+
+	hooked := tintFrame(t, 0.42)
+	check(t, sess.Warm(hooked, gputypes.TextureFormatRGBA8Unorm))
+
+	sess.g.shared.mu.Lock()
+	var warmedShader *wgpu.ShaderModule
+	for _, p := range sess.g.shared.hookPrograms {
+		warmedShader = p.shader
+	}
+	sess.g.shared.mu.Unlock()
+	if warmedShader == nil {
+		t.Fatal("expected Warm to compile and cache hook shader")
+	}
+
+	// Render many plain unhooked frames past hookProgramIdleFrames:
+	plainScene := NewScene()
+	_, err = plainScene.SetGeometry("box", testCuboid(t, nt3dmath.Vec3{X: 1, Y: 1, Z: 1}, color.RGBA{120, 140, 180, 255}))
+	check(t, err)
+	plainFrame, err := plainScene.Frame(DefaultCamera(), 32, 32)
+	check(t, err)
+
+	tex, err := dev.CreateTexture(&wgpu.TextureDescriptor{
+		Size:          wgpu.Extent3D{Width: 32, Height: 32, DepthOrArrayLayers: 1},
+		MipLevelCount: 1,
+		SampleCount:   1,
+		Dimension:     gputypes.TextureDimension2D,
+		Format:        gputypes.TextureFormatRGBA8Unorm,
+		Usage:         wgpu.TextureUsageRenderAttachment,
+	})
+	check(t, err)
+	defer tex.Release()
+	view, err := dev.CreateTextureView(tex, nil)
+	check(t, err)
+	defer view.Release()
+
+	for range 12 {
+		check(t, sess.Render(plainFrame, GPUTarget{Color: view, Format: gputypes.TextureFormatRGBA8Unorm, Width: 32, Height: 32}))
+	}
+
+	sess.g.shared.mu.Lock()
+	var afterShader *wgpu.ShaderModule
+	for _, p := range sess.g.shared.hookPrograms {
+		afterShader = p.shader
+	}
+	sess.g.shared.mu.Unlock()
+	if afterShader != warmedShader {
+		t.Fatalf("warmed hook shader module was evicted after idle frames (got %p, want %p)", afterShader, warmedShader)
 	}
 }

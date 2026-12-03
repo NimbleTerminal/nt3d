@@ -424,7 +424,8 @@ type gpuRenderer struct {
 	textureLayout          *wgpu.PipelineLayout
 	hookBindLayout         *wgpu.BindGroupLayout
 	hookLayout             *wgpu.PipelineLayout
-	hookBinds              map[hookUniformKey]*gpuHookBind
+	hookUniforms           map[hookUniformKey]*wgpu.Buffer
+	hookBinds              map[hookBindKey]*wgpu.BindGroup
 	texturePipeline        *wgpu.RenderPipeline
 	cutoutPipeline         *wgpu.RenderPipeline
 	procDownGroup          *wgpu.BindGroupLayout
@@ -459,6 +460,7 @@ type gpuRenderer struct {
 	textureUploads  uint64
 	mu              sync.Mutex
 	closed          bool
+	warming         bool // True during GPUSession.Warm so warmed hook programs stay pinned.
 	initErr         error
 	r               *gpuimage.Renderer
 	shader          *wgpu.ShaderModule
@@ -1117,7 +1119,7 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 						transmitted = true
 						if mapped(*geom) {
 							if d.geom.batches[slotTextured].count > 0 {
-								g.setHookOrScenePipeline(pass, geom, g.texturePipeline, hookPipeOpaque)
+								g.setHookOrTexturedPipeline(pass, geom, pipeTexture, hookPipeOpaque)
 								g.drawTextured(pass, f, d)
 							}
 						} else if b := d.geom.batches[slotMesh]; b.count > 0 {
@@ -1205,9 +1207,9 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 					}
 					if i == slotBox && mapped(*geom) && !transparent(geom) && !transmitting(geom) && d.geom.batches[slotTextured].count > 0 {
 						if geom.Material != nil && geom.Material.cutout() {
-							g.setHookOrScenePipeline(pass, geom, g.cutoutPipeline, hookPipeCutout)
+							g.setHookOrTexturedPipeline(pass, geom, pipeCutout, hookPipeCutout)
 						} else {
-							g.setHookOrScenePipeline(pass, geom, g.texturePipeline, hookPipeOpaque)
+							g.setHookOrTexturedPipeline(pass, geom, pipeTexture, hookPipeOpaque)
 						}
 						g.drawTextured(pass, f, d)
 					}
@@ -1249,7 +1251,7 @@ func (g *gpuRenderer) drawBlended(pass *wgpu.RenderPassEncoder, f Frame, d gpuDr
 					if side == 1 {
 						kind = hookPipeBlendFront
 					}
-					g.setHookOrScenePipeline(pass, geom, g.textureBlends[side], kind)
+					g.setHookOrTexturedPipeline(pass, geom, pipeTextureBlend+scenePipe(side), kind)
 					g.drawTextured(pass, f, d)
 				}
 			} else if b := d.geom.batches[slotMesh]; b.count > 0 {
@@ -1301,7 +1303,7 @@ func (g *gpuRenderer) resolveSortedRuns(f Frame) {
 		} else if d.geom.batches[slotPoint].count > 0 {
 			style := f.Draws[d.index].Geometry.PointStyle
 			if style.Texture != nil {
-				run.pipeline = g.spritePipelines[style.Blend]
+				run.pipeline = g.spriteScenePipeline(int(style.Blend))
 				run.texture = g.spriteBind(textureKey{src: style.Texture, aniso: f.anisotropy()})
 			} else {
 				run.pipeline = g.pointBlendPipeline(0, int(style.Shape))
@@ -1439,9 +1441,13 @@ func (g *gpuRenderer) releaseResources() {
 		g.environmentTexture = nil
 	}
 	g.environmentSource = nil
-	for uk, hb := range g.hookBinds {
-		hb.release()
-		delete(g.hookBinds, uk)
+	for bk, b := range g.hookBinds {
+		b.Release()
+		delete(g.hookBinds, bk)
+	}
+	for uk, ubuf := range g.hookUniforms {
+		ubuf.Release()
+		delete(g.hookUniforms, uk)
 	}
 	for mk, b := range g.materialBinds {
 		b.Release()
@@ -1570,7 +1576,7 @@ func (g *gpuRenderer) drawTexturedOffset(pass *wgpu.RenderPassEncoder, f Frame, 
 	pass.SetBindGroup(0, d.set.binds[slotTextured], nil)
 	mk := g.materialKey(geom.Material, f.anisotropy())
 	pass.SetBindGroup(2, g.materialBinds[mk], nil)
-	if bind := g.hookBindFor(geom); bind != nil {
+	if bind := g.hookBindFor(geom, f.anisotropy()); bind != nil {
 		pass.SetBindGroup(3, bind, nil)
 	}
 	pass.Draw(gputypes.DrawArgs{VertexCount: d.geom.batches[slotTextured].count, InstanceCount: d.count, FirstVertex: first})

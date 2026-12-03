@@ -483,7 +483,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 				if isCutout {
 					alpha := texAlpha
 					if hasMatShader {
-						alpha = evalMaterialColor(g.Material.Shader, wp, nt3dmath.Vec3{}, f.viewAt(wp), uv, [4]float32{1, 1, 1, alpha})[3]
+						alpha = evalMaterialColor(g.Material.Shader, wp, nt3dmath.Vec3{}, f.viewAt(wp), uv, UV{}, UV{}, [4]float32{1, 1, 1, alpha}, 1)[3]
 					}
 					if alpha < g.Material.threshold() {
 						return
@@ -497,7 +497,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 				}
 				alpha := (a.opacity*(1-wt) + b.opacity*wt) * creaseBaseAlpha * texAlpha
 				if hasMatShader {
-					alpha = evalMaterialColor(g.Material.Shader, wp, nt3dmath.Vec3{}, f.viewAt(wp), uv, [4]float32{1, 1, 1, alpha})[3]
+					alpha = evalMaterialColor(g.Material.Shader, wp, nt3dmath.Vec3{}, f.viewAt(wp), uv, UV{}, UV{}, [4]float32{1, 1, 1, alpha}, 1)[3]
 				}
 				rgb := inkWork
 				if fogged {

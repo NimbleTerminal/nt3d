@@ -240,7 +240,10 @@ func (s *GPUSession) Warm(f Frame, format gputypes.TextureFormat) error {
 	if err != nil {
 		return err
 	}
-	if err := s.g.encode(s.dev, enc, f, GPUTarget{Color: view, Format: format, Width: f.Width, Height: f.Height}); err != nil {
+	s.g.warming = true
+	err = s.g.encode(s.dev, enc, f, GPUTarget{Color: view, Format: format, Width: f.Width, Height: f.Height})
+	s.g.warming = false
+	if err != nil {
 		enc.DiscardEncoding()
 		return err
 	}

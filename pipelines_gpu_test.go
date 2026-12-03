@@ -6,6 +6,7 @@ package nt3d
 
 import (
 	"errors"
+	"image"
 	"image/color"
 	"testing"
 
@@ -35,8 +36,11 @@ func scenePipelineCount(s *GPUSession) int {
 		count(set.pointBlends[0][:]...)
 		count(set.pointBlends[1][:]...)
 		count(set.holdoutPipeline, set.dropPipeline)
+		count(set.texturePipeline, set.cutoutPipeline)
+		count(set.textureBlends[:]...)
+		count(set.spritePipelines[:]...)
 	}
-	count(sh.shadowPipelines[:2]...)
+	count(sh.shadowPipelines[:]...)
 	return n
 }
 
@@ -176,5 +180,75 @@ func TestGPUViewsShareThePipelinesEitherMakes(t *testing.T) {
 	renderToHost(t, dev, s, splats)
 	if n := scenePipelineCount(s); n != made {
 		t.Fatalf("the session made %d pipelines the view already had", n-made)
+	}
+}
+
+// Drawing a textured mesh compiles only the one textured pipeline it uses, and
+// drawing a mesh with a MaterialShader compiles only its hook pipeline and none
+// of the scene shader's own pipelines.
+func TestGPUSessionCreatesOnlyTheTexturedPipelinesAFrameDraws(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for y := range 8 {
+		for x := range 8 {
+			img.SetNRGBA(x, y, color.NRGBA{R: uint8(x * 32), G: uint8(y * 32), B: 180, A: 255})
+		}
+	}
+	tex, err := NewTexture(img)
+	check(t, err)
+	hook, err := NewMaterialShader(`
+fn nt3dMaterial(in: NT3DMaterialInput) -> vec4<f32> {
+	return in.color;
+}
+`, func(in MaterialColorInput) [4]float32 { return in.Color })
+	check(t, err)
+
+	// 1. A hooked mesh compiles its hook pipeline and zero scene-shader pipelines.
+	sHook, err := NewGPUSession(dev)
+	check(t, err)
+	defer sHook.Close()
+	scHook := NewScene()
+	gHook, err := BuildSphere(Sphere{
+		Radius:   0.6,
+		Material: &Material{Shading: ShadeUnlit, Texture: tex, Shader: hook},
+	})
+	check(t, err)
+	_, err = scHook.SetGeometry("hooked", gHook)
+	check(t, err)
+	fHook, err := scHook.Frame(DefaultCamera(), 64, 64)
+	check(t, err)
+	renderToHost(t, dev, sHook, fHook)
+	if n := scenePipelineCount(sHook); n != 0 {
+		t.Fatalf("drawing a hooked textured mesh made %d scene pipelines, want 0", n)
+	}
+
+	// 2. An opaque unhooked textured mesh compiles only texturePipeline.
+	sTex, err := NewGPUSession(dev)
+	check(t, err)
+	defer sTex.Close()
+	scTex := NewScene()
+	gTex, err := BuildSphere(Sphere{
+		Radius:   0.6,
+		Material: &Material{Shading: ShadeUnlit, Texture: tex},
+	})
+	check(t, err)
+	_, err = scTex.SetGeometry("textured", gTex)
+	check(t, err)
+	fTex, err := scTex.Frame(DefaultCamera(), 64, 64)
+	check(t, err)
+	renderToHost(t, dev, sTex, fTex)
+	if n := scenePipelineCount(sTex); n != 1 {
+		t.Fatalf("drawing an opaque textured mesh made %d scene pipelines, want 1", n)
+	}
+	set := &sTex.g.shared.msaaSets[0]
+	if set.texturePipeline == nil {
+		t.Fatal("drawing an opaque textured mesh left no texturePipeline")
+	}
+	if set.cutoutPipeline != nil || set.textureBlends != [2]*wgpu.RenderPipeline{} || set.spritePipelines != [3]*wgpu.RenderPipeline{} {
+		t.Fatal("drawing an opaque textured mesh compiled cutout, blend, or sprite pipelines")
+	}
+	if sTex.g.shared.shadowPipelines != [4]*wgpu.RenderPipeline{} {
+		t.Fatal("drawing an unshadowed textured mesh compiled shadow pipelines")
 	}
 }

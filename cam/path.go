@@ -235,14 +235,18 @@ type LookSegment struct {
 	Keys              []QuatKeyframe // Keyframes when Mode == LookKeyframes.
 }
 
-// LensTrack holds keyframed optical parameters and static clip planes.
-// FovY stores vertical field of view in radians; empty FovY defaults to DefaultFovY.
+// LensTrack holds keyframed optical parameters and static or keyframed clip
+// planes. FovY stores vertical field of view in radians; empty FovY defaults to
+// DefaultFovY. Set either static Near (or NearKeys) and either static Far (or
+// FarKeys), never both at once.
 type LensTrack struct {
 	FovY      []Keyframe // Vertical FOV in radians.
 	FocusDist []Keyframe // Focus distance in meters (0 = unset).
 	Aperture  []Keyframe // F-stop number (0 = pinhole/disabled).
 	Near      float64    // Static near clip plane in meters (0 = host auto).
 	Far       float64    // Static far clip plane in meters (0 = host auto).
+	NearKeys  []Keyframe // Keyframed near clip plane in meters (> 0).
+	FarKeys   []Keyframe // Keyframed far clip plane in meters (> 0).
 }
 
 // Marker names a timestamp along the path for cuts, cues, and synchronization.
@@ -328,6 +332,8 @@ type Path struct {
 	fovKeys    []nt3dease.Key
 	focusKeys  []nt3dease.Key
 	apertKeys  []nt3dease.Key
+	nearKeys   []nt3dease.Key
+	farKeys    []nt3dease.Key
 	resolver   Resolver
 }
 
@@ -420,10 +426,37 @@ func NewPath(cfg PathConfig, opts ...Option) (*Path, error) {
 		return nil, err
 	}
 
+	if cfg.Lens.Near != 0 && len(cfg.Lens.NearKeys) > 0 {
+		return nil, fmt.Errorf("nt3dcam: lens cannot set both Near and NearKeys")
+	}
+	if cfg.Lens.Far != 0 && len(cfg.Lens.FarKeys) > 0 {
+		return nil, fmt.Errorf("nt3dcam: lens cannot set both Far and FarKeys")
+	}
 	if math.IsNaN(cfg.Lens.Near) || math.IsInf(cfg.Lens.Near, 0) || cfg.Lens.Near < 0 ||
 		math.IsNaN(cfg.Lens.Far) || math.IsInf(cfg.Lens.Far, 0) || cfg.Lens.Far < 0 ||
 		(cfg.Lens.Near > 0 && cfg.Lens.Far > 0 && cfg.Lens.Far <= cfg.Lens.Near) {
 		return nil, fmt.Errorf("nt3dcam: invalid clip planes near=%g far=%g", cfg.Lens.Near, cfg.Lens.Far)
+	}
+	nearKeys, err := compileScalarKeys("lens.near", cfg.Lens.NearKeys, func(v float64) error {
+		if !(v > 0) {
+			return fmt.Errorf("near %g must be > 0", v)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	farKeys, err := compileScalarKeys("lens.far", cfg.Lens.FarKeys, func(v float64) error {
+		if !(v > 0) {
+			return fmt.Errorf("far %g must be > 0", v)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := validateClipRange(cfg.Lens.Near, cfg.Lens.Far, nearKeys, farKeys, cfg.Duration); err != nil {
+		return nil, err
 	}
 
 	seenMarkers := make(map[string]struct{}, len(cfg.Markers))
@@ -452,6 +485,8 @@ func NewPath(cfg PathConfig, opts ...Option) (*Path, error) {
 		fovKeys:    fovKeys,
 		focusKeys:  focusKeys,
 		apertKeys:  apertKeys,
+		nearKeys:   nearKeys,
+		farKeys:    farKeys,
 		resolver:   bo.resolver,
 	}, nil
 }
@@ -687,6 +722,66 @@ func clonePathConfig(c PathConfig) PathConfig {
 	out.Lens.FovY = slices.Clone(c.Lens.FovY)
 	out.Lens.FocusDist = slices.Clone(c.Lens.FocusDist)
 	out.Lens.Aperture = slices.Clone(c.Lens.Aperture)
+	out.Lens.NearKeys = slices.Clone(c.Lens.NearKeys)
+	out.Lens.FarKeys = slices.Clone(c.Lens.FarKeys)
 	out.Markers = slices.Clone(c.Markers)
 	return out
+}
+
+func validateClipRange(nearStatic, farStatic float64, nearKeys, farKeys []nt3dease.Key, dur time.Duration) error {
+	hasNear := nearStatic > 0 || len(nearKeys) > 0
+	hasFar := farStatic > 0 || len(farKeys) > 0
+	if !hasNear || !hasFar {
+		return nil
+	}
+	evalNear := func(t time.Duration) float64 {
+		if len(nearKeys) > 0 {
+			return nt3dease.Sample(nearKeys, t, 0)
+		}
+		return nearStatic
+	}
+	evalFar := func(t time.Duration) float64 {
+		if len(farKeys) > 0 {
+			return nt3dease.Sample(farKeys, t, 0)
+		}
+		return farStatic
+	}
+
+	// Collect all keyframe knots plus endpoints and interior check points so
+	// cubic-bezier overshoots cannot invert Far <= Near either.
+	knots := make([]time.Duration, 0, len(nearKeys)+len(farKeys)+2)
+	knots = append(knots, 0)
+	if dur > 0 {
+		knots = append(knots, dur)
+	}
+	for _, k := range nearKeys {
+		knots = append(knots, k.T)
+	}
+	for _, k := range farKeys {
+		knots = append(knots, k.T)
+	}
+	slices.Sort(knots)
+	knots = slices.Compact(knots)
+
+	checkAt := func(t time.Duration) error {
+		n, f := evalNear(t), evalFar(t)
+		if !(n > 0 && f > n) {
+			return fmt.Errorf("nt3dcam: invalid clip planes at %v: near=%g far=%g (want 0 < near < far)", t, n, f)
+		}
+		return nil
+	}
+	for i, tk := range knots {
+		if err := checkAt(tk); err != nil {
+			return err
+		}
+		if i+1 < len(knots) {
+			span := knots[i+1] - tk
+			for step := 1; step <= 3; step++ {
+				if err := checkAt(tk + time.Duration(int64(span)*int64(step)/4)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }

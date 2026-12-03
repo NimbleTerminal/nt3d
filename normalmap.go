@@ -83,6 +83,15 @@ func emissiveMap(m *Material) *Texture {
 	}
 	return whiteMap
 }
+func hookMap(m *Material) *Texture {
+	if m != nil && m.Shader != nil && m.Shader.texture != nil {
+		return m.Shader.texture
+	}
+	return whiteMap
+}
+func hookRepeat(m *Material) bool {
+	return m != nil && m.Shader != nil && m.Shader.repeat
+}
 
 // NewORMMap snapshots a linear occlusion/roughness/metallic RGB image without
 // sRGB conversion: red encodes ambient occlusion, green encodes perceptual

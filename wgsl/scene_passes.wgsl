@@ -37,7 +37,7 @@ struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>,
  var a=t.a;
  if nt3dHasMaterial {
   var n=vec3<f32>(0.0);if dot(o.normal,o.normal)>0.0 {n=normalize(o.normal);}
-  a=nt3d_material(o.world,n,viewAt(o.world),o.uv,vec4<f32>(t.rgb*o.color,t.a)).a;
+  a=nt3d_material(o.world,n,viewAt(o.world),o.uv,vec2<f32>(0.0),vec2<f32>(0.0),vec4<f32>(t.rgb*o.color,t.a)).a;
  }
  if a<o.cut {discard;}
  return vec4<f32>(0.0);

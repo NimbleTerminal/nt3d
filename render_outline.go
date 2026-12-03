@@ -285,7 +285,7 @@ func (g *gpuRenderer) drawCrease(pass *wgpu.RenderPassEncoder, f Frame, d gpuDra
 		pass.SetBindGroup(0, d.set.creaseBinds[c], nil)
 		mk := g.materialKey(geom.Material, f.anisotropy())
 		pass.SetBindGroup(2, g.materialBinds[mk], nil)
-		if bind := g.hookBindFor(geom); bind != nil {
+		if bind := g.hookBindFor(geom, f.anisotropy()); bind != nil {
 			pass.SetBindGroup(3, bind, nil)
 		}
 	} else {
@@ -310,7 +310,7 @@ func (g *gpuRenderer) drawCreaseOIT(pass *wgpu.RenderPassEncoder, f Frame, d gpu
 		pass.SetBindGroup(0, d.set.creaseBinds[c], nil)
 		mk := g.materialKey(geom.Material, f.anisotropy())
 		pass.SetBindGroup(2, g.materialBinds[mk], nil)
-		if bind := g.hookBindFor(geom); bind != nil {
+		if bind := g.hookBindFor(geom, f.anisotropy()); bind != nil {
 			pass.SetBindGroup(3, bind, nil)
 		}
 	} else {

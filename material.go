@@ -532,7 +532,9 @@ func textureBindingsEqual(a, b *Material) bool {
 		za.PBR.ORMMap == zb.PBR.ORMMap &&
 		za.PBR.ORMRepeat == zb.PBR.ORMRepeat &&
 		za.Emission.Map == zb.Emission.Map &&
-		za.Emission.Repeat == zb.Emission.Repeat
+		za.Emission.Repeat == zb.Emission.Repeat &&
+		hookMap(&za) == hookMap(&zb) &&
+		hookRepeat(&za) == hookRepeat(&zb)
 }
 
 // vertexMaterialEqual reports whether old and next encode identical GPU mesh

@@ -167,6 +167,7 @@ func (g *gpuRenderer) prepareProcedural(dev *wgpu.Device, f Frame) error {
 				{normalMap(&m), m.Normal.Repeat},
 				{ormMap(&m), m.PBR.ORMRepeat},
 				{emissiveMap(&m), m.Emission.Repeat},
+				{hookMap(&m), hookRepeat(&m)},
 			} {
 				if key.src.shader != "" {
 					used[key] = true
@@ -418,6 +419,12 @@ func (g *gpuRenderer) releaseProcedural(t *proceduralTexture) {
 		return
 	}
 	if t.view != nil {
+		for bk, b := range g.hookBinds {
+			if bk.view == t.view {
+				b.Release()
+				delete(g.hookBinds, bk)
+			}
+		}
 		for mk, b := range g.materialBinds {
 			if mk.usesView(t.view) {
 				b.Release()
