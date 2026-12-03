@@ -153,6 +153,29 @@ func TestPinch(t *testing.T) {
 	}
 }
 
+// A pinch says which way its fingers lie: the line from the first to the
+// second, at its start and at each step. A wheel step has none.
+func TestPinchLine(t *testing.T) {
+	gs := play(
+		down(1, 100, 100, 0), down(2, 110, 300, 10*ms), // nearly upright
+		move(2, 300, 300, 20*ms),
+		up(1, 100, 100, 30*ms), up(2, 300, 300, 40*ms),
+	)
+	wantTypes(t, gs, PinchStart, Pinch, PinchEnd)
+	if g := gs[0]; g.AX != 10 || g.AY != 200 {
+		t.Fatalf("pinch starts with line %v,%v, want 10,200", g.AX, g.AY)
+	}
+	if g := gs[1]; g.AX != 200 || g.AY != 200 {
+		t.Fatalf("pinch step has line %v,%v, want 200,200", g.AX, g.AY)
+	}
+	if g := gs[2]; g.AX != 0 || g.AY != 0 {
+		t.Fatalf("pinch end has line %v,%v, want none", g.AX, g.AY)
+	}
+	if g := New(Config{}).Wheel(5, 5, -100, 0, nil)[0]; g.AX != 0 || g.AY != 0 {
+		t.Fatalf("a wheel step has line %v,%v, want none", g.AX, g.AY)
+	}
+}
+
 // A second finger arriving in the middle of a drag ends the drag and
 // starts a pinch; neither finger's lift is a tap.
 func TestSecondFingerMidDrag(t *testing.T) {

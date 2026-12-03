@@ -90,7 +90,11 @@ type Gesture struct {
 	// Scale is a Pinch's growth since the event before, above 1 as the
 	// pointers part; 1 for everything else.
 	Scale float64
-	Time  time.Duration
+	// AX, AY is the line from a pinch's first pointer to its second, in CSS
+	// pixels, on a PinchStart and each Pinch of two pointers: which way the
+	// fingers lie. Zero for everything else, a wheel step among them.
+	AX, AY float64
+	Time   time.Duration
 	// Canceled marks a DragEnd or PinchEnd whose pointer was taken away
 	// (Cancel, Reset), not lifted: undo what the gesture did, if it can be.
 	Canceled bool
@@ -269,7 +273,8 @@ func (r *Recognizer) follow(i int, now time.Duration, fresh bool) {
 func (r *Recognizer) startPinch(a, b int, now time.Duration, out []Gesture) []Gesture {
 	r.mode, r.a, r.b = pinching, a, b
 	r.centerX, r.centerY, r.spread = r.pinchShape()
-	return append(out, Gesture{Type: PinchStart, Kind: r.pointers[a].kind, X: r.centerX, Y: r.centerY, Scale: 1, Time: now})
+	ax, ay := r.pinchLine()
+	return append(out, Gesture{Type: PinchStart, Kind: r.pointers[a].kind, X: r.centerX, Y: r.centerY, Scale: 1, AX: ax, AY: ay, Time: now})
 }
 
 // pinchShape is the pinch's center and how far apart its pointers are,
@@ -277,6 +282,12 @@ func (r *Recognizer) startPinch(a, b int, now time.Duration, out []Gesture) []Ge
 func (r *Recognizer) pinchShape() (cx, cy, spread float64) {
 	a, b := &r.pointers[r.a], &r.pointers[r.b]
 	return (a.x + b.x) / 2, (a.y + b.y) / 2, math.Max(math.Hypot(b.x-a.x, b.y-a.y), 1)
+}
+
+// pinchLine is the line from the pinch's first pointer to its second.
+func (r *Recognizer) pinchLine() (ax, ay float64) {
+	a, b := &r.pointers[r.a], &r.pointers[r.b]
+	return b.x - a.x, b.y - a.y
 }
 
 // moved takes pointer i's new position.
@@ -306,7 +317,8 @@ func (r *Recognizer) moved(i int, x, y float64, now time.Duration, out []Gesture
 		if cx == r.centerX && cy == r.centerY && spread == r.spread {
 			return out
 		}
-		out = append(out, Gesture{Type: Pinch, Kind: r.pointers[r.a].kind, X: cx, Y: cy, DX: cx - r.centerX, DY: cy - r.centerY, Scale: spread / r.spread, Time: now})
+		ax, ay := r.pinchLine()
+		out = append(out, Gesture{Type: Pinch, Kind: r.pointers[r.a].kind, X: cx, Y: cy, DX: cx - r.centerX, DY: cy - r.centerY, Scale: spread / r.spread, AX: ax, AY: ay, Time: now})
 		r.centerX, r.centerY, r.spread = cx, cy, spread
 	}
 	return out
