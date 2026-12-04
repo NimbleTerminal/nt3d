@@ -535,6 +535,7 @@ func bridgeAnswer() int { return int(C.nt3d_test_bridge_answer()) }
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -543,6 +544,7 @@ import (
 )
 
 func main() {
+	log.Print("UNIFIED_LOG_SENTINEL_42")
 	b1, err := os.ReadFile(filepath.Join(nt3dhost.ResourceDir(), "pack", "manifest.txt"))
 	if err != nil || strings.TrimSpace(string(b1)) != "hello-bundle-resource" {
 		nt3dhost.ShowFailure(fmt.Sprintf("manifest read failed: %q err=%v", string(b1), err))
@@ -618,5 +620,11 @@ func main() {
 	got, err := os.ReadFile(verifiedPath)
 	if err != nil || string(got) != "ok" {
 		t.Fatalf("verified.txt = %q (err=%v), want ok", string(got), err)
+	}
+
+	logShow := exec.Command("xcrun", "simctl", "spawn", udid, "log", "show", "--last", "30s", "--predicate", `subsystem == "`+bundleID+`"`)
+	logBytes, err := logShow.CombinedOutput()
+	if err != nil || !strings.Contains(string(logBytes), "UNIFIED_LOG_SENTINEL_42") {
+		t.Fatalf("simulator unified log missing Go log line (err=%v):\n%s", err, logBytes)
 	}
 }

@@ -9,6 +9,7 @@ package nt3dhost
 #cgo LDFLAGS: -framework Foundation -framework QuartzCore
 #include <stdint.h>
 #include <stdlib.h>
+#include <os/log.h>
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -29,6 +30,32 @@ static char *nt3d_ios_copy_resource_dir(void) {
 		const char *utf8 = [path UTF8String];
 		return utf8 ? strdup(utf8) : NULL;
 	}
+}
+
+static os_log_t nt3d_ios_go_logger(void) {
+	static os_log_t logger = nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		@autoreleasepool {
+			const char *sub = "dev.nimbleterminal.nt3d.host";
+			NSString *bid = [[NSBundle mainBundle] bundleIdentifier];
+			if (bid != nil && [bid length] > 0) {
+				const char *utf8 = [bid UTF8String];
+				if (utf8 != NULL) {
+					sub = utf8;
+				}
+			}
+			logger = os_log_create(sub, "go");
+		}
+	});
+	return logger;
+}
+
+static void nt3d_ios_os_log(const char *msg) {
+	if (msg == NULL) {
+		return;
+	}
+	os_log_with_type(nt3d_ios_go_logger(), OS_LOG_TYPE_DEFAULT, "%{public}s", msg);
 }
 */
 import "C"
@@ -74,16 +101,24 @@ func NT3DHostStart(argc C.int, argv **C.char) {
 		os.Args = filterIOSLaunchArgs(raw)
 	}
 
+	osLog := newIOSLineLogWriter(func(line string) {
+		cstr := C.CString(line)
+		C.nt3d_ios_os_log(cstr)
+		C.free(unsafe.Pointer(cstr))
+	})
+	writers := []io.Writer{os.Stderr, osLog}
 	var logFile *os.File
 	if name := os.Getenv("NT3D_IOS_LOG"); name != "" {
 		if f, err := os.OpenFile(filepath.Join(os.TempDir(), filepath.Base(name)), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
 			logFile = f
-			log.SetOutput(io.MultiWriter(os.Stderr, f))
+			writers = append(writers, f)
 		}
 	}
+	log.SetOutput(io.MultiWriter(writers...))
 
 	go func() {
 		appMain()
+		osLog.Flush()
 		if logFile != nil {
 			_ = logFile.Sync()
 			_ = logFile.Close()
