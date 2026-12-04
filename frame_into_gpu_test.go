@@ -83,4 +83,9 @@ func TestGPUFrameIntoAndDrawOrderMatchSoftware(t *testing.T) {
 	if err := session.Encode(bad, encBad, target); err == nil {
 		t.Fatal("GPUSession.Encode accepted duplicate DrawOrder")
 	}
+
+	// GPUSession.LastFrameStats reports the exact FrameStats of the last encoded frame.
+	if gotStats, wantStats := session.LastFrameStats(), f.Stats(); gotStats != wantStats {
+		t.Fatalf("LastFrameStats() = %+v, want %+v", gotStats, wantStats)
+	}
 }

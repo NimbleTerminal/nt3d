@@ -18,8 +18,25 @@ import (
 // UV is a normalized image coordinate; (0,0) is the top-left corner.
 type UV struct{ U, V float32 }
 
-// Texture owns an immutable snapshot of image pixels, with straight
-// (non-premultiplied) alpha that only Cutout materials use. The zero value is invalid.
+// TextureOptions configures mipmap generation and CPU retention for
+// NewTextureWithOptions, NewNormalMapWithOptions, and NewORMMapWithOptions.
+// The zero value matches NewTexture (CPU mipmaps generated transiently on
+// upload, eligible for SetReleaseCPU).
+type TextureOptions struct {
+	// NoMipmaps uploads and samples level 0 alone (1.0x pixel bytes rather than
+	// 1.33x), skipping mipmap generation on both CPU and GPU. Use it for live
+	// video frames, HUD cards, or surfaces never viewed far off or at a slant.
+	NoMipmaps bool
+	// GPUMipmaps generates the mipmap chain on the GPU during upload or in-place
+	// Update instead of building CPU mipmaps. Software rendering still builds
+	// CPU mips lazily only if a software renderer samples the texture.
+	GPUMipmaps bool
+	// KeepCPU sets Texture.SetKeepCPU(true) on the returned texture.
+	KeepCPU bool
+}
+
+// Texture holds straight (non-premultiplied) RGBA8 image pixels, with alpha
+// used by Cutout and Transparent materials. The zero value is invalid.
 // GPU resources are owned by each renderer, not by Texture, except an
 // external texture's view (NewExternalTexture), which its caller owns.
 type Texture struct {
@@ -28,41 +45,121 @@ type Texture struct {
 
 	data          bool // Linear vector data, not sRGB color.
 	orm           bool // Data that is occlusion, roughness and metalness, not a normal.
+	noMipmaps     bool
+	gpuMipmaps    bool
 	width, height int
 	pixels        []byte
 	shader        string
 	parameters    [4]float32
-	mipOnce       sync.Once
-	mips          []*image.NRGBA // Level 0 and its mipmaps, built when first sampled.
-	cutOnce       sync.Once
+	mips          []*image.NRGBA // Level 0 and its mipmaps, built when first sampled in software.
 	cutMips       []*image.NRGBA // The chain cutouts sample: alpha rank-matched to level 0.
 	// external is an external texture's view (NewExternalTexture), which a
 	// GPUSession samples in place of pixels; nil for other textures.
 	external    atomic.Pointer[externalView]
 	keepCPU     atomic.Bool
-	cpuMu       sync.Mutex
+	cpuMu       sync.RWMutex
 	cpuReleased atomic.Bool
 	cpuOwner    atomic.Pointer[gpuShared]
+	revision    atomic.Uint64
+	texID       atomic.Uint64
 }
 
-// levels is the texture's mip chain: level 0, then each half the size down
-// to 1×1, averaged in linear light by ntgpuimage.MipChain, the chain the GPU
-// uploads too, so both renderers sample the same levels. A shader texture
-// mips its fallback image here, as the GPU mips the picture it draws.
+func (t *Texture) ensureID() uint64 {
+	if t == nil {
+		return 0
+	}
+	if id := t.texID.Load(); id != 0 {
+		return id
+	}
+	id := nextRevision.Add(1)
+	if t.texID.CompareAndSwap(0, id) {
+		return id
+	}
+	return t.texID.Load()
+}
+
+func buildTextureLevels(pixels []byte, width, height int, data, noMipmaps bool) []*image.NRGBA {
+	base := &image.NRGBA{Pix: pixels, Stride: width * 4, Rect: image.Rect(0, 0, width, height)}
+	if noMipmaps {
+		return []*image.NRGBA{base}
+	}
+	chain, err := ntgpuimage.MipChain(base, ntgpuimage.MipOptions{SRGB: !data, AlphaWeighted: !data})
+	if err != nil {
+		return []*image.NRGBA{base}
+	}
+	out := make([]*image.NRGBA, len(chain))
+	for i, level := range chain {
+		out[i] = level.(*image.NRGBA)
+	}
+	return out
+}
+
+func buildCutoutLevels(levels []*image.NRGBA) []*image.NRGBA {
+	if len(levels) <= 1 {
+		return levels
+	}
+	base := levels[0]
+	opaque := true
+	for i := 3; i < len(base.Pix); i += 4 {
+		if base.Pix[i] != 255 {
+			opaque = false
+			break
+		}
+	}
+	if opaque {
+		return levels
+	}
+	out := make([]*image.NRGBA, len(levels))
+	out[0] = base
+	want := bilinearAlphaShares(base)
+	for i := 1; i < len(levels); i++ {
+		out[i] = rankMatchAlpha(levels[i], want)
+	}
+	return out
+}
+
+// levels is the texture's mip chain for software sampling: level 0, then each
+// half the size down to 1×1, averaged in linear light by ntgpuimage.MipChain
+// (or level 0 alone when NoMipmaps is set).
 func (t *Texture) levels() []*image.NRGBA {
-	t.mipOnce.Do(func() {
-		base := &image.NRGBA{Pix: t.pixels, Stride: t.width * 4, Rect: image.Rect(0, 0, t.width, t.height)}
-		t.mips = []*image.NRGBA{base}
-		chain, err := ntgpuimage.MipChain(base, ntgpuimage.MipOptions{SRGB: !t.data, AlphaWeighted: !t.data})
-		if err != nil {
-			return
-		}
-		t.mips = make([]*image.NRGBA, len(chain))
-		for i, level := range chain {
-			t.mips[i] = level.(*image.NRGBA)
-		}
-	})
+	t.cpuMu.RLock()
+	if m := t.mips; len(m) > 0 {
+		t.cpuMu.RUnlock()
+		return m
+	}
+	t.cpuMu.RUnlock()
+
+	t.cpuMu.Lock()
+	defer t.cpuMu.Unlock()
+	if len(t.mips) == 0 {
+		t.mips = buildTextureLevels(t.pixels, t.width, t.height, t.data, t.noMipmaps)
+	}
 	return t.mips
+}
+
+// uploadLevels returns the mip chain needed to upload t to a GPU without
+// caching transient mip chains on t when software rendering has not requested
+// them, so kept textures hold only their level-0 pixels in CPU memory.
+func (t *Texture) uploadLevels(cutout, fullSize bool) ([]*image.NRGBA, error) {
+	t.cpuMu.RLock()
+	defer t.cpuMu.RUnlock()
+	if t.cpuReleased.Load() || len(t.pixels) < t.width*t.height*4 {
+		return nil, ErrCPUReleased
+	}
+	if fullSize || t.noMipmaps {
+		return []*image.NRGBA{{Pix: t.pixels, Stride: t.width * 4, Rect: image.Rect(0, 0, t.width, t.height)}}, nil
+	}
+	if cutout && len(t.cutMips) > 0 {
+		return t.cutMips, nil
+	}
+	if !cutout && len(t.mips) > 0 {
+		return t.mips, nil
+	}
+	levels := buildTextureLevels(t.pixels, t.width, t.height, t.data, false)
+	if cutout {
+		levels = buildCutoutLevels(levels)
+	}
+	return levels, nil
 }
 
 // cutoutLevels is the chain cutout materials sample: the levels of levels(),
@@ -87,27 +184,21 @@ func (t *Texture) levels() []*image.NRGBA {
 // over the whole texture, not region by region. An opaque texture shares
 // the ordinary chain, whose alpha it would leave as it is.
 func (t *Texture) cutoutLevels() []*image.NRGBA {
-	t.cutOnce.Do(func() {
-		levels := t.levels()
-		base := levels[0]
-		opaque := true
-		for i := 3; i < len(base.Pix); i += 4 {
-			if base.Pix[i] != 255 {
-				opaque = false
-				break
-			}
+	t.cpuMu.RLock()
+	if cm := t.cutMips; len(cm) > 0 {
+		t.cpuMu.RUnlock()
+		return cm
+	}
+	t.cpuMu.RUnlock()
+
+	t.cpuMu.Lock()
+	defer t.cpuMu.Unlock()
+	if len(t.cutMips) == 0 {
+		if len(t.mips) == 0 {
+			t.mips = buildTextureLevels(t.pixels, t.width, t.height, t.data, t.noMipmaps)
 		}
-		if opaque {
-			t.cutMips = levels
-			return
-		}
-		t.cutMips = make([]*image.NRGBA, len(levels))
-		t.cutMips[0] = base
-		want := bilinearAlphaShares(base)
-		for i := 1; i < len(levels); i++ {
-			t.cutMips[i] = rankMatchAlpha(levels[i], want)
-		}
-	})
+		t.cutMips = buildCutoutLevels(t.mips)
+	}
 	return t.cutMips
 }
 
@@ -418,6 +509,77 @@ func straightAlpha(r, g, b, a uint32) color.NRGBA {
 	return color.NRGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), uint8(a >> 8)}
 }
 
+func copyImagePixels(dst []byte, w, h int, src image.Image, forceOpaqueAlpha bool) error {
+	b := src.Bounds()
+	var pixels []byte
+	var stride, offset int
+	switch img := src.(type) {
+	case *image.NRGBA:
+		if img == nil {
+			return fmt.Errorf("nt3d: nil texture image")
+		}
+		pixels, stride, offset = img.Pix, img.Stride, img.PixOffset(b.Min.X, b.Min.Y)
+	case *image.RGBA:
+		if img == nil {
+			return fmt.Errorf("nt3d: nil texture image")
+		}
+		if img.Opaque() {
+			pixels, stride, offset = img.Pix, img.Stride, img.PixOffset(b.Min.X, b.Min.Y)
+		}
+	}
+	if pixels != nil {
+		for y := 0; y < h; y++ {
+			copy(dst[y*w*4:(y+1)*w*4], pixels[offset+y*stride:offset+y*stride+w*4])
+		}
+		if forceOpaqueAlpha {
+			for i := 3; i < len(dst); i += 4 {
+				dst[i] = 255
+			}
+		}
+		return nil
+	}
+	var at func(x, y int) (r, g, b, a uint32)
+	switch img := src.(type) {
+	case *image.YCbCr:
+		if img == nil {
+			return fmt.Errorf("nt3d: nil texture image")
+		}
+		at = func(x, y int) (r, g, b, a uint32) { return img.YCbCrAt(x, y).RGBA() }
+	case *image.NYCbCrA:
+		if img == nil {
+			return fmt.Errorf("nt3d: nil texture image")
+		}
+		at = func(x, y int) (r, g, b, a uint32) { return img.NYCbCrAAt(x, y).RGBA() }
+	case *image.RGBA:
+		at = func(x, y int) (r, g, b, a uint32) { return img.RGBAAt(x, y).RGBA() }
+	case *image.Gray:
+		if img == nil {
+			return fmt.Errorf("nt3d: nil texture image")
+		}
+		at = func(x, y int) (r, g, b, a uint32) { return img.GrayAt(x, y).RGBA() }
+	default:
+		if reflect.ValueOf(src).Kind() == reflect.Ptr && reflect.ValueOf(src).IsNil() {
+			return fmt.Errorf("nt3d: nil texture image")
+		}
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			var c color.NRGBA
+			if at != nil {
+				c = straightAlpha(at(b.Min.X+x, b.Min.Y+y))
+			} else {
+				c = color.NRGBAModel.Convert(src.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
+			}
+			if forceOpaqueAlpha {
+				c.A = 255
+			}
+			i := (y*w + x) * 4
+			dst[i], dst[i+1], dst[i+2], dst[i+3] = c.R, c.G, c.B, c.A
+		}
+	}
+	return nil
+}
+
 // NewTexture snapshots src, including images with nonzero bounds, of at most
 // MaxTextureSide pixels per side. Channels are sRGB-encoded, as images are; textures
 // are filtered in linear light, and mipmapped, so surfaces seen far off or
@@ -425,6 +587,15 @@ func straightAlpha(r, g, b, a uint32) color.NRGBA {
 // Cutout and Transparent materials; others draw every texel opaque. Cutouts
 // sample mipmaps of their own, whose alpha keeps their coverage.
 func NewTexture(src image.Image) (*Texture, error) {
+	return NewTextureWithOptions(src, TextureOptions{})
+}
+
+// NewTextureWithOptions snapshots src with the mipmap and CPU-retention options
+// in opts; see NewTexture and TextureOptions.
+func NewTextureWithOptions(src image.Image, opts TextureOptions) (*Texture, error) {
+	if opts.NoMipmaps && opts.GPUMipmaps {
+		return nil, fmt.Errorf("nt3d: TextureOptions cannot set both NoMipmaps and GPUMipmaps")
+	}
 	if src == nil || (reflect.ValueOf(src).Kind() == reflect.Ptr && reflect.ValueOf(src).IsNil()) {
 		return nil, fmt.Errorf("nt3d: nil texture image")
 	}
@@ -433,59 +604,96 @@ func NewTexture(src image.Image) (*Texture, error) {
 	if w <= 0 || h <= 0 || w > MaxTextureSide || h > MaxTextureSide {
 		return nil, fmt.Errorf("nt3d: texture dimensions must be 1..%d", MaxTextureSide)
 	}
-	t := &Texture{width: w, height: h, pixels: make([]byte, w*h*4)}
-	// NRGBA is already straight-alpha. Opaque RGBA has identical channel
-	// representation. Copy only visible rows to preserve subimage bounds and
-	// stride, and keep the texture independent of subsequent source mutations.
-	var pixels []byte
-	var stride, offset int
-	switch img := src.(type) {
-	case *image.NRGBA:
-		pixels, stride, offset = img.Pix, img.Stride, img.PixOffset(b.Min.X, b.Min.Y)
-	case *image.RGBA:
-		if img.Opaque() {
-			pixels, stride, offset = img.Pix, img.Stride, img.PixOffset(b.Min.X, b.Min.Y)
-		}
+	t := &Texture{
+		width:      w,
+		height:     h,
+		pixels:     make([]byte, w*h*4),
+		noMipmaps:  opts.NoMipmaps,
+		gpuMipmaps: opts.GPUMipmaps,
 	}
-	if pixels != nil {
-		for y := 0; y < h; y++ {
-			copy(t.pixels[y*w*4:(y+1)*w*4], pixels[offset+y*stride:offset+y*stride+w*4])
-		}
-		return t, nil
+	if opts.KeepCPU {
+		t.keepCPU.Store(true)
 	}
-	// Every other kind is converted a pixel at a time. The kinds decoders
-	// hand back are read through their own accessors, which return values:
-	// At returns an interface, and boxing a color for each pixel would cost
-	// an allocation or two apiece.
-	var at func(x, y int) (r, g, b, a uint32)
-	switch img := src.(type) {
-	case *image.YCbCr:
-		at = func(x, y int) (r, g, b, a uint32) { return img.YCbCrAt(x, y).RGBA() }
-	case *image.NYCbCrA:
-		at = func(x, y int) (r, g, b, a uint32) { return img.NYCbCrAAt(x, y).RGBA() }
-	case *image.RGBA:
-		at = func(x, y int) (r, g, b, a uint32) { return img.RGBAAt(x, y).RGBA() }
-	case *image.Gray:
-		at = func(x, y int) (r, g, b, a uint32) { return img.GrayAt(x, y).RGBA() }
-	}
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			var c color.NRGBA
-			if at != nil {
-				c = straightAlpha(at(b.Min.X+x, b.Min.Y+y))
-			} else {
-				// Any other image: its colors may already be straight alpha,
-				// which the model passes through untouched.
-				c = color.NRGBAModel.Convert(src.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
-			}
-			i := (y*w + x) * 4
-			t.pixels[i], t.pixels[i+1], t.pixels[i+2], t.pixels[i+3] = c.R, c.G, c.B, c.A
-		}
+	if err := copyImagePixels(t.pixels, w, h, src, false); err != nil {
+		return nil, err
 	}
 	return t, nil
 }
+
+// Update overwrites t's CPU pixels in place from src (which must have the same
+// Bounds dimensions as t) without allocating a new pixel buffer, and marks t
+// for in-place GPU Queue.WriteTexture re-upload on the next Encode or Upload
+// without reallocating GPU textures or material bind groups.
+//
+// Cost: copying width*height*4 bytes into t's existing slice (0 heap
+// allocations for *image.NRGBA or opaque *image.RGBA), plus Queue.WriteTexture
+// on the next frame (level 0 alone when NoMipmaps or Material.FullSize is set,
+// GPU downsample passes when GPUMipmaps is set, or transient CPU mip generation
+// otherwise). Call Update between frames rather than while a Frame referencing
+// t is being rendered in software. Procedural shader textures, external
+// textures, HDR lightmaps, and CPU-released textures cannot be updated in place.
+func (t *Texture) Update(src image.Image) error {
+	if t == nil {
+		return fmt.Errorf("nt3d: nil texture")
+	}
+	if t.hdrSource || t.shader != "" || t.external.Load() != nil {
+		return fmt.Errorf("nt3d: Update requires an image texture, not a procedural, external, or HDR texture")
+	}
+	if src == nil {
+		return fmt.Errorf("nt3d: nil texture image")
+	}
+	switch img := src.(type) {
+	case *image.NRGBA:
+		if img == nil {
+			return fmt.Errorf("nt3d: nil texture image")
+		}
+	case *image.RGBA:
+		if img == nil {
+			return fmt.Errorf("nt3d: nil texture image")
+		}
+	default:
+		if reflect.ValueOf(src).Kind() == reflect.Ptr && reflect.ValueOf(src).IsNil() {
+			return fmt.Errorf("nt3d: nil texture image")
+		}
+	}
+	b := src.Bounds()
+	if b.Dx() != t.width || b.Dy() != t.height {
+		return fmt.Errorf("nt3d: texture Update size %dx%d does not match %dx%d", b.Dx(), b.Dy(), t.width, t.height)
+	}
+	t.cpuMu.Lock()
+	defer t.cpuMu.Unlock()
+	if t.cpuReleased.Load() || len(t.pixels) != t.width*t.height*4 {
+		return ErrCPUReleased
+	}
+	if err := copyImagePixels(t.pixels, t.width, t.height, src, t.data); err != nil {
+		return err
+	}
+	t.mips = nil
+	t.cutMips = nil
+	t.revision.Add(1)
+	return nil
+}
+
+// HasCPU reports whether t currently holds its CPU pixel copy (false for nil
+// textures or after a GPUSession with SetReleaseCPU(true) has released it).
+func (t *Texture) HasCPU() bool {
+	if t == nil || t.cpuReleased.Load() {
+		return false
+	}
+	t.cpuMu.RLock()
+	ok := (t.width > 0 && t.height > 0 && len(t.pixels) == t.width*t.height*4) || len(t.hdr) > 0
+	t.cpuMu.RUnlock()
+	return ok
+}
+
 func (t *Texture) hasCPUPixels() bool {
-	return t != nil && t.width > 0 && t.height > 0 && len(t.pixels) == t.width*t.height*4
+	if t == nil || t.cpuReleased.Load() {
+		return false
+	}
+	t.cpuMu.RLock()
+	ok := t.width > 0 && t.height > 0 && len(t.pixels) == t.width*t.height*4
+	t.cpuMu.RUnlock()
+	return ok
 }
 
 func (t *Texture) valid() bool {
@@ -500,12 +708,21 @@ func (t *Texture) sample(uv UV) color.NRGBA { return t.sampleWrap(uv, false) }
 // sampleWrap samples clamped, or repeating, as the GPU's sampleMap does:
 // wrapping the four texels it blends, so tiles meet without a seam.
 func (t *Texture) sampleWrap(uv UV, repeat bool) color.NRGBA {
+	t.cpuMu.RLock()
+	defer t.cpuMu.RUnlock()
+	if len(t.pixels) < t.width*t.height*4 {
+		return color.NRGBA{}
+	}
+	return sampleWrapPixels(t.pixels, t.width, t.height, uv, repeat)
+}
+
+func sampleWrapPixels(pixels []byte, width, height int, uv UV, repeat bool) color.NRGBA {
 	u, v := float64(uv.U), float64(uv.V)
 	if !repeat {
 		u, v = max(0, min(1, u)), max(0, min(1, v))
 	}
-	x := u*float64(t.width) - .5
-	y := v*float64(t.height) - .5
+	x := u*float64(width) - .5
+	y := v*float64(height) - .5
 	x0, y0 := int(math.Floor(x)), int(math.Floor(y))
 	fx, fy := x-float64(x0), y-float64(y0)
 	at := func(i, n int) int {
@@ -515,7 +732,7 @@ func (t *Texture) sampleWrap(uv UV, repeat bool) color.NRGBA {
 		return max(0, min(n-1, i))
 	}
 	pixel := func(x, y, c int) float64 {
-		return float64(t.pixels[(at(y, t.height)*t.width+at(x, t.width))*4+c])
+		return float64(pixels[(at(y, height)*width+at(x, width))*4+c])
 	}
 	var c [4]uint8
 	for i := range c {
@@ -541,9 +758,14 @@ func (t *Texture) At(x, y int) color.Color {
 }
 
 // NRGBAAt returns the unpremultiplied straight-alpha texel at (x, y), or
-// transparent black when t is nil or (x, y) lies outside Bounds.
+// transparent black when t is nil, CPU-released, or (x, y) lies outside Bounds.
 func (t *Texture) NRGBAAt(x, y int) color.NRGBA {
-	if !t.hasCPUPixels() || x < 0 || y < 0 || x >= t.width || y >= t.height {
+	if t == nil || x < 0 || y < 0 || x >= t.width || y >= t.height || t.cpuReleased.Load() {
+		return color.NRGBA{}
+	}
+	t.cpuMu.RLock()
+	defer t.cpuMu.RUnlock()
+	if len(t.pixels) < t.width*t.height*4 {
 		return color.NRGBA{}
 	}
 	i := (y*t.width + x) * 4
@@ -552,9 +774,9 @@ func (t *Texture) NRGBAAt(x, y int) color.NRGBA {
 
 // Sample performs bilinear straight-alpha sampling at uv, clamping to [0, 1]
 // or wrapping across tile edges when repeat is true, matching GPU sampling.
-// Nil textures and non-finite coordinates return transparent black.
+// Nil, CPU-released, and non-finite coordinates return transparent black.
 func (t *Texture) Sample(uv UV, repeat bool) color.NRGBA {
-	if !t.hasCPUPixels() || !validFloat(uv.U, uv.V) {
+	if t == nil || !validFloat(uv.U, uv.V) || t.cpuReleased.Load() {
 		return color.NRGBA{}
 	}
 	return t.sampleWrap(uv, repeat)

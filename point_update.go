@@ -48,10 +48,11 @@ func (c shCertificate) certifies(g *Geometry) bool {
 // or rebuilt for the new ones (nt3dclod's Set.Refit or Set.Rebuild).
 func (s *Scene) SetNodePoints(id NodeID, points []Point, bounds nt3dmath.AABB) error {
 	n := s.nodes[id]
-	if n != nil && n.geometry != nil && n.geometry.cpuReleased() {
-		return cpuReleasedNodeError(id, n.Name)
+	if n == nil || n.geometry == nil {
+		return fmt.Errorf("nt3d: SetNodePoints requires an existing geometry with the same point count")
 	}
-	if n == nil || n.geometry == nil || len(points) != len(n.geometry.Points) {
+	oldCount := n.geometry.pointCount(&n.geometry.Geometry)
+	if len(points) != oldCount {
 		return fmt.Errorf("nt3d: SetNodePoints requires an existing geometry with the same point count")
 	}
 	return s.UpdateNodePoints(id, 0, points, bounds)
@@ -68,11 +69,16 @@ func (s *Scene) UpdateNodePoints(id NodeID, first int, points []Point, bounds nt
 	if id == Root || n == nil || n.geometry == nil || n.shared != nil || n.deformation != nil || len(n.lod) > 0 {
 		return fmt.Errorf("nt3d: invalid point update node %d", id)
 	}
-	if n.geometry.cpuReleased() {
-		return cpuReleasedNodeError(id, n.Name)
-	}
 	old := n.geometry
-	if first < 0 || first > len(old.Points) || len(points) > len(old.Points)-first {
+	oldCount := old.pointCount(&old.Geometry)
+	if old.cpuReleased() {
+		// Full point replacement needs no prior CPU point positions when the node
+		// holds only points; partial sub-range updates need the released points.
+		if first != 0 || len(points) != oldCount || oldCount == 0 || old.cpu.nVertices != 0 || old.cpu.nBoxes != 0 || old.cpu.nLines != 0 || old.cpu.nArrows != 0 {
+			return cpuReleasedNodeError(id, n.Name)
+		}
+	}
+	if first < 0 || first > oldCount || len(points) > oldCount-first {
 		return fmt.Errorf("nt3d: point update range out of bounds")
 	}
 	if !bounds.IsValid() || !finiteVec(bounds.Min) || !finiteVec(bounds.Max) || bounds.Min.X > bounds.Max.X || bounds.Min.Y > bounds.Max.Y || bounds.Min.Z > bounds.Max.Z {
@@ -88,7 +94,7 @@ func (s *Scene) UpdateNodePoints(id NodeID, first int, points []Point, bounds nt
 	}
 	g := *old
 	g.Clusters, g.stored = nil, nil
-	if first == 0 && len(points) == len(old.Points) {
+	if first == 0 && len(points) == oldCount {
 		g.Points = slices.Clone(points)
 	} else {
 		g.Points = slices.Clone(old.Points)
@@ -106,6 +112,8 @@ func (s *Scene) UpdateNodePoints(id NodeID, first int, points []Point, bounds nt
 	}
 	g.pointUpdate = &pointUpdate{s.stateRevision, previous, first, first + len(points), g.Points, g.PointStyle, newSHCertificate(&g.Geometry)}
 	g.Bounds = bounds
+	unregisterSceneGeometry(old)
+	g.cpu, g.cpuSlot, g.cpuShared = nil, -1, false
 	newCPUGeometryStore(&g)
 	n.geometry, n.pickIndex = &g, nil
 	return nil

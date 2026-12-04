@@ -93,17 +93,24 @@ type Scene struct {
 	originCount                              int
 	lightCount                               int
 	deformationCount                         int
+	geometryCount                            int
 	// drawOrdered counts the nodes with a DrawOrder of their own, and
 	// drawSequence caches the order they put the scene's nodes in (sequence).
 	drawOrdered  int
 	drawSequence []NodeID
 	// visibleSeq caches visible geometry nodes in draw order, built by walking
 	// only visible subtrees from Root so hidden subtrees cost one check.
-	visibleSeq      []*sceneNode
-	visibleSeqValid bool
-	visitStack      []visibleVisit
-	placedScratch   []visiblePlaced
-	dirtyStack      []NodeID
+	visibleSeq       []*sceneNode
+	visibleSeqValid  bool
+	visitStack       []visibleVisit
+	placedScratch    []visiblePlaced
+	dirtyStack       []NodeID
+	lightVisitStack  []NodeID
+	frameLights      []Light
+	frameLightsOrig  [3]float64
+	frameLightsOK    bool
+	frameSceneLights []Light
+	frameProbes      []ReflectionProbe
 }
 
 // NewScene returns an empty scene containing a visible Root node.
@@ -137,6 +144,11 @@ func (s *Scene) changed(mesh, texture bool) {
 
 // Revision changes for every scene mutation, including transforms and visibility.
 func (s *Scene) Revision() uint64 { return s.stateRevision }
+
+// GeometryCount returns the total number of geometry-bearing nodes currently in
+// the scene (set via SetGeometry, SetNodeGeometry, SetShared, SetNodeShared, or
+// SetLOD), in O(1) time without traversing the scene graph.
+func (s *Scene) GeometryCount() int { return s.geometryCount }
 
 // Find returns the ID of the node with the given unique name, if present.
 func (s *Scene) Find(name string) (NodeID, bool) { id, ok := s.names[name]; return id, ok }
@@ -517,12 +529,14 @@ func (s *Scene) SetNodeGeometry(id NodeID, g Geometry) error {
 		return err
 	}
 	wasNil := n.geometry == nil
+	unregisterNodeGeometries(n)
 	if n.deformation != nil {
 		s.deformationCount--
 	}
 	n.deformation, n.lod, n.lodBounds, n.lodRefBounds, n.lodRefNode, n.lodDispPad, n.lodEpoch, n.lodTier = nil, nil, nt3dmath.AABB{}, nt3dmath.AABB{}, 0, 0, 0, 0
 	n.geometry, n.shared, n.pickIndex = stored, nil, nil
 	if wasNil {
+		s.geometryCount++
 		s.visibleSeqValid = false
 	}
 	s.changed(true, true)
@@ -559,6 +573,7 @@ type SharedGeometry struct {
 	geometry sceneGeometry
 	id       uint64
 	pick     *bvhSlot // Built for picking on demand.
+	cleanup  *sharedCleanupState
 }
 
 // NewSharedGeometry checks and copies a triangle mesh for nodes to share.
@@ -573,8 +588,12 @@ func NewSharedGeometry(in Geometry) (*SharedGeometry, error) {
 	g.Bounds, g.restBounds = geometryBoundsPair(g.Geometry)
 	generateTangentsOnUpload(&g.Geometry)
 	g.meshCert = newMeshCertificate(&g.Geometry, hasDuplicatePositions(g.Vertices))
-	sg := &SharedGeometry{geometry: g, id: nextRevision.Add(1)}
-	newCPUGeometryStore(&sg.geometry)
+	id := nextRevision.Add(1)
+	cleanup := &sharedCleanupState{id: id}
+	sg := &SharedGeometry{geometry: g, id: id, cleanup: cleanup}
+	store := newSharedCPUGeometryStore(&sg.geometry)
+	store.sharedCleanup = cleanup
+	registerCleanup(sg, runSharedGeometryCleanup, cleanup)
 	return sg, nil
 }
 
@@ -610,12 +629,14 @@ func (s *Scene) SetNodeShared(id NodeID, sg *SharedGeometry) error {
 		return errors.New("nt3d: nil shared geometry")
 	}
 	wasNil := n.geometry == nil
+	unregisterNodeGeometries(n)
 	if n.deformation != nil {
 		s.deformationCount--
 	}
 	n.deformation, n.lod, n.lodBounds, n.lodRefBounds, n.lodRefNode, n.lodDispPad, n.lodEpoch, n.lodTier = nil, nil, nt3dmath.AABB{}, nt3dmath.AABB{}, 0, 0, 0, 0
 	n.geometry, n.shared, n.pickIndex = &sg.geometry, sg, nil
 	if wasNil {
+		s.geometryCount++
 		s.visibleSeqValid = false
 	}
 	s.changed(true, true)
@@ -685,6 +706,10 @@ func (s *Scene) Remove(id NodeID) error {
 		at := queue[len(queue)-1]
 		queue = queue[:len(queue)-1]
 		node := s.nodes[at]
+		if node.geometry != nil {
+			s.geometryCount--
+		}
+		unregisterNodeGeometries(node)
 		if node.origin != ([3]float64{}) {
 			s.originCount--
 		}

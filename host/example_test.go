@@ -138,3 +138,39 @@ func ExampleAvailableMemory() {
 		_ = avail
 	}
 }
+
+// FailBanner logs the full underlying error for diagnostics while showing a
+// concise message on the user-facing banner, Deactivated/Activated track
+// foreground focus resignation for privacy covers, and Frame.SkipPresent skips
+// submitting an idle tick.
+func ExampleHost_FailBanner() {
+	var (
+		host         *nt3dhost.Host
+		privacyCover bool
+		idle         bool
+	)
+	_ = nt3dhost.Run(nt3dhost.App{
+		Setup: func(h *nt3dhost.Host) error {
+			host = h
+			return nil
+		},
+		Event: func(e nt3dhost.Event) {
+			switch e.Type {
+			case nt3dhost.Deactivated:
+				privacyCover = true
+				idle = false
+			case nt3dhost.Activated:
+				privacyCover = false
+				idle = false
+			}
+		},
+		Frame: func(f *nt3dhost.Frame) error {
+			if idle && !privacyCover {
+				f.SkipPresent()
+				return nil
+			}
+			_ = host
+			return nil
+		},
+	}, nt3dhost.Options{Title: "privacy-and-idle"})
+}

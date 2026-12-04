@@ -72,6 +72,7 @@ func BuildWaveTiles(d WaveGrid) ([]*WaveTile, error) {
 					g.NormalUV[at] = nt3d.UV{U: float32(px / float64(d.NormalTileSize)), V: float32(-py / float64(d.NormalTileSize))}
 				}
 			}
+			g.KeepCPU = true
 			tile.Geometry = g
 			if err = tile.Update(&WaveSurface{}, 0); err != nil {
 				return nil, err

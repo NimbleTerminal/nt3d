@@ -618,3 +618,69 @@ func ExampleScene_UploadFrame() {
 	fmt.Println("upload items:", len(upload.Draws), upload.Draws[0].Name, upload.Draws[1].Name)
 	// Output: upload items: 2 block-a block-b
 }
+
+// UploadFrameWith reuses an UploadScratch across streaming updates and can
+// restrict LOD staging to only the tiers visited by given camera poses.
+func ExampleScene_UploadFrameWith() {
+	scene := nt3d.NewScene()
+	near := ball(color.RGBA{R: 200, G: 200, B: 210, A: 255})
+	far, _ := nt3d.BuildSphere(nt3d.Sphere{Radius: .7, Segments: 8, Rings: 6, Color: color.RGBA{R: 200, G: 200, B: 210, A: 255}})
+	tower, _ := scene.Add(nt3d.Root, "tower")
+	_ = scene.SetLOD(tower, []nt3d.LODLevel{
+		{MaxDistance: 40, Geometry: near},
+		{MaxDistance: 200, Geometry: far},
+	})
+
+	var scratch nt3d.UploadScratch
+	upload, err := scene.UploadFrameWith(&scratch, nt3d.UploadOptions{
+		Roots:   []nt3d.NodeID{tower},
+		Cameras: []nt3d.Camera{nt3d.DefaultCamera()},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("geometries:", scene.GeometryCount(), "staged draws:", len(upload.Draws), "held CPU > 0:", scene.HeldCPUBytes() > 0)
+	// Output: geometries: 1 staged draws: 1 held CPU > 0: true
+}
+
+// NewTextureWithOptions configures mipmaps and CPU retention at creation, and
+// Texture.Update replaces pixels in place without recreating materials or GPU
+// bind groups.
+func ExampleTexture_Update() {
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 255, A: 255})
+	tex, err := nt3d.NewTextureWithOptions(img, nt3d.TextureOptions{NoMipmaps: true})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	next := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	next.SetNRGBA(0, 0, color.NRGBA{G: 255, A: 255})
+	if err := tex.Update(next); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("has CPU:", tex.HasCPU(), "top-left:", rgba(tex, 0, 0))
+	// Output: has CPU: true top-left: {0 255 0 255}
+}
+
+// Frame.StatsInto reuses a StatsScratch to report drawn instances, batches, and
+// triangles without per-frame allocations, while Frame.Omitted reports how many
+// scene geometry nodes FrameInto skipped as hidden or frustum-culled.
+func ExampleFrame_StatsInto() {
+	scene := nt3d.NewScene()
+	_, _ = scene.SetGeometry("visible", ball(color.RGBA{R: 220, G: 90, B: 50, A: 255}))
+	off, _ := scene.SetGeometry("culled", ball(color.RGBA{R: 90, G: 140, B: 220, A: 255}))
+	_ = scene.SetTransform(off, nt3dmath.Translation(nt3dmath.Vec3{X: 500}))
+	hid, _ := scene.SetGeometry("hidden", ball(color.RGBA{R: 80, G: 200, B: 100, A: 255}))
+	_ = scene.SetVisible(hid, false)
+
+	frame, err := scene.FrameInto(nil, nt3d.DefaultCamera(), 64, 64, nt3d.FrameOptions{SkipHidden: true, SkipCulled: true})
+	if err != nil {
+		log.Fatal(err)
+	}
+	var statsScratch nt3d.StatsScratch
+	stats := frame.StatsInto(&statsScratch)
+	hidden, culled := frame.Omitted()
+	fmt.Println("scene:", scene.GeometryCount(), "drawn:", stats.DrawnInstances, "hidden:", hidden, "culled:", culled)
+	// Output: scene: 3 drawn: 1 hidden: 1 culled: 1
+}

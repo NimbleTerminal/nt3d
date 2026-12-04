@@ -16,6 +16,8 @@ const (
 	iosEvKey
 	iosEvHidden
 	iosEvShown
+	iosEvDeactivated
+	iosEvActivated
 	iosEvLost
 	iosEvGPUError
 )
@@ -144,6 +146,38 @@ func (b *iosBridgeState) lifecycle(hidden bool, timestampSeconds float64) {
 		return
 	}
 	b.events = append(b.events, iosEvent{kind: iosEvShown})
+	b.cond.Broadcast()
+}
+
+func (b *iosBridgeState) setActive(active bool, timestampSeconds float64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.hostReady {
+		return
+	}
+	if !active {
+		for b.framePending && b.hostReady {
+			b.cond.Wait()
+		}
+		if !b.hostReady {
+			return
+		}
+		b.events = append(b.events, iosEvent{
+			kind: iosEvDeactivated,
+			at:   iosSeconds(timestampSeconds),
+		})
+		if !b.backgrounded {
+			b.framePending = true
+			b.lastFrameDrew = false
+			b.frameAt = iosSeconds(timestampSeconds)
+		}
+		b.cond.Broadcast()
+		for b.framePending && b.hostReady {
+			b.cond.Wait()
+		}
+		return
+	}
+	b.events = append(b.events, iosEvent{kind: iosEvActivated})
 	b.cond.Broadcast()
 }
 

@@ -182,7 +182,7 @@ func (g *gpuRenderer) encodeResolve(dev *wgpu.Device, encoder *wgpu.CommandEncod
 		}
 		have.bind, have.buffers = bind, want
 	}
-	pass, err := encoder.BeginComputePass(&wgpu.ComputePassDescriptor{Label: "splat resolve"})
+	pass, err := s.timer.beginComputePass(encoder, &wgpu.ComputePassDescriptor{Label: "splat resolve"}, gpuStageCompute)
 	if err != nil {
 		return err
 	}

@@ -86,6 +86,25 @@ type Frame struct {
 	// Encoder is the frame's command encoder: the app's own passes and its
 	// renderer's go into it, in the order recorded.
 	Encoder *wgpu.CommandEncoder
+
+	skipPresent bool
+}
+
+// SkipPresent discards whatever was recorded into f.Encoder for this tick
+// without submitting GPU work or stopping the host. On iOS and iPadOS it also
+// discards the CAMetalLayer drawable without presenting, leaving the previous
+// frame on screen; in a browser or native desktop window the swapchain texture
+// has already been acquired before Frame is called and is still presented by
+// the platform.
+func (f *Frame) SkipPresent() {
+	if f != nil {
+		f.skipPresent = true
+	}
+}
+
+// SkippedPresent reports whether SkipPresent was called on f.
+func (f *Frame) SkippedPresent() bool {
+	return f != nil && f.skipPresent
 }
 
 // Insets are the parts of the display's edges something else covers (a
@@ -118,6 +137,15 @@ const (
 	// The host stops and Run returns the event's Err, which is
 	// ErrDeviceLost: to carry on, release what was made and run again.
 	DeviceLost
+	// Deactivated: the scene resigned active foreground focus (such as
+	// UIScene.willDeactivateNotification when the app switcher, Control Center,
+	// or a system overlay appears on iOS/iPadOS, or window blur in a browser)
+	// while remaining visible. Active touches are canceled, and frames keep
+	// drawing until Hidden arrives so an app that shows a privacy cover on
+	// Deactivated presents it before the OS captures its app-switcher snapshot.
+	Deactivated
+	// Activated: the scene regained active foreground focus after Deactivated.
+	Activated
 )
 
 // Event is a change in the host.

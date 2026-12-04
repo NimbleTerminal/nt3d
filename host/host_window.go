@@ -38,10 +38,12 @@ type platform struct {
 // host's, which the host scales up to the surface, filtered, in the same
 // frame.
 //
-// Two things differ from a page. The device is the window library's, with
-// WebGPU's default limits. And the library submits a frame after its draw
+// Three things differ from a page or iOS. The device is the window library's,
+// with WebGPU's default limits. The library submits a frame after its draw
 // returns without saying so, so App.Submitted is called as the next frame
-// begins.
+// begins. And the swapchain view is acquired before App.Frame runs, so
+// Frame.SkipPresent skips submitting the host's scaler pass while the window
+// library still presents the acquired surface.
 func Run(app App, opt Options) error {
 	h := newHost(app, opt)
 	h.started = time.Now()
@@ -77,6 +79,13 @@ func Run(app App, opt Options) error {
 	})
 	events.OnKeyPress(func(k gpucontext.Key, mods gpucontext.Modifiers) { h.key(windowKey(k, mods, true)) })
 	events.OnKeyRelease(func(k gpucontext.Key, mods gpucontext.Modifiers) { h.key(windowKey(k, mods, false)) })
+	h.window.OnFocus(func(focused bool) {
+		if focused {
+			h.activated()
+		} else {
+			h.deactivated(now())
+		}
+	})
 	h.window.OnSuspended(func() { h.hidden(now()) })
 	h.window.OnResumed(h.shown)
 	h.window.OnDeviceLost(func(err error) { h.lost(err.Error()) })
@@ -163,6 +172,12 @@ func (h *Host) draw(dc *gogpu.Context) {
 		fail(err)
 		return
 	}
+	if h.frameArg.skipPresent {
+		if h.done {
+			h.window.Quit()
+		}
+		return
+	}
 	if fewer {
 		if err := h.scaler.draw(encoder, dc.SurfaceView()); err != nil {
 			fail(err)
@@ -179,8 +194,15 @@ func (h *Host) draw(dc *gogpu.Context) {
 // SetTitle names the window.
 func (h *Host) SetTitle(title string) { h.window.SetTitle(title) }
 
-// show puts a failure where the user can read it: a desk has a terminal.
-func (h *Host) show(text string) { showFailure(text) }
+// showBanner puts a failure where the user can read it: a desk has a terminal.
+func (h *Host) showBanner(logText, _ string) { showFailure(logText) }
+
+func (h *Host) simulateDeviceLost(reason string) {
+	h.lost(reason)
+	if h.window != nil {
+		h.window.Quit()
+	}
+}
 
 func showFailure(text string) { log.Print(text) }
 

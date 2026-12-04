@@ -106,6 +106,7 @@ func (s *Scene) SetLOD(id NodeID, levels []LODLevel) error {
 		}
 	}
 	wasNil := n.geometry == nil
+	unregisterNodeGeometries(n)
 	if n.deformation != nil {
 		s.deformationCount--
 	}
@@ -113,6 +114,7 @@ func (s *Scene) SetLOD(id NodeID, levels []LODLevel) error {
 	n.lod, n.lodBounds, n.lodRefBounds, n.lodRefNode, n.lodDispPad, n.lodEpoch, n.lodTier = built, lodBounds, nt3dmath.AABB{}, 0, 0, 0, 0
 	n.geometry, n.shared, n.geometryRevision, n.pickIndex = built[0].geometry, built[0].shared, built[0].geometryRevision, nil
 	if wasNil {
+		s.geometryCount++
 		s.visibleSeqValid = false
 	}
 	s.changed(true, true)
@@ -263,6 +265,31 @@ func hysteresisLower(d, band float32) float32 {
 	}
 	scale := float64(1.0 - float64(band))
 	return float32(float64(d) * scale)
+}
+
+func (n *sceneNode) selectLODIndexStateless(world nt3dmath.Mat4, eye nt3dmath.Vec3, bias float32) (int, bool) {
+	var dist float32
+	refBounds := n.lodBounds
+	if n.lodRefBounds.IsValid() {
+		refBounds = n.lodRefBounds
+		if n.lodDispPad > 0 {
+			p := nt3dmath.Vec3{X: n.lodDispPad, Y: n.lodDispPad, Z: n.lodDispPad}
+			refBounds.Include(n.lodRefBounds.Min.Sub(p))
+			refBounds.Include(n.lodRefBounds.Max.Add(p))
+		}
+	}
+	if box := refBounds.Transformed(world); box.IsValid() {
+		dist = aabbDistance(box, eye)
+	} else {
+		d := world.Point(nt3dmath.Vec3{}).Sub(eye)
+		dist = float32(math.Sqrt(float64(d.X)*float64(d.X) + float64(d.Y)*float64(d.Y) + float64(d.Z)*float64(d.Z)))
+	}
+	for i := range n.lod {
+		if dist <= effectiveLODDistance(n.lod[i].maxDistance, bias) {
+			return i, true
+		}
+	}
+	return len(n.lod), false
 }
 
 // selectLOD chooses the level to draw from eye. An interactive frame holds

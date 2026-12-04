@@ -35,7 +35,7 @@ func TestFrameTimesCountMissedSlots(t *testing.T) {
 	m.Record(48 * ms)
 	record(&m, 99, 16*ms)
 	f := m.Figures()
-	if f.Worst != 48*ms || f.Median != 16*ms || f.Period != 16*ms || f.MissedSlots != 2 {
+	if f.Worst != 48*ms || f.Median != 16*ms || f.Period != 16*ms || f.MissedSlots != 2 || f.Missed != 2 {
 		t.Fatalf("got %+v, want worst 48ms, median and period 16ms, 2 missed slots", f)
 	}
 	if f.P95 != 16*ms {

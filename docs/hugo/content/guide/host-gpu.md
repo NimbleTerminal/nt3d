@@ -152,15 +152,48 @@ err := session.Warm(small, target.Format) // behind a loading screen
 
 `GPUSession.Encode` uploads only drawn geometries and textures, keeping uploaded scene assets resident on the GPU while hidden (`SetVisible(id, false)`) or outside the frustum and releasing them only when `Remove`, `SetNodeGeometry`, `SetNodeShared`, `SetLOD`, `SetNodeTexture`, or `Clear` retires them on the `Scene`.
 
-When an application preloads districts or props hidden and reveals them mid-flight with `SetVisible(id, true)`, stage their GPU buffers, textures, material bind groups, and instance sets ahead of time with `Scene.UploadFrame` and `GPUSession.Upload`—either all at once (`budgetBytes <= 0`) or spread across frames within a byte budget:
+When an application preloads districts or props hidden and reveals them mid-flight with `SetVisible(id, true)`, stage their GPU buffers, textures, material bind groups, and instance sets ahead of time with `Scene.UploadFrame` (or zero-allocation `Scene.UploadFrameInto` / `Scene.UploadFrameWith` reusing an `UploadScratch`) and `GPUSession.Upload`—either all at once (`budgetBytes <= 0`) or spread across frames within a byte budget:
 
 ```go
-upload, err := scene.UploadFrame(nil, preloadRoot)
+var uploadScratch nt3d.UploadScratch
+upload, err := scene.UploadFrameWith(&uploadScratch, nt3d.UploadOptions{
+    Roots:   []nt3d.NodeID{preloadRoot},
+    Cameras: []nt3d.Camera{openingCamera}, // optional: stage only LOD tiers selected along these poses
+})
 // Across frames before SetVisible(preloadRoot, true):
 uploaded, remaining, err := session.Upload(upload, 2<<20) // ~2 MiB/frame
+bytesLeft, itemsLeft, err := session.UploadRemaining(upload)
+stats := session.UploadStats() // UploadBytes, UploadGeometries, UploadTextures, EncodeBytes, ...
 ```
 
-For large GPU-only scenes (especially in WebAssembly where linear memory never shrinks once grown), `session.SetReleaseCPU(true)` opts the session—and any `session.NewView()` views sharing it—into freeing scene-owned CPU vertex/index/attribute slices and texture pixel/mip chains once GPU upload succeeds, reporting cumulative bytes freed via `session.ReleasedCPUBytes()`. Unuploaded nodes keep their CPU data until uploaded; set `Geometry.KeepCPU = true` and `tex.SetKeepCPU(true)` on any node picked on the CPU (`Scene.Pick` / `Scene.TryPick`) or rendered in software. Any later operation that needs released CPU data returns an error wrapping `ErrCPUReleased` naming the node.
+`Upload` stages GPU buffers, textures, and bind groups, whereas render pipelines are compiled lazily on first draw: behind a loading screen, pair `Upload` with `Warm` on a small `16×16` frame carrying the target `Format`, `Look`, and material features so the first visible frame pays neither upload nor pipeline compilation cost. Procedural (`NewProceduralTexture`) and external (`NewExternalTexture`) textures on preloaded nodes are skipped safely during `Upload` and resolved on `Encode`, and an older `UploadFrame` snapshot taken before later `Scene` edits never evicts newer scene assets or re-uploads retired ones. Assets kept outside any `Scene` can also be pinned directly in VRAM with `session.UploadTexture` / `ReleaseTexture` and `session.UploadSharedGeometry` / `ReleaseSharedGeometry`.
+
+#### Dynamic textures and mipmap options
+
+By default, `NewTexture`, `NewNormalMap`, and `NewORMMap` generate CPU mipmaps transiently during GPU upload without retaining the mip pyramid in Go RAM unless a software renderer samples the texture. `NewTextureWithOptions`, `NewNormalMapWithOptions`, and `NewORMMapWithOptions` take `TextureOptions`:
+
+- `NoMipmaps: true` uploads and samples level 0 alone (`1.0×` pixel bytes instead of `1.33×`), ideal for live video frames, HUD panels, or cards never seen edge-on.
+- `GPUMipmaps: true` generates the mip chain on the GPU via render passes during upload and in-place updates instead of building mips on the CPU.
+- `KeepCPU: true` sets `SetKeepCPU(true)` at construction time.
+
+`tex.Update(img)` replaces the pixels of a standard same-dimensions `Texture` in place without recreating materials, `*wgpu.Texture` handles, or bind groups; for `*image.RGBA` and `*image.NRGBA` with `NoMipmaps` or `GPUMipmaps`, `Update` + `Encode` allocates zero heap bytes per frame.
+
+#### Zero-allocation frame telemetry and GPU pass timing
+
+For per-frame HUDs and adaptive quality loops:
+
+- `Scene.GeometryCount()` returns the number of scene nodes carrying geometry or LOD tiers in `O(1)`, and `Frame.Omitted()` returns `(hidden, culled)` counts skipped by `FrameInto` under `FrameOptions{SkipHidden, SkipCulled}`.
+- `Frame.StatsInto(&statsScratch)` and `Frame.SplatSelectionInto(&statsScratch)` compute `FrameStats` and `SplatSelection` reusing a `StatsScratch` with zero per-frame allocations, and `session.LastFrameStats()` returns the `FrameStats` already computed during the most recent `GPUSession.Encode` / `Render` without re-walking `Frame.Draws`.
+- Where the native adapter supports `FeatureTimestampQuery`, `session.HasGPUTiming()` reports `true` and `session.SetGPUTiming(true)` opts into per-category GPU pass timestamps read back asynchronously via `session.GPUTimes()` (`GPUPassTimes`: `Total`, `Upload`, `Shadow`, `Prepass`, `Scene`, `Outline`, `Post`, `Pick`). GPU timing is off by default; on macOS and iOS Metal, active `MTLCounterSampleBuffer` pass timestamps can conflict with Xcode GPU Capture, so leave `SetGPUTiming` off while capturing a Metal frame trace.
+
+#### Releasing CPU copies (`SetReleaseCPU`)
+
+For large GPU-only scenes (especially in WebAssembly where linear memory never shrinks once grown, and on iOS where Go heap and Metal buffers share the per-process dirty-memory budget), `session.SetReleaseCPU(true)` opts the session—and any `session.NewView()` views sharing it—into freeing scene-owned CPU vertex/index/attribute slices and texture pixel/mip chains once GPU upload succeeds, reporting cumulative bytes freed via `session.ReleasedCPUBytes()` and remaining scene-held CPU bytes via `scene.HeldCPUBytes()` (`tex.HasCPU()` for an individual texture).
+
+- Unuploaded nodes keep their CPU data until uploaded; set `Geometry.KeepCPU = true` and `tex.SetKeepCPU(true)` on any node picked on the CPU (`Scene.Pick` / `Scene.TryPick`), deformed from CPU base vertices, or rendered in software (`water.BuildWaveTiles` sets `Geometry.KeepCPU = true` automatically, and flow-map textures retain CPU pixels for software/CPU sampling).
+- After CPU release, full `SetNodePoints` replacements continue to work, and `SetNodeVertices` / `SetNodeVerticesWithTangents` continue to work on nodes that had already initialized incremental mesh updates before release (retaining index/crease topology for normal recomputation).
+- CPU-released `*Texture` and `*SharedGeometry` values removed from a `Scene` stay usable if re-added later while reachable in Go, reclaiming their GPU buffers and textures automatically once garbage-collected (or immediately via `ReleaseTexture` / `ReleaseSharedGeometry`).
+- Any operation that requires released CPU data returns a `*CPUReleasedError` (`Node`, `Name`, `Resource`, `Texture`, `Shared`) unwrapping to `ErrCPUReleased`. Callers that deliberately share already-released assets across an independent session may opt into `session.SetSkipReleasedCPU(true)` (`GPUUploadStats.SkippedReleasedCPU`) to skip unuploadable draws instead of failing `Encode` or `Upload`.
 
 ## Lifetimes
 

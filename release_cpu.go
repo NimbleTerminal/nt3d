@@ -19,36 +19,112 @@ import (
 // device).
 var ErrCPUReleased = errors.New("nt3d: CPU data released after GPU upload")
 
-func cpuReleasedNodeError(id NodeID, name string) error {
-	switch {
-	case name != "" && id != 0:
-		return fmt.Errorf("%w: node %q (%d)", ErrCPUReleased, name, id)
-	case name != "":
-		return fmt.Errorf("%w: node %q", ErrCPUReleased, name)
-	case id != 0:
-		return fmt.Errorf("%w: node %d", ErrCPUReleased, id)
-	default:
-		return fmt.Errorf("%w: manual draw", ErrCPUReleased)
+// CPUReleasedError describes an operation that required CPU geometry or
+// texture data already released after GPU upload by SetReleaseCPU(true).
+// It unwraps to ErrCPUReleased so both errors.Is(err, ErrCPUReleased) and
+// errors.As(err, &target) succeed.
+type CPUReleasedError struct {
+	Node     NodeID
+	Name     string
+	Resource string // "geometry", "texture", or "crease"
+	Texture  *Texture
+	Shared   *SharedGeometry
+}
+
+func (e *CPUReleasedError) Error() string {
+	if e == nil {
+		return ErrCPUReleased.Error()
 	}
+	res := e.Resource
+	if res == "" {
+		res = "geometry"
+	}
+	switch {
+	case e.Name != "" && e.Node != 0:
+		return fmt.Sprintf("%s (%s): node %q (%d)", ErrCPUReleased.Error(), res, e.Name, e.Node)
+	case e.Name != "":
+		return fmt.Sprintf("%s (%s): node %q", ErrCPUReleased.Error(), res, e.Name)
+	case e.Node != 0:
+		return fmt.Sprintf("%s (%s): node %d", ErrCPUReleased.Error(), res, e.Node)
+	default:
+		return fmt.Sprintf("%s (%s): manual draw", ErrCPUReleased.Error(), res)
+	}
+}
+
+func (e *CPUReleasedError) Unwrap() error { return ErrCPUReleased }
+
+func cpuReleasedResourceError(id NodeID, name, resource string, tex *Texture, sg *SharedGeometry) error {
+	return &CPUReleasedError{
+		Node:     id,
+		Name:     name,
+		Resource: resource,
+		Texture:  tex,
+		Shared:   sg,
+	}
+}
+
+func cpuReleasedNodeError(id NodeID, name string) error {
+	return cpuReleasedResourceError(id, name, "geometry", nil, nil)
+}
+
+func cpuReleasedTextureError(id NodeID, name string, tex *Texture) error {
+	return cpuReleasedResourceError(id, name, "texture", tex, nil)
 }
 
 func cpuReleasedDrawError(d *Draw) error {
 	if d == nil {
 		return ErrCPUReleased
 	}
-	return cpuReleasedNodeError(d.Node, d.Name)
+	return cpuReleasedResourceError(d.Node, d.Name, "geometry", nil, nil)
+}
+
+type sharedCleanupState struct {
+	id     uint64
+	mu     sync.Mutex
+	owners []*gpuShared
+}
+
+func runSharedGeometryCleanup(st *sharedCleanupState) {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	owners := st.owners
+	st.owners = nil
+	st.mu.Unlock()
+	for _, sh := range owners {
+		sh.enqueueReleasedGeomCleanup(st.id)
+	}
+}
+
+type releasedTexKey struct {
+	texID            uint64
+	cutout, fullSize bool
+}
+
+type releasedTexCleanup struct {
+	shared *gpuShared
+	texID  uint64
+}
+
+func runReleasedTextureCleanup(c releasedTexCleanup) {
+	if c.shared != nil && c.texID != 0 {
+		c.shared.enqueueReleasedTexCleanup(c.texID)
+	}
 }
 
 // cpuGeometryStore tracks scene-owned CPU geometry slices so a GPUSession with
 // SetReleaseCPU(true) can free their backing arrays after GPU upload while
 // preserving the counts and flags GPU rendering, culling, and stats inspect.
 type cpuGeometryStore struct {
-	mu       sync.Mutex
-	targets  []*sceneGeometry
-	keepCPU  bool
-	released atomic.Bool
-	owner    atomic.Pointer[gpuShared]
-	bytes    int64
+	mu            sync.Mutex
+	targets       []*sceneGeometry
+	keepCPU       bool
+	released      atomic.Bool
+	owner         atomic.Pointer[gpuShared]
+	sharedCleanup *sharedCleanupState
+	bytes         int64
+	retainedBytes atomic.Int64
 
 	nVertices     int
 	nIndices      int
@@ -64,6 +140,17 @@ type cpuGeometryStore struct {
 }
 
 func newCPUGeometryStore(sg *sceneGeometry) *cpuGeometryStore {
+	return initCPUGeometryStore(sg, false)
+}
+
+func newSharedCPUGeometryStore(sg *sceneGeometry) *cpuGeometryStore {
+	return initCPUGeometryStore(sg, true)
+}
+
+func initCPUGeometryStore(sg *sceneGeometry, shared bool) *cpuGeometryStore {
+	if sg.cpu != nil && !sg.cpuShared && sg.cpuSlot >= 0 {
+		unregisterSceneGeometry(sg)
+	}
 	g := &sg.Geometry
 	var maxArrow float32
 	for _, a := range g.Arrows {
@@ -79,8 +166,16 @@ func newCPUGeometryStore(sg *sceneGeometry) *cpuGeometryStore {
 		int64(len(g.Boxes))*int64(unsafe.Sizeof(Box{})) +
 		int64(len(g.Lines))*int64(unsafe.Sizeof(Vertex{})) +
 		int64(len(g.Arrows))*int64(unsafe.Sizeof(Arrow{}))
+	var targets []*sceneGeometry
+	sg.cpuShared = shared
+	if !g.KeepCPU {
+		targets = []*sceneGeometry{sg}
+		sg.cpuSlot = 0
+	} else {
+		sg.cpuSlot = -1
+	}
 	store := &cpuGeometryStore{
-		targets:       []*sceneGeometry{sg},
+		targets:       targets,
 		keepCPU:       g.KeepCPU,
 		bytes:         bytes,
 		nVertices:     len(g.Vertices),
@@ -99,44 +194,81 @@ func newCPUGeometryStore(sg *sceneGeometry) *cpuGeometryStore {
 	return store
 }
 
-// cloneSceneGeometry shallow-copies src and registers the copy with src.cpu so
-// a subsequent CPU release zeroes the slice headers on every derived
-// sceneGeometry as well.
+// cloneSceneGeometry shallow-copies src and updates src.cpu.targets in place
+// for node-private copies (or allocates a new slot when branching off a
+// SharedGeometry) so superseded sceneGeometry values and their textures are
+// never retained.
 func cloneSceneGeometry(src *sceneGeometry) *sceneGeometry {
 	cp := *src
-	if store := cp.cpu; store != nil && !store.keepCPU && !store.released.Load() {
+	cp.cpuShared = false
+	cp.cpuSlot = -1
+	if store := cp.cpu; store != nil && !store.keepCPU {
 		store.mu.Lock()
-		if !store.released.Load() {
-			store.targets = append(store.targets, &cp)
-		} else {
+		if store.released.Load() {
 			zeroGeometrySlices(&cp)
+		} else if !src.cpuShared && src.cpuSlot >= 0 && src.cpuSlot < len(store.targets) && store.targets[src.cpuSlot] == src {
+			cp.cpuSlot = src.cpuSlot
+			store.targets[cp.cpuSlot] = &cp
+			src.cpuSlot = -1
+		} else {
+			cp.cpuSlot = len(store.targets)
+			store.targets = append(store.targets, &cp)
 		}
 		store.mu.Unlock()
 	}
 	return &cp
 }
 
-func registerSceneGeometryTarget(sg *sceneGeometry) {
-	if sg == nil || sg.cpu == nil || sg.cpu.keepCPU {
+func unregisterSceneGeometry(sg *sceneGeometry) {
+	if sg == nil || sg.cpuShared || sg.cpu == nil || sg.cpu.keepCPU {
 		return
 	}
 	store := sg.cpu
 	store.mu.Lock()
-	if !store.released.Load() {
-		store.targets = append(store.targets, sg)
-	} else {
-		zeroGeometrySlices(sg)
+	idx := sg.cpuSlot
+	if idx >= 0 && idx < len(store.targets) && store.targets[idx] == sg {
+		last := len(store.targets) - 1
+		if idx != last {
+			moved := store.targets[last]
+			store.targets[idx] = moved
+			moved.cpuSlot = idx
+		}
+		store.targets[last] = nil
+		store.targets = store.targets[:last]
 	}
+	sg.cpuSlot = -1
 	store.mu.Unlock()
 }
 
-func zeroGeometrySlices(sg *sceneGeometry) {
+func unregisterNodeGeometries(n *sceneNode) {
+	if n == nil {
+		return
+	}
+	if len(n.lod) > 0 {
+		for i := range n.lod {
+			unregisterSceneGeometry(n.lod[i].geometry)
+		}
+		return
+	}
+	unregisterSceneGeometry(n.geometry)
+}
+
+func zeroGeometrySlices(sg *sceneGeometry) int64 {
+	var retained int64
 	sg.Vertices = nil
-	sg.Indices = nil
-	sg.UV = nil
-	sg.NormalUV = nil
-	sg.LightMapUV = nil
 	sg.Tangents = nil
+	if sg.meshUpdate != nil {
+		// Retain fixed topology/UVs on dynamically vertex-updated meshes so
+		// subsequent SetNodeVertices / SetNodeVerticesWithTangents calls keep
+		// working after GPU upload frees Vertices and Tangents.
+		retained = int64(len(sg.Indices))*int64(unsafe.Sizeof(uint32(0))) +
+			int64(len(sg.UV)+len(sg.NormalUV)+len(sg.LightMapUV))*int64(unsafe.Sizeof(UV{}))
+	} else {
+		sg.Indices = nil
+		sg.UV = nil
+		sg.NormalUV = nil
+		sg.LightMapUV = nil
+	}
 	sg.Points = nil
 	sg.GaussianSH = nil
 	sg.GaussianSHLabels = nil
@@ -148,7 +280,10 @@ func zeroGeometrySlices(sg *sceneGeometry) {
 		splitOutlines:  sg.meshCert.splitOutlines,
 	}
 	sg.stored = nil
-	sg.pointUpdate = nil
+	if sg.pointUpdate != nil {
+		sg.pointUpdate = &pointUpdate{revision: sg.pointUpdate.revision}
+	}
+	return retained
 }
 
 func (store *cpuGeometryStore) release(shared *gpuShared) {
@@ -164,11 +299,34 @@ func (store *cpuGeometryStore) release(shared *gpuShared) {
 	store.released.Store(true)
 	targets := store.targets
 	store.targets = nil
+	var maxRetained int64
 	for _, sg := range targets {
-		zeroGeometrySlices(sg)
+		if r := zeroGeometrySlices(sg); r > maxRetained {
+			maxRetained = r
+		}
 	}
+	store.retainedBytes.Store(maxRetained)
+	sc := store.sharedCleanup
 	store.mu.Unlock()
-	shared.releasedCPUBytes.Add(store.bytes)
+	if sc != nil {
+		shared.retainReleasedGeometry(sc.id)
+		sc.mu.Lock()
+		sc.owners = append(sc.owners, shared)
+		sc.mu.Unlock()
+	}
+	if freed := store.bytes - maxRetained; freed > 0 {
+		shared.releasedCPUBytes.Add(freed)
+	}
+}
+
+func (store *cpuGeometryStore) heldBytes() int64 {
+	if store == nil {
+		return 0
+	}
+	if store.released.Load() {
+		return store.retainedBytes.Load()
+	}
+	return store.bytes
 }
 
 func (st *geometryState) cpuReleased() bool {
@@ -307,9 +465,86 @@ func (t *Texture) releaseCPU(shared *gpuShared) {
 	t.cutMips = nil
 	t.hdr = nil
 	t.cpuMu.Unlock()
+	id := t.ensureID()
+	shared.retainReleasedTexture(t, id)
+	registerCleanup(t, runReleasedTextureCleanup, releasedTexCleanup{shared: shared, texID: id})
 	if bytes > 0 {
 		shared.releasedCPUBytes.Add(bytes)
 	}
+}
+
+func (t *Texture) heldCPUBytes() int64 {
+	if t == nil || isStandInTexture(t) || t.cpuReleased.Load() {
+		return 0
+	}
+	t.cpuMu.RLock()
+	defer t.cpuMu.RUnlock()
+	var bytes int64
+	bytes += int64(len(t.pixels))
+	for i := 1; i < len(t.mips); i++ {
+		bytes += int64(len(t.mips[i].Pix))
+	}
+	if len(t.cutMips) > 1 && (len(t.mips) == 0 || unsafe.SliceData(t.cutMips) != unsafe.SliceData(t.mips)) {
+		for i := 1; i < len(t.cutMips); i++ {
+			bytes += int64(len(t.cutMips[i].Pix))
+		}
+	}
+	for _, lv := range t.hdr {
+		bytes += int64(len(lv.pix)) * 4
+	}
+	return bytes
+}
+
+// HeldCPUBytes returns the unique CPU geometry and texture byte count currently
+// retained across all nodes in s (complementing GPUSession.ReleasedCPUBytes).
+func (s *Scene) HeldCPUBytes() int64 {
+	if s == nil {
+		return 0
+	}
+	var total int64
+	seenStores := make(map[*cpuGeometryStore]bool, len(s.nodes))
+	seenTex := make(map[*Texture]bool, len(s.nodes))
+	visitTex := func(t *Texture) {
+		if t == nil || seenTex[t] || isStandInTexture(t) {
+			return
+		}
+		seenTex[t] = true
+		total += t.heldCPUBytes()
+	}
+	visitGeom := func(sg *sceneGeometry) {
+		if sg == nil {
+			return
+		}
+		if sg.cpu != nil && !seenStores[sg.cpu] {
+			seenStores[sg.cpu] = true
+			total += sg.cpu.heldBytes()
+		}
+		if m := sg.Material; m != nil {
+			visitTex(m.Texture)
+			visitTex(m.Normal.Map)
+			if m.Normal.Flow.Map != nil {
+				visitTex(m.Normal.Flow.Map.texture)
+			}
+			visitTex(m.PBR.ORMMap)
+			visitTex(m.Emission.Map)
+			visitTex(lightMapTexture(m))
+			visitTex(hookMap(m))
+		}
+		visitTex(sg.PointStyle.Texture)
+	}
+	for _, n := range s.nodes {
+		if n == nil || n.geometry == nil {
+			continue
+		}
+		if len(n.lod) > 0 {
+			for i := range n.lod {
+				visitGeom(n.lod[i].geometry)
+			}
+		} else {
+			visitGeom(n.geometry)
+		}
+	}
+	return total
 }
 
 func validateReleasedFrameGeometry(g Geometry, st *geometryState) error {
@@ -361,12 +596,12 @@ func checkDrawTexturesCPU(d *Draw) error {
 			hookMap(&m),
 		} {
 			if tex.isCPUReleased() {
-				return cpuReleasedDrawError(d)
+				return cpuReleasedTextureError(d.Node, d.Name, tex)
 			}
 		}
 	}
 	if g.PointStyle.Texture.isCPUReleased() && d.pointCount() > 0 {
-		return cpuReleasedDrawError(d)
+		return cpuReleasedTextureError(d.Node, d.Name, g.PointStyle.Texture)
 	}
 	return nil
 }

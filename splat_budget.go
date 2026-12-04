@@ -141,12 +141,78 @@ func lodWant(count uint32, r float32) uint32 {
 // behind the eye or past the clip planes. A frame that fails to plan
 // reports zeros.
 func (f Frame) SplatSelection() (drawn, resident int) {
-	plan, err := f.planBlend(f.drawn(1))
-	if err != nil {
+	return f.SplatSelectionInto(nil)
+}
+
+// SplatSelectionInto is Frame.SplatSelection reusing scratch's buffers so
+// steady-state callers allocate zero bytes per frame.
+func (f Frame) SplatSelectionInto(scratch *StatsScratch) (drawn, resident int) {
+	var local StatsScratch
+	if scratch == nil {
+		scratch = &local
+	}
+	scratch.drawn = f.drawnInto(scratch.drawn[:0], 1)
+	d, r, ok := f.splatCountsWithDrawn(scratch.drawn, scratch)
+	if !ok {
 		return 0, 0
 	}
-	lod := f.planLOD(&plan)
-	return lod.drawn, lod.resident
+	return d, r
+}
+
+func (f Frame) splatCountsWithDrawn(drawn []bool, scratch *StatsScratch) (drawnSplats, residentSplats int, ok bool) {
+	budget := f.SplatBudget
+	if budget == 0 {
+		budget = DefaultSplatBudget
+	}
+	scratch.clusterWants = scratch.clusterWants[:0]
+	slots := 0
+	fixed, wanted := 0, 0
+	for pos := range f.Draws {
+		gi := f.drawIndex(pos)
+		if !drawn[gi] {
+			continue
+		}
+		d := &f.Draws[gi]
+		g := &d.Geometry
+		if !(d.blendedPoints() && g.PointStyle.Blend == AlphaBlend) {
+			continue
+		}
+		slots++
+		if slots > maxBlendSlots {
+			return 0, 0, false
+		}
+		np := d.pointCount()
+		residentSplats += np
+		if g.Clusters == nil || budget < 0 {
+			fixed += np
+			continue
+		}
+		m := f.Matrix.Mul(d.world())
+		pad := overhang(g, &d.state)
+		for _, c := range g.Clusters.Clusters {
+			if c.Count == 0 || f.Cull && m.Outside(c.Bounds.Min, c.Bounds.Max, 2*pad/float32(f.Width), 2*pad/float32(f.Height)) {
+				continue
+			}
+			w := lodWant(c.Count, lodProjectedRadius(c.Center, c.Radius, m, f.Width, f.Height, f.Perspective))
+			if w > 0 {
+				scratch.clusterWants = append(scratch.clusterWants, w)
+				wanted += int(w)
+			}
+		}
+	}
+	if wanted == 0 {
+		return fixed, residentSplats, true
+	}
+	remaining := max(budget-fixed, 0)
+	if wanted <= remaining {
+		return fixed + wanted, residentSplats, true
+	}
+	scaled := 0
+	for _, w := range scratch.clusterWants {
+		n := min(w, max(1, uint32(math.Ceil(float64(w)*float64(remaining)/float64(wanted)))))
+		scaled += int(n)
+	}
+	return fixed + scaled, residentSplats, true
 }
 
 // lodProjectedRadius is the on-screen radius, in pixels, of a sphere of the

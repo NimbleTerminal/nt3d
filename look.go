@@ -52,7 +52,32 @@ func (s *Scene) SetLook(l Look) {
 	}
 	l.Lighting.Lights = slices.Clone(l.Lighting.Lights)
 	s.look = l
+	s.frameLightsOK = false
 	s.changed(false, false)
+}
+
+func (s *Scene) lookLightsRelativeCached(origin [3]float64) []Light {
+	src := s.look.Lighting.Lights
+	if len(src) == 0 {
+		return nil
+	}
+	if !s.frameLightsOK || s.frameLightsOrig != origin || len(s.frameLights) != len(src) {
+		s.frameLights = append(s.frameLights[:0], src...)
+		if origin != ([3]float64{}) {
+			for i := range s.frameLights {
+				if s.frameLights[i].Kind == PointLight || s.frameLights[i].Kind == SpotLight {
+					p := &s.frameLights[i].Position
+					p.X = float32(float64(p.X) - origin[0])
+					p.Y = float32(float64(p.Y) - origin[1])
+					p.Z = float32(float64(p.Z) - origin[2])
+					s.frameLights[i] = inFrame(s.frameLights[i])
+				}
+			}
+		}
+		s.frameLightsOrig = origin
+		s.frameLightsOK = true
+	}
+	return s.frameLights
 }
 
 func (l Look) equal(m Look) bool {

@@ -133,7 +133,7 @@ func (g *gpuRenderer) drawShadow(f Frame, encoder *wgpu.CommandEncoder) error {
 	return nil
 }
 func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face int) error {
-	pass, err := shadowPass(encoder, g.shadowTarget.faces[face])
+	pass, err := g.beginRenderPass(encoder, &wgpu.RenderPassDescriptor{DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: g.shadowTarget.faces[face], DepthLoadOp: gputypes.LoadOpClear, DepthStoreOp: gputypes.StoreOpStore, DepthClearValue: 1, StencilReadOnly: true}}, gpuStageShadow)
 	if err != nil {
 		return err
 	}
@@ -174,7 +174,7 @@ func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face
 		return nil
 	}
 	// Preserve opaque depth and only use the pipeline with one color target.
-	pass, err = encoder.BeginRenderPass(&wgpu.RenderPassDescriptor{ColorAttachments: []wgpu.RenderPassColorAttachment{{View: g.shadowTarget.scratchView, LoadOp: gputypes.LoadOpClear, StoreOp: gputypes.StoreOpDiscard}}, DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: g.shadowTarget.faces[face], DepthLoadOp: gputypes.LoadOpLoad, DepthStoreOp: gputypes.StoreOpStore, StencilReadOnly: true}})
+	pass, err = g.beginRenderPass(encoder, &wgpu.RenderPassDescriptor{ColorAttachments: []wgpu.RenderPassColorAttachment{{View: g.shadowTarget.scratchView, LoadOp: gputypes.LoadOpClear, StoreOp: gputypes.StoreOpDiscard}}, DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: g.shadowTarget.faces[face], DepthLoadOp: gputypes.LoadOpLoad, DepthStoreOp: gputypes.StoreOpStore, StencilReadOnly: true}}, gpuStageShadow)
 	if err != nil {
 		return err
 	}

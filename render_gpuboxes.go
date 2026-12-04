@@ -183,7 +183,7 @@ func (g *gpuRenderer) clampGPUBoxes(enc *wgpu.CommandEncoder) error {
 		}
 		if pass == nil {
 			var err error
-			if pass, err = enc.BeginComputePass(&wgpu.ComputePassDescriptor{Label: "nt3d GPU box clamp"}); err != nil {
+			if pass, err = g.beginComputePass(enc, &wgpu.ComputePassDescriptor{Label: "nt3d GPU box clamp"}, gpuStageCompute); err != nil {
 				return err
 			}
 			pass.SetPipeline(g.boxClampPipeline)

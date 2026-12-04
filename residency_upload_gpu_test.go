@@ -314,3 +314,351 @@ func TestGPUUploadAheadEliminatesFirstShownHitchAndRespectsBudget(t *testing.T) 
 		t.Fatalf("first-shown center pixel = %v, want %v", at(gotImg, w/2, h/2), at(wantImg, w/2, h/2))
 	}
 }
+
+// GPUSession.Upload never panics when a hidden or visible node's material or
+// point style holds a GPU-made texture (procedural shader texture or external
+// texture view not yet drawn to); it uploads the CPU geometry and CPU textures
+// ahead and leaves the GPU-made texture binding for the first Encode.
+func TestGPUUploadSkipsGPUMadeTexturesWithoutPanic(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+
+	fallback := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+	albedoImg := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+	for y := range 16 {
+		for x := range 16 {
+			fallback.SetNRGBA(x, y, color.NRGBA{R: 128, G: 128, B: 255, A: 255})
+			albedoImg.SetNRGBA(x, y, color.NRGBA{R: 200, G: 90, B: 40, A: 255})
+		}
+	}
+	rippleMap, err := NewShaderNormalMapWithParameters(
+		`fn nt3dTexture(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(0.5, 0.5, 1.0, 1.0); }`,
+		[4]float32{0.25},
+		fallback,
+	)
+	check(t, err)
+	cpuAlbedo, err := NewTexture(albedoImg)
+	check(t, err)
+
+	_, extView := createHostTarget(t, dev, 16, 16, gputypes.TextureFormatRGBA8UnormSrgb)
+	extTex, err := NewExternalTexture(extView, gputypes.TextureFormatRGBA8UnormSrgb, albedoImg)
+	check(t, err)
+
+	s := NewScene()
+	s.SetLook(Look{Background: color.RGBA{R: 16, G: 18, B: 24, A: 255}, Lighting: DefaultLighting()})
+
+	waterGeom, err := BuildCuboid(Cuboid{
+		Size: nt3dmath.Vec3{X: 1.2, Y: 1.2, Z: 1.2},
+		Material: &Material{
+			Texture: cpuAlbedo,
+			Normal:  NormalStyle{Map: rippleMap, Strength: 0.8, Repeat: true},
+		},
+	})
+	check(t, err)
+	waterID, err := s.SetGeometry("water-node", waterGeom)
+	check(t, err)
+	check(t, s.SetVisible(waterID, false))
+
+	extGeom, err := BuildCuboid(Cuboid{
+		Size:     nt3dmath.Vec3{X: 0.8, Y: 0.8, Z: 0.8},
+		Material: &Material{Texture: extTex},
+	})
+	check(t, err)
+	extID, err := s.SetGeometry("external-node", extGeom)
+	check(t, err)
+	check(t, s.SetTransform(extID, nt3dmath.Translation(nt3dmath.Vec3{X: 2.0})))
+	check(t, s.SetVisible(extID, false))
+
+	uf, err := s.UploadFrame(nil)
+	check(t, err)
+
+	// Budgeted loop must converge to remaining == 0 without panicking.
+	for step := range 8 {
+		_, rem, err := session.Upload(uf, 1024)
+		check(t, err)
+		if rem == 0 {
+			break
+		}
+		if step == 7 {
+			t.Fatalf("Upload did not converge to remaining == 0 on GPU-made textures (rem=%d)", rem)
+		}
+	}
+
+	uploadsAfterPreload := session.g.uploads
+	texUploadsAfterPreload := session.g.textureUploads
+	if uploadsAfterPreload != 2 {
+		t.Fatalf("geometry uploads after Upload = %d, want 2", uploadsAfterPreload)
+	}
+
+	// Reveal water-node and render: geometry and cpuAlbedo are already uploaded!
+	check(t, s.SetVisible(waterID, true))
+	const w, h = 64, 64
+	const format = gputypes.TextureFormatRGBA8Unorm
+	texTarget, viewTarget := createHostTarget(t, dev, w, h, format)
+	target := GPUTarget{Color: viewTarget, Format: format, Width: w, Height: h}
+	f, err := s.StillFrameInto(nil, DefaultCamera(), w, h, FrameOptions{SkipHidden: true, SkipCulled: true})
+	check(t, err)
+	check(t, session.Render(f, target))
+
+	if session.g.uploads != uploadsAfterPreload || session.g.textureUploads != texUploadsAfterPreload {
+		t.Fatalf("first Render re-uploaded preloaded assets: geom %d->%d, tex %d->%d",
+			uploadsAfterPreload, session.g.uploads, texUploadsAfterPreload, session.g.textureUploads)
+	}
+	gotImg := readHostTarget(t, dev, texTarget, w, h, format, f.Linear)
+	wantImg := softwareRender(f)
+	if !closeRGB(at(gotImg, w/2, h/2), at(wantImg, w/2, h/2), 6) {
+		t.Fatalf("center pixel = %v, want near software %v", at(gotImg, w/2, h/2), at(wantImg, w/2, h/2))
+	}
+}
+
+// Feeding an older UploadFrame across several frames while Encode draws newer
+// Scene mutations never evicts newer geometries or textures, never re-uploads
+// retired textures, and never triggers ErrCPUReleased when SetReleaseCPU is on.
+func TestGPUUploadOlderSnapshotDoesNotEvictNewerSceneAssets(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+	session.SetReleaseCPU(true)
+
+	s := NewScene()
+	s.SetLook(Look{Background: color.RGBA{R: 12, G: 14, B: 18, A: 255}, Lighting: DefaultLighting()})
+
+	g1, _, _ := makeDistinctTexturedCuboid(t, 10)
+	node1, err := s.SetGeometry("node-1", g1)
+	check(t, err)
+
+	preloadRoot, err := s.Add(Root, "preload")
+	check(t, err)
+	check(t, s.SetVisible(preloadRoot, false))
+	var preloadIDs []NodeID
+	for i := range 6 {
+		pg, _, _ := makeDistinctTexturedCuboid(t, 40+i)
+		pid, err := s.Add(preloadRoot, fmt.Sprintf("pre-%d", i))
+		check(t, err)
+		check(t, s.SetNodeGeometry(pid, pg))
+		preloadIDs = append(preloadIDs, pid)
+	}
+
+	// Snapshot UploadFrame BEFORE scene mutations.
+	ufOld, err := s.UploadFrame(nil)
+	check(t, err)
+
+	// Mutate scene: swap node-1's texture, add visible node-2, remove pre-0.
+	_, texB, _ := makeDistinctTexturedCuboid(t, 91)
+	check(t, s.SetNodeTexture(node1, texB))
+	g2, _, _ := makeDistinctTexturedCuboid(t, 92)
+	node2, err := s.SetGeometry("node-2", g2)
+	check(t, err)
+	check(t, s.SetTransform(node2, nt3dmath.Translation(nt3dmath.Vec3{X: 0.7})))
+	check(t, s.Remove(preloadIDs[0]))
+
+	const w, h = 64, 64
+	const format = gputypes.TextureFormatRGBA8Unorm
+	_, viewTarget := createHostTarget(t, dev, w, h, format)
+	target := GPUTarget{Color: viewTarget, Format: format, Width: w, Height: h}
+	cam := DefaultCamera()
+
+	// Draw fresh frame first: uploads node-1 (texB) and node-2 and releases their CPU data.
+	fFresh, err := s.StillFrameInto(nil, cam, w, h, FrameOptions{SkipHidden: true, SkipCulled: true})
+	check(t, err)
+	check(t, session.Render(fFresh, target))
+
+	// Interleave budgeted Upload(ufOld) with fresh Render calls.
+	for step := range 12 {
+		_, rem, err := session.Upload(ufOld, 16*1024)
+		check(t, err)
+
+		geomBefore := session.g.uploads
+		texBefore := session.g.textureUploads
+		fNow, err := s.StillFrameInto(fFresh.Draws[:0], cam, w, h, FrameOptions{SkipHidden: true, SkipCulled: true})
+		check(t, err)
+		fFresh = fNow
+		check(t, session.Render(fNow, target))
+		if session.g.uploads != geomBefore || session.g.textureUploads != texBefore {
+			t.Fatalf("step %d: fresh Render re-uploaded assets after Upload(ufOld): geom %d->%d, tex %d->%d",
+				step, geomBefore, session.g.uploads, texBefore, session.g.textureUploads)
+		}
+		if rem == 0 {
+			break
+		}
+	}
+
+	// Reveal the remaining 5 preloaded nodes: they must already be on the GPU with 0 uploads!
+	check(t, s.SetVisible(preloadRoot, true))
+	geomBeforeShow := session.g.uploads
+	texBeforeShow := session.g.textureUploads
+	fRevealed, err := s.StillFrameInto(nil, cam, w, h, FrameOptions{SkipHidden: true})
+	check(t, err)
+	check(t, session.Render(fRevealed, target))
+	if session.g.uploads != geomBeforeShow || session.g.textureUploads != texBeforeShow {
+		t.Fatalf("revealing preloaded nodes triggered uploads: geom %d->%d, tex %d->%d",
+			geomBeforeShow, session.g.uploads, texBeforeShow, session.g.textureUploads)
+	}
+}
+
+// UploadRemaining sizes unuploaded items and bytes without side effects, and
+// UploadStats separates Upload staging from Encode uploads.
+func TestGPUUploadRemainingAndUploadStatsTrackEncodeVsUpload(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+
+	s := NewScene()
+	preload, err := s.Add(Root, "preload")
+	check(t, err)
+	check(t, s.SetVisible(preload, false))
+
+	for i := range 4 {
+		g, _, _ := makeDistinctTexturedCuboid(t, 500+i)
+		id, err := s.Add(preload, fmt.Sprintf("item-%d", i))
+		check(t, err)
+		check(t, s.SetNodeGeometry(id, g))
+	}
+
+	uf, err := s.UploadFrame(nil, preload)
+	check(t, err)
+
+	// UploadRemaining has no side effects and matches what Upload(uf, 0) uploads.
+	remBytes, remItems, err := session.UploadRemaining(uf)
+	check(t, err)
+	if remItems != 4 || remBytes <= 0 {
+		t.Fatalf("UploadRemaining before upload = (%d, %d), want (>0, 4)", remBytes, remItems)
+	}
+	if st := session.UploadStats(); st.UploadBytes != 0 || st.EncodeBytes != 0 || st.UploadGeometries != 0 {
+		t.Fatalf("UploadRemaining mutated UploadStats: %+v", st)
+	}
+
+	upBytes, remAfter, err := session.Upload(uf, 0)
+	check(t, err)
+	if remAfter != 0 || upBytes != remBytes {
+		t.Fatalf("Upload(uf, 0) = (%d, %d), want (%d, 0)", upBytes, remAfter, remBytes)
+	}
+
+	remBytes2, remItems2, err := session.UploadRemaining(uf)
+	check(t, err)
+	if remBytes2 != 0 || remItems2 != 0 {
+		t.Fatalf("UploadRemaining after full upload = (%d, %d), want (0, 0)", remBytes2, remItems2)
+	}
+
+	st := session.UploadStats()
+	if st.UploadBytes != upBytes || st.UploadGeometries != 4 || st.UploadTextures < 8 || st.UploadDuration <= 0 {
+		t.Fatalf("unexpected UploadStats after Upload: %+v", st)
+	}
+	if st.EncodeBytes != 0 || st.EncodeGeometries != 0 || st.EncodeTextures != 0 {
+		t.Fatalf("unexpected Encode stats after Upload: %+v", st)
+	}
+
+	// Steady Upload on an already-uploaded frame allocates nothing.
+	if allocs := testing.AllocsPerRun(50, func() {
+		_, _, err := session.Upload(uf, 8192)
+		check(t, err)
+	}); allocs != 0 {
+		t.Fatalf("steady GPUSession.Upload AllocsPerRun = %v, want 0", allocs)
+	}
+
+	// Rendering the revealed preload group incurs zero Encode uploads.
+	check(t, s.SetVisible(preload, true))
+	const w, h = 64, 64
+	const format = gputypes.TextureFormatRGBA8Unorm
+	_, viewTarget := createHostTarget(t, dev, w, h, format)
+	target := GPUTarget{Color: viewTarget, Format: format, Width: w, Height: h}
+	f, err := s.StillFrameInto(nil, DefaultCamera(), w, h, FrameOptions{SkipHidden: true})
+	check(t, err)
+	check(t, session.Render(f, target))
+
+	stAfterShow := session.UploadStats()
+	if stAfterShow.EncodeBytes != 0 || stAfterShow.EncodeGeometries != 0 || stAfterShow.EncodeTextures != 0 {
+		t.Fatalf("showing pre-uploaded nodes caused Encode uploads: %+v", stAfterShow)
+	}
+
+	// Adding an unpreloaded visible node increments Encode counters only.
+	liveGeom, _, _ := makeDistinctTexturedCuboid(t, 599)
+	_, err = s.SetGeometry("unpreloaded", liveGeom)
+	check(t, err)
+	f2, err := s.StillFrameInto(f.Draws[:0], DefaultCamera(), w, h, FrameOptions{SkipHidden: true})
+	check(t, err)
+	check(t, session.Render(f2, target))
+
+	stAfterLive := session.UploadStats()
+	if stAfterLive.EncodeBytes <= 0 || stAfterLive.EncodeGeometries != 1 || stAfterLive.EncodeTextures < 2 {
+		t.Fatalf("expected Encode counters for unpreloaded node, got %+v", stAfterLive)
+	}
+	if stAfterLive.UploadBytes != st.UploadBytes {
+		t.Fatalf("Encode mutated UploadBytes: %d -> %d", st.UploadBytes, stAfterLive.UploadBytes)
+	}
+
+	session.ResetUploadStats()
+	if zero := session.UploadStats(); zero != (GPUUploadStats{}) {
+		t.Fatalf("ResetUploadStats left non-zero stats: %+v", zero)
+	}
+}
+
+// UploadTexture and UploadSharedGeometry stage and pin GPU resources without a
+// scene node, keep them resident across empty-scene eviction and node removal,
+// and release them when ReleaseTexture / ReleaseSharedGeometry is called.
+func TestGPUUploadTextureAndSharedGeometryStayResidentWithoutSceneNode(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+
+	baseMesh, tex, _ := makeDistinctTexturedCuboid(t, 701)
+	sg, err := NewSharedGeometry(baseMesh)
+	check(t, err)
+
+	tb, err := session.UploadTexture(tex)
+	check(t, err)
+	gb, err := session.UploadSharedGeometry(sg)
+	check(t, err)
+	if tb <= 0 || gb <= 0 {
+		t.Fatalf("expected positive uploaded bytes: tex=%d geom=%d", tb, gb)
+	}
+
+	const w, h = 64, 64
+	const format = gputypes.TextureFormatRGBA8Unorm
+	_, viewTarget := createHostTarget(t, dev, w, h, format)
+	target := GPUTarget{Color: viewTarget, Format: format, Width: w, Height: h}
+
+	s := NewScene()
+	// Render empty scene: pinned tex and sg must NOT be evicted.
+	fEmpty, err := s.StillFrameInto(nil, DefaultCamera(), w, h, FrameOptions{SkipHidden: true})
+	check(t, err)
+	check(t, session.Render(fEmpty, target))
+	session.ResetUploadStats()
+
+	// Attach sg + tex to a node and render: zero Encode uploads!
+	id, err := s.SetShared("pinned-mesh", sg)
+	check(t, err)
+	check(t, s.SetNodeTexture(id, tex))
+	fUsed, err := s.StillFrameInto(nil, DefaultCamera(), w, h, FrameOptions{SkipHidden: true})
+	check(t, err)
+	check(t, session.Render(fUsed, target))
+	if st := session.UploadStats(); st.EncodeBytes != 0 || st.EncodeGeometries != 0 || st.EncodeTextures != 0 {
+		t.Fatalf("expected 0 Encode uploads for pinned texture & shared geometry, got %+v", st)
+	}
+
+	// Remove node and render empty scene: still resident while pinned!
+	check(t, s.Remove(id))
+	fAfterRemove, err := s.StillFrameInto(nil, DefaultCamera(), w, h, FrameOptions{SkipHidden: true})
+	check(t, err)
+	check(t, session.Render(fAfterRemove, target))
+	if got := gpuSessionBufferBytes(session); got == 0 {
+		t.Fatal("pinned SharedGeometry was evicted on Scene.Remove")
+	}
+
+	// Unpinning releases both immediately since no Scene references them.
+	session.ReleaseTexture(tex)
+	session.ReleaseSharedGeometry(sg)
+	if got := gpuSessionBufferBytes(session); got != 0 {
+		t.Fatalf("buffer bytes after ReleaseSharedGeometry = %d, want 0", got)
+	}
+	for key := range session.g.textures {
+		if key.src == tex {
+			t.Fatal("texture remained in cache after ReleaseTexture")
+		}
+	}
+}

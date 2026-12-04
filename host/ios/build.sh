@@ -22,6 +22,7 @@ options:
   --link FILE           Extra static library (.a) to link into the app (repeatable)
   --framework NAME      Extra Apple framework to link (repeatable)
   --xcconfig FILE       Extra xcconfig included after App.xcconfig and Signing.local.xcconfig (repeatable)
+  --clean               Remove previous .app bundle, DerivedData, and generated project before building
 EOF
     exit 2
 }
@@ -40,12 +41,20 @@ signing_file=
 sdk=iphonesimulator
 go_tags=
 go_flags=
-copy_lines=
+res_dirs=
 extra_ldflags=
 extra_xcconfigs=
+clean_build=0
+clean_app_on_exit=0
 
 plist_tmp=$(mktemp "${TMPDIR:-/tmp}/nt3d-plist.XXXXXX")
-trap 'rm -f "$plist_tmp"' EXIT
+cleanup() {
+    rm -f "$plist_tmp"
+    if [ "$clean_app_on_exit" = "1" ] && [ -n "$out" ] && [ -n "$name" ]; then
+        rm -rf "$out/$name.app"
+    fi
+}
+trap cleanup EXIT
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -77,10 +86,13 @@ while [ $# -gt 0 ]; do
             shift 2 ;;
         --goflags)
             [ $# -ge 2 ] || usage
-            if [ -n "$go_flags" ]; then
-                go_flags="$go_flags $2"
-            else
-                go_flags=$2
+            quoted_flags=$(python3 -c 'import shlex, sys; print(" ".join(shlex.quote(t) for t in shlex.split(sys.argv[1])))' "$2")
+            if [ -n "$quoted_flags" ]; then
+                if [ -n "$go_flags" ]; then
+                    go_flags="$go_flags $quoted_flags"
+                else
+                    go_flags=$quoted_flags
+                fi
             fi
             shift 2 ;;
         --resources)
@@ -90,8 +102,7 @@ while [ $# -gt 0 ]; do
                 exit 2
             fi
             res_abs=$(cd "$2" && pwd)
-            copy_lines="${copy_lines}cp -R $(sh_quote "$res_abs")/. \"\$dest/\"
-"
+            res_dirs="$res_dirs $(sh_quote "$res_abs")"
             shift 2 ;;
         --plist-key)
             [ $# -ge 2 ] || usage
@@ -127,6 +138,8 @@ while [ $# -gt 0 ]; do
             extra_xcconfigs="${extra_xcconfigs}#include \"$xc_abs\"
 "
             shift 2 ;;
+        --clean)
+            clean_build=1; shift ;;
         iphonesimulator|iphoneos|device)
             sdk=$1; shift ;;
         *)
@@ -151,6 +164,9 @@ lower=$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]' | tr -cd '[:alnum:]')
 [ -n "$out" ] || out="$(pwd)/bin/ios/$lower/$sdk"
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
+if [ "$clean_build" = "1" ]; then
+    rm -rf "$out/$name.app" "$out/DerivedData" "$out/project"
+fi
 
 if [ -n "$signing_file" ]; then
     if [ ! -f "$signing_file" ]; then
@@ -239,8 +255,13 @@ CURRENT_PROJECT_VERSION = 1
 INFOPLIST_FILE = Info.plist
 CODE_SIGN_STYLE = Automatic
 ENABLE_USER_SCRIPT_SANDBOXING = NO
+DEBUG_INFORMATION_FORMAT = dwarf-with-dsym
+DEPLOYMENT_POSTPROCESSING = YES
+STRIP_INSTALLED_PRODUCT = YES
+STRIP_STYLE = non-global
+COPY_PHASE_STRIP = NO
 SWIFT_OBJC_BRIDGING_HEADER = HostBridge.h
-OTHER_LDFLAGS = \$(inherited) "\$(DERIVED_FILE_DIR)/libnt3dapp.a" -framework Metal -framework QuartzCore -framework UIKit -framework Foundation$extra_ldflags
+OTHER_LDFLAGS = \$(inherited) -Wl,-oso_prefix,. "\$(DERIVED_FILE_DIR)/libnt3dapp.a" -framework Metal -framework QuartzCore -framework UIKit -framework Foundation$extra_ldflags
 LD_RUNPATH_SEARCH_PATHS = \$(inherited) @executable_path/Frameworks
 #include? "Signing.local.xcconfig"
 $extra_xcconfigs
@@ -263,7 +284,7 @@ case "\$PLATFORM_NAME" in
 esac
 CC="\$(xcrun --sdk "\$PLATFORM_NAME" --find clang) -target \$triple -isysroot \$SDKROOT" \\
     GOOS=ios GOARCH=arm64 CGO_ENABLED=1 \\
-    go build -mod=readonly -buildmode=c-archive $tags_arg $go_flags -o "\$DERIVED_FILE_DIR/libnt3dapp.a" .
+    go build -mod=readonly -trimpath -buildmode=c-archive $tags_arg $go_flags -o "\$DERIVED_FILE_DIR/libnt3dapp.a" .
 EOF
 chmod +x "$proj_dir/prepare.sh"
 
@@ -271,8 +292,54 @@ cat > "$proj_dir/copy-resources.sh" <<EOF
 #!/bin/sh
 set -eu
 dest="\$TARGET_BUILD_DIR/\$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+manifest="\$SRCROOT/.copied-resources.manifest"
 mkdir -p "\$dest"
-$copy_lines
+python3 - "\$dest" "\$manifest"$res_dirs <<'PY'
+import os, shutil, sys
+from pathlib import Path
+
+dest = Path(sys.argv[1])
+manifest = Path(sys.argv[2])
+sources = [Path(p) for p in sys.argv[3:]]
+
+prev_files = set()
+if manifest.is_file():
+    for entry in manifest.read_bytes().split(b"\\0"):
+        if entry:
+            prev_files.add(entry.decode("utf-8"))
+
+curr_files = set()
+for src_root in sources:
+    if not src_root.is_dir():
+        print(f"copy-resources.sh: resource directory missing: {src_root}", file=sys.stderr)
+        sys.exit(2)
+    for dirpath, _, filenames in os.walk(src_root):
+        rel_dir = Path(dirpath).relative_to(src_root)
+        target_dir = dest / rel_dir if str(rel_dir) != "." else dest
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for fname in filenames:
+            rel_path = (rel_dir / fname).as_posix() if str(rel_dir) != "." else fname
+            curr_files.add(rel_path)
+            src_file = Path(dirpath) / fname
+            dst_file = dest / rel_path
+            if dst_file.exists() or dst_file.is_symlink():
+                dst_file.unlink()
+            shutil.copy2(src_file, dst_file)
+
+for stale in sorted(prev_files - curr_files, reverse=True):
+    stale_path = dest / stale
+    if stale_path.is_file() or stale_path.is_symlink():
+        stale_path.unlink()
+    parent = stale_path.parent
+    while parent != dest and parent.exists():
+        try:
+            parent.rmdir()
+        except OSError:
+            break
+        parent = parent.parent
+
+manifest.write_bytes(b"\\0".join(p.encode("utf-8") for p in sorted(curr_files)))
+PY
 EOF
 chmod +x "$proj_dir/copy-resources.sh"
 
@@ -371,7 +438,7 @@ cat > "$proj_dir/$name.xcodeproj/project.pbxproj" <<EOF
 		001000000000000000000011 = {isa = XCConfigurationList; buildConfigurations = (001000000000000000000014,001000000000000000000015); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
 		001000000000000000000012 = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; }; name = Debug;};
 		001000000000000000000013 = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; }; name = Release;};
-		001000000000000000000014 = {isa = XCBuildConfiguration; baseConfigurationReference = 001000000000000000000008; buildSettings = { SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug;};
+		001000000000000000000014 = {isa = XCBuildConfiguration; baseConfigurationReference = 001000000000000000000008; buildSettings = { DEPLOYMENT_POSTPROCESSING = NO; STRIP_INSTALLED_PRODUCT = NO; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug;};
 		001000000000000000000015 = {isa = XCBuildConfiguration; baseConfigurationReference = 001000000000000000000008; buildSettings = { SWIFT_OPTIMIZATION_LEVEL = "-O"; }; name = Release;};
 	};
 	rootObject = 001000000000000000000001;
@@ -412,7 +479,9 @@ for d in devs:
         ;;
 esac
 
+clean_app_on_exit=1
 xcodebuild -quiet -project "$proj_dir/$name.xcodeproj" -scheme "$name" \
     -configuration Release -destination "$destination" -derivedDataPath "$out/DerivedData" \
     $extra "CONFIGURATION_BUILD_DIR=$out" "CODE_SIGNING_ALLOWED=$signing" build
+clean_app_on_exit=0
 echo "$out/$name.app"

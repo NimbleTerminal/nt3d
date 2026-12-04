@@ -363,11 +363,32 @@ final class BannerUITests: XCTestCase {
             return Double(token) ?? -1
         }
         XCTAssertGreaterThanOrEqual(number(after: "top=", in: landText), 20, "landscape top inset did not clear status bar: \(landText)")
+        XCTAssertLessThan(number(after: "top=", in: landText), 400, "landscape top inset inflated: \(landText)")
         XCTAssertGreaterThanOrEqual(number(after: "bottom=", in: landText), 18, "landscape bottom inset did not clear grabber/home bar: \(landText)")
-        XCTAssertEqual(number(after: "left=", in: landText), 0, "unobstructed left edge inflated: \(landText)")
-        XCTAssertEqual(number(after: "right=", in: landText), 0, "unobstructed right edge inflated: \(landText)")
+        XCTAssertLessThan(number(after: "bottom=", in: landText), 400, "landscape bottom inset inflated: \(landText)")
+        let landLeft = number(after: "left=", in: landText)
+        let landRight = number(after: "right=", in: landText)
+        XCTAssertLessThan(landLeft, 100, "landscape left inset inflated: \(landText)")
+        XCTAssertLessThan(landRight, 100, "landscape right inset inflated: \(landText)")
+        XCTAssertEqual(min(landLeft, landRight), 0, "unobstructed side edge added layoutMargins: \(landText)")
 
-        // Rotate to portrait and verify redraw at portrait size.
+        // Rotate to landscapeRight and verify insets stay bounded on all four edges.
+        device.orientation = .landscapeRight
+        Thread.sleep(forTimeInterval: 0.4)
+        let lrText = byID.label
+        XCTAssertLessThan(number(after: "top=", in: lrText), 400, "landscapeRight top inset inflated: \(lrText)")
+        XCTAssertLessThan(number(after: "bottom=", in: lrText), 400, "landscapeRight bottom inset inflated: \(lrText)")
+        XCTAssertLessThan(number(after: "left=", in: lrText), 400, "landscapeRight left inset inflated: \(lrText)")
+        XCTAssertLessThan(number(after: "right=", in: lrText), 400, "landscapeRight right inset inflated: \(lrText)")
+
+        // Rotate to portraitUpsideDown and portrait, checking every edge stays bounded.
+        device.orientation = .portraitUpsideDown
+        let pudPred = NSPredicate(format: "label CONTAINS %@", "orient=portrait")
+        expectation(for: pudPred, evaluatedWith: byID)
+        waitForExpectations(timeout: 10)
+        let pudText = byID.label
+        XCTAssertLessThan(number(after: "bottom=", in: pudText), 400, "portraitUpsideDown bottom inset inflated: \(pudText)")
+
         device.orientation = .portrait
         let portPred = NSPredicate(format: "label CONTAINS %@", "orient=portrait")
         expectation(for: portPred, evaluatedWith: byID)
@@ -419,6 +440,8 @@ SUPPORTED_PLATFORMS = iphoneos iphonesimulator
 IPHONEOS_DEPLOYMENT_TARGET = 18.0
 TARGETED_DEVICE_FAMILY = 1,2
 ARCHS = arm64
+ALWAYS_SEARCH_USER_PATHS = NO
+SWIFT_ENABLE_EXPLICIT_MODULES = NO
 SWIFT_VERSION = 5.0
 PRODUCT_NAME = BannerUITests
 PRODUCT_BUNDLE_IDENTIFIER = dev.nimbleterminal.nt3d.bannertest.uitests

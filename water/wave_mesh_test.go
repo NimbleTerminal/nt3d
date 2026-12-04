@@ -131,3 +131,15 @@ func TestWaveTileRestBoundsIsValid(t *testing.T) {
 		t.Fatalf("rest bounds end at %v, want %v", all.Max, want)
 	}
 }
+
+// BuildWaveTiles marks tile geometry KeepCPU so GPUSession.SetReleaseCPU(true)
+// leaves fixed-topology UVs/indices intact for per-frame WaveTile.Apply updates.
+func TestBuildWaveTilesSetsKeepCPUForInPlaceUpdates(t *testing.T) {
+	tiles, err := BuildWaveTiles(WaveGrid{NX: 9, NY: 9, MinX: -2, MaxX: 2, MinY: -2, MaxY: 2})
+	check(t, err)
+	for i, tile := range tiles {
+		if !tile.Geometry.KeepCPU {
+			t.Fatalf("tile %d Geometry.KeepCPU = false; want true for in-place WaveTile.Apply under SetReleaseCPU", i)
+		}
+	}
+}

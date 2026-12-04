@@ -2,6 +2,29 @@
 
 package nt3d
 
+import "unsafe"
+
+type statsBatchKey struct {
+	geometry     geometryKey
+	outline      OutlineStyle
+	texture      *Texture
+	normal       *Texture
+	displacement *VertexDisplacement
+	shader       *MaterialShader
+}
+
+var _ [128 - unsafe.Sizeof(statsBatchKey{})]byte
+
+// StatsScratch holds reusable buffers for Frame.StatsInto and
+// Frame.SplatSelectionInto so per-frame HUD and telemetry counters allocate
+// zero heap memory after warmup. Do not share one StatsScratch concurrently
+// across goroutines.
+type StatsScratch struct {
+	drawn        []bool
+	batches      map[statsBatchKey]struct{}
+	clusterWants []uint32
+}
+
 // FrameStats summarizes what renderers draw for a Frame after visibility,
 // frustum culling, shared-geometry instancing, and splat budgeting.
 type FrameStats struct {
@@ -53,25 +76,39 @@ func geometryTriangles(g *Geometry) int {
 // splat-budget rules as WebGPU and Software. A frame with invalid dimensions
 // reports zeros.
 func (f Frame) Stats() FrameStats {
+	return f.StatsInto(nil)
+}
+
+// StatsInto is Frame.Stats reusing scratch's buffers so steady-state callers
+// allocate zero bytes per frame. Passing nil scratch allocates temporary
+// buffers like Stats.
+func (f Frame) StatsInto(scratch *StatsScratch) FrameStats {
 	if f.Width < 1 || f.Height < 1 ||
 		!validFloat(f.Matrix[:]...) ||
 		len(f.DynamicLines)%2 != 0 {
 		return FrameStats{}
 	}
-	type batchKey struct {
-		geometry     geometryKey
-		outline      OutlineStyle
-		texture      *Texture
-		normal       *Texture
-		displacement *VertexDisplacement
-		shader       *MaterialShader
+	var local StatsScratch
+	if scratch == nil {
+		scratch = &local
 	}
-	drawn := f.drawn(1)
+	scratch.drawn = f.drawnInto(scratch.drawn[:0], 1)
+	return f.statsWithDrawn(scratch.drawn, scratch, false, 0)
+}
+
+func (f Frame) statsWithDrawn(drawn []bool, scratch *StatsScratch, precomputedSplats bool, splatDrawn int) FrameStats {
+	if f.Width < 1 || f.Height < 1 ||
+		!validFloat(f.Matrix[:]...) ||
+		len(f.DynamicLines)%2 != 0 {
+		return FrameStats{}
+	}
 	stats := FrameStats{
 		Instances: len(f.Draws),
 		Lines:     len(f.DynamicLines) / 2,
 	}
-	var batches map[batchKey]struct{}
+	if scratch.batches != nil {
+		clear(scratch.batches)
+	}
 	nonAlphaPoints := 0
 	hasAlphaPoints := false
 	for i := range f.Draws {
@@ -104,10 +141,10 @@ func (f Frame) Stats() FrameStats {
 			stats.Batches++
 			continue
 		}
-		if batches == nil {
-			batches = make(map[batchKey]struct{})
+		if scratch.batches == nil {
+			scratch.batches = make(map[statsBatchKey]struct{}, 64)
 		}
-		k := batchKey{geometry: frameGeometryKey(f, i), outline: geom.Outline, displacement: geom.Displacement}
+		k := statsBatchKey{geometry: frameGeometryKey(f, i), outline: geom.Outline, displacement: geom.Displacement}
 		if geom.Material != nil {
 			k.shader = geom.Material.Shader
 		}
@@ -115,17 +152,21 @@ func (f Frame) Stats() FrameStats {
 			k.texture = baseMap(geom.Material)
 			k.normal = normalMap(geom.Material)
 		}
-		if _, ok := batches[k]; !ok {
-			batches[k] = struct{}{}
+		if _, ok := scratch.batches[k]; !ok {
+			scratch.batches[k] = struct{}{}
 			stats.Batches++
 		}
 	}
 	if hasAlphaPoints {
-		plan, err := f.planBlend(drawn)
-		if err != nil {
-			return FrameStats{}
+		if precomputedSplats {
+			stats.Points = nonAlphaPoints + splatDrawn
+		} else {
+			sd, _, ok := f.splatCountsWithDrawn(drawn, scratch)
+			if !ok {
+				return FrameStats{}
+			}
+			stats.Points = nonAlphaPoints + sd
 		}
-		stats.Points = nonAlphaPoints + f.planLOD(&plan).drawn
 	} else {
 		stats.Points = nonAlphaPoints
 	}

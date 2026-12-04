@@ -255,6 +255,7 @@ func (s *GPUSession) MarkSubmitted() error {
 	if s.g.closed || s.dev == nil {
 		return fmt.Errorf("%w: session closed", ErrGPUUnavailable)
 	}
+	s.g.gpuTimer.markSubmitted()
 	return s.picks.submitted()
 }
 
@@ -470,11 +471,11 @@ func (s *GPUSession) encodePicks(enc *wgpu.CommandEncoder, f Frame, target GPUTa
 // pixels[i] for columns[i]), and the copy of each column into its slot.
 func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int, pixels [][2]int) error {
 	g, p := &s.g, &s.picks
-	pass, err := enc.BeginRenderPass(&wgpu.RenderPassDescriptor{
+	pass, err := g.beginRenderPass(enc, &wgpu.RenderPassDescriptor{
 		Label:                  "nt3d pick",
 		ColorAttachments:       []wgpu.RenderPassColorAttachment{{View: p.idView, LoadOp: gputypes.LoadOpClear, StoreOp: gputypes.StoreOpStore}},
 		DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: p.depthView, DepthLoadOp: gputypes.LoadOpClear, DepthStoreOp: gputypes.StoreOpStore, DepthClearValue: 1, StencilReadOnly: true},
-	})
+	}, gpuStagePost)
 	if err != nil {
 		return err
 	}

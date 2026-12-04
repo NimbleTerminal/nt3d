@@ -112,14 +112,15 @@ python3 host/ios/device.py --app bin/ios/canvas/device/NT3DCanvas.app --console
 | Flag | Repeatable | Does |
 | --- | --- | --- |
 | `--tags LIST` | yes | passes Go build tags (`-tags`) into `prepare.sh` |
-| `--goflags FLAGS` | yes | passes extra `go build` flags into `prepare.sh` |
-| `--resources DIR` | yes | copies `DIR`'s contents into the `.app` bundle before signing; read them at runtime with `filepath.Join(nt3dhost.ResourceDir(), ...)` |
+| `--goflags FLAGS` | yes | passes extra `go build` flags into `prepare.sh` (quoted multi-token values preserved; `-trimpath` is enabled by default) |
+| `--resources DIR` | yes | mirrors `DIR`'s contents into the `.app` bundle before signing (removing deleted resource files on rebuild); read them at runtime with `filepath.Join(nt3dhost.ResourceDir(), ...)` |
 | `--plist-key KEY=VALUE` | yes | sets or overrides an `Info.plist` key (e.g. `NSCameraUsageDescription=...`; `true`/`false` become plist booleans) |
 | `--link FILE` | yes | links an extra static archive (`.a`) into the executable |
 | `--framework NAME` | yes | links an extra Apple system framework (e.g. `AVFoundation`) |
 | `--xcconfig FILE` | yes | `#include`s an `.xcconfig` file after `App.xcconfig` and `Signing.local.xcconfig` |
+| `--clean` | no | removes the previous `.app` bundle, `DerivedData`, and generated project before building |
 
-Simulator and unsigned `iphoneos` builds ignore `Signing.local.xcconfig`; `device` builds look for it in `<pkg>/`, `<pkg>/ios/`, `host/ios/`, or the working directory (or `--signing FILE`) and explain where to put it when missing.
+Simulator and unsigned `iphoneos` builds ignore `Signing.local.xcconfig`; `device` builds look for it in `<pkg>/`, `<pkg>/ios/`, `host/ios/`, or the working directory (or `--signing FILE`) and explain where to put it when missing. `host/ios/sim.py` also accepts `--no-open` to launch in the background without bringing Simulator or DeviceHub to the foreground, and propagates non-zero app exit codes when run with `--console` and `--env NT3D_IOS_EXIT_ON_STOP=1`.
 
 Passing flags after `--` (for instance `python3 host/ios/device.py --app bin/ios/splats/device/NT3DSplats.app --console -- -bench -exit`) forwards them into Go's `os.Args` after stripping UIKit's launch defaults. The iOS host also sends Go's standard `log` package output to Apple's unified log (`os_log`) under the app's bundle identifier (`category == "go"`), so lines from a running app can be followed without `--console`:
 

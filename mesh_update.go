@@ -86,10 +86,14 @@ func hasDuplicatePositions(vertices []Vertex) bool {
 // SetNodeVerticesWithTangents when supplying analytic tangents directly.
 func (s *Scene) SetNodeVertices(id NodeID, vertices []Vertex, bounds nt3dmath.AABB) error {
 	n := s.nodes[id]
-	if n != nil && n.geometry != nil && n.geometry.cpuReleased() {
+	if n == nil || n.geometry == nil {
+		return fmt.Errorf("nt3d: SetNodeVertices requires an existing indexed mesh with the same vertex count")
+	}
+	if n.geometry.cpuReleased() && len(n.geometry.Indices) == 0 {
 		return cpuReleasedNodeError(id, n.Name)
 	}
-	if n == nil || n.geometry == nil || len(n.geometry.Indices) == 0 || len(vertices) != len(n.geometry.Vertices) {
+	oldVerts := n.geometry.vertexCount(&n.geometry.Geometry)
+	if len(n.geometry.Indices) == 0 || len(vertices) != oldVerts {
 		return fmt.Errorf("nt3d: SetNodeVertices requires an existing indexed mesh with the same vertex count")
 	}
 	return s.UpdateNodeVertices(id, 0, vertices, bounds)
@@ -103,14 +107,19 @@ func (s *Scene) SetNodeVertices(id NodeID, vertices []Vertex, bounds nt3dmath.AA
 // shared geometry, LOD chains, or skeletal/morph deformations.
 func (s *Scene) UpdateNodeVertices(id NodeID, first int, vertices []Vertex, bounds nt3dmath.AABB) error {
 	n := s.nodes[id]
-	if n != nil && n.geometry != nil && n.geometry.cpuReleased() {
-		return cpuReleasedNodeError(id, n.Name)
-	}
-	if id == Root || n == nil || n.geometry == nil || n.shared != nil || n.deformation != nil || len(n.lod) > 0 || len(n.geometry.Indices) == 0 {
+	if id == Root || n == nil || n.geometry == nil || n.shared != nil || n.deformation != nil || len(n.lod) > 0 {
 		return fmt.Errorf("nt3d: invalid vertex update node %d", id)
 	}
 	old := n.geometry
-	if first < 0 || first > len(old.Vertices) || len(vertices) > len(old.Vertices)-first {
+	oldVerts := old.vertexCount(&old.Geometry)
+	if old.cpuReleased() {
+		if len(old.Indices) == 0 || first != 0 || len(vertices) != oldVerts {
+			return cpuReleasedNodeError(id, n.Name)
+		}
+	} else if len(old.Indices) == 0 {
+		return fmt.Errorf("nt3d: invalid vertex update node %d", id)
+	}
+	if first < 0 || first > oldVerts || len(vertices) > oldVerts-first {
 		return fmt.Errorf("nt3d: vertex update range out of bounds")
 	}
 	if !bounds.IsValid() || !finiteVec(bounds.Min) || !finiteVec(bounds.Max) || bounds.Min.X > bounds.Max.X || bounds.Min.Y > bounds.Max.Y || bounds.Min.Z > bounds.Max.Z {
@@ -125,16 +134,17 @@ func (s *Scene) UpdateNodeVertices(id NodeID, first int, vertices []Vertex, boun
 		return nil
 	}
 	g := *old
-	if first == 0 && len(vertices) == len(old.Vertices) {
+	if first == 0 && len(vertices) == oldVerts {
 		g.Vertices = slices.Clone(vertices)
 	} else {
 		g.Vertices = slices.Clone(old.Vertices)
 		copy(g.Vertices[first:], vertices)
 	}
-	if len(old.Tangents) > 0 {
+	hadTangents := len(old.Tangents) > 0 || (old.cpu != nil && old.cpu.hasTangents)
+	if hadTangents {
 		if tangents, err := vertexTangents(g.Geometry); err == nil {
 			g.Tangents = tangents
-		} else {
+		} else if len(old.Tangents) == oldVerts {
 			g.Tangents = slices.Clone(old.Tangents)
 			for i := first; i < first+len(vertices); i++ {
 				nrm := g.Vertices[i].Normal
@@ -146,9 +156,16 @@ func (s *Scene) UpdateNodeVertices(id NodeID, first int, vertices []Vertex, boun
 					g.Tangents[i].Direction = perpendicular(nrm)
 				}
 			}
+		} else {
+			g.Tangents = make([]Tangent, len(g.Vertices))
+			for i := range g.Vertices {
+				g.Tangents[i] = Tangent{Direction: perpendicular(g.Vertices[i].Normal), W: 1}
+			}
 		}
 	}
 	s.changed(false, false)
+	unregisterSceneGeometry(old)
+	g.cpu, g.cpuSlot, g.cpuShared = nil, -1, false
 	g.restBounds = bounds
 	g.Bounds = padGeometryBounds(bounds, len(g.Vertices) > 0, g.Displacement.MaxDisplacement())
 	g.meshUpdate = &meshUpdate{revision: s.stateRevision}
@@ -165,17 +182,22 @@ func (s *Scene) UpdateNodeVertices(id NodeID, first int, vertices []Vertex, boun
 // remove tangent frames.
 func (s *Scene) SetNodeVerticesWithTangents(id NodeID, vertices []Vertex, tangents []Tangent, bounds nt3dmath.AABB) error {
 	n := s.nodes[id]
-	if n != nil && n.geometry != nil && n.geometry.cpuReleased() {
-		return cpuReleasedNodeError(id, n.Name)
-	}
-	if id == Root || n == nil || n.geometry == nil || n.shared != nil || n.deformation != nil || len(n.lod) > 0 || len(n.geometry.Indices) == 0 {
+	if id == Root || n == nil || n.geometry == nil || n.shared != nil || n.deformation != nil || len(n.lod) > 0 {
 		return fmt.Errorf("nt3d: invalid vertex update node %d", id)
 	}
 	old := n.geometry
-	if len(vertices) != len(old.Vertices) {
+	if old.cpuReleased() && len(old.Indices) == 0 {
+		return cpuReleasedNodeError(id, n.Name)
+	}
+	if len(old.Indices) == 0 {
+		return fmt.Errorf("nt3d: invalid vertex update node %d", id)
+	}
+	oldVerts := old.vertexCount(&old.Geometry)
+	if len(vertices) != oldVerts {
 		return fmt.Errorf("nt3d: SetNodeVerticesWithTangents requires the same vertex count")
 	}
-	if (len(tangents) > 0) != (len(old.Tangents) > 0) || (len(tangents) > 0 && len(tangents) != len(vertices)) {
+	hadTangents := len(old.Tangents) > 0 || (old.cpu != nil && old.cpu.hasTangents)
+	if (len(tangents) > 0) != hadTangents || (len(tangents) > 0 && len(tangents) != len(vertices)) {
 		return fmt.Errorf("nt3d: tangent presence and length must match existing mesh")
 	}
 	if !bounds.IsValid() || !finiteVec(bounds.Min) || !finiteVec(bounds.Max) || bounds.Min.X > bounds.Max.X || bounds.Min.Y > bounds.Max.Y || bounds.Min.Z > bounds.Max.Z {
@@ -197,6 +219,8 @@ func (s *Scene) SetNodeVerticesWithTangents(id NodeID, vertices []Vertex, tangen
 		g.Tangents = slices.Clone(tangents)
 	}
 	s.changed(false, false)
+	unregisterSceneGeometry(old)
+	g.cpu, g.cpuSlot, g.cpuShared = nil, -1, false
 	g.restBounds = bounds
 	g.Bounds = padGeometryBounds(bounds, len(g.Vertices) > 0, g.Displacement.MaxDisplacement())
 	g.meshUpdate = &meshUpdate{revision: s.stateRevision}

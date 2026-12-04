@@ -27,6 +27,8 @@ type FrameTimes struct {
 	// a multi-period stall misses several slots in one frame, so MissedSlots
 	// can exceed Frames.
 	MissedSlots int
+	// Deprecated: use MissedSlots.
+	Missed int
 }
 
 // Meter keeps running frame-time figures. The zero Meter is ready; it
@@ -73,6 +75,7 @@ func (m *Meter) Figures() FrameTimes {
 			f.MissedSlots += slots - 1
 		}
 	}
+	f.Missed = f.MissedSlots
 	return f
 }
 

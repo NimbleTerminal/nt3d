@@ -133,6 +133,7 @@ func NT3DHostStart(argc C.int, argv **C.char) {
 			if iosBridge.currentFailure() == "" {
 				os.Exit(0)
 			}
+			os.Exit(1)
 		}
 	}()
 }
@@ -193,6 +194,16 @@ func NT3DHostLifecycle(hidden C.int32_t, timestampSeconds C.double) {
 	iosBridge.lifecycle(hidden != 0, float64(timestampSeconds))
 }
 
+// NT3DHostActive reports scene foreground focus resignation (active == 0) and
+// return (active != 0). On resignation while visible it delivers Deactivated
+// and runs one immediate frame synchronously before returning so a privacy
+// cover can be presented before UIKit captures its app-switcher snapshot.
+//
+//export NT3DHostActive
+func NT3DHostActive(active C.int32_t, timestampSeconds C.double) {
+	iosBridge.setActive(active != 0, float64(timestampSeconds))
+}
+
 // NT3DHostFrame runs one display-link tick on the host goroutine. It returns:
 //
 //	 0 while no active Run is ready yet,
@@ -233,6 +244,7 @@ type iosSubmitted struct {
 // platform is what iOS adds to a Host: the CAMetalLayer surface, the wgpu
 // device, and the touch tracker.
 type platform struct {
+	runID        uint64
 	layer        uintptr
 	instance     *wgpu.Instance
 	adapter      *wgpu.Adapter
@@ -274,6 +286,7 @@ func Run(app App, opt Options) error {
 	h := newHost(app, opt)
 
 	runID := iosBridge.beginRun(opt.Title)
+	h.runID = runID
 	layer := iosBridge.waitForLayer(&h.done)
 
 	defer func() {
@@ -341,6 +354,13 @@ func Run(app App, opt Options) error {
 					h.hiddenBefore = false
 					h.shown()
 				}
+			case iosEvDeactivated:
+				if !h.hiddenBefore {
+					h.touches.reset()
+					h.deactivated(ev.at)
+				}
+			case iosEvActivated:
+				h.activated()
 			case iosEvLost:
 				h.lost(ev.text)
 			case iosEvGPUError:
@@ -467,6 +487,10 @@ func (h *Host) draw(now time.Duration, vp Viewport, ins Insets) error {
 		encoder.DiscardEncoding()
 		return err
 	}
+	if h.frameArg.skipPresent {
+		encoder.DiscardEncoding()
+		return nil
+	}
 
 	tSubmit := time.Now()
 	commands, err := encoder.Finish()
@@ -552,11 +576,19 @@ func (h *Host) SetTitle(title string) {
 	iosBridge.setTitle(title)
 }
 
-// show logs the failure and records it for the Swift shell's on-screen alert
-// banner, since an iPad or iPhone has no terminal.
-func (h *Host) show(text string) {
-	log.Print(text)
-	iosBridge.recordFailure(text, true)
+// showBanner logs logText and records bannerText for the Swift shell's
+// on-screen alert banner, since an iPad or iPhone has no terminal.
+func (h *Host) showBanner(logText, bannerText string) {
+	log.Print(logText)
+	iosBridge.recordFailure(bannerText, true)
+}
+
+func (h *Host) simulateDeviceLost(reason string) {
+	if h.runID != 0 && iosBridge.isReady() {
+		iosBridge.enqueueDeviceEvent(h.runID, iosEvLost, reason)
+		return
+	}
+	h.lost(reason)
 }
 
 func showFailure(text string) {

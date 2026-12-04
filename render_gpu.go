@@ -189,8 +189,241 @@ type gpuShared struct {
 	textures               map[textureKey]*gpuTexture
 	texData                map[sharedTexDataKey]*sharedTexData
 	environments           map[envTextureKey]*gpuEnvironmentTexture
+	releasedTexData        map[releasedTexKey]*sharedTexData
+	releasedGeoms          map[uint64]*sharedGeometry
+	deferredTexIDs         []uint64
+	deferredGeomIDs        []uint64
+	closed                 bool
 	releaseCPU             atomic.Bool
+	skipReleasedCPU        atomic.Bool
 	releasedCPUBytes       atomic.Int64
+	encodeUploadBytes      atomic.Int64
+	encodeUploadGeoms      atomic.Int64
+	encodeUploadTextures   atomic.Int64
+	stageUploadBytes       atomic.Int64
+	stageUploadGeoms       atomic.Int64
+	stageUploadTextures    atomic.Int64
+	deferredGPUTextures    atomic.Int64
+	stageUploadNanos       atomic.Int64
+	skippedReleasedCPU     atomic.Int64
+}
+
+func releaseTexDataResources(td *sharedTexData) {
+	if td == nil {
+		return
+	}
+	releaseProceduralMips(td.gpuMips)
+	td.gpuMips = nil
+	if td.view != nil {
+		td.view.Release()
+	}
+	if td.tex != nil {
+		td.tex.Release()
+	}
+}
+
+func releaseSharedGeometryResources(sg *sharedGeometry) {
+	if sg == nil {
+		return
+	}
+	sg.skin.release()
+	releaseBatch(sg.sprite)
+	releaseBatch(sg.sh)
+	releaseBatch(sg.axes)
+	releaseBatch(sg.shBytes)
+	releaseBatch(sg.order)
+	for _, b := range sg.batches {
+		releaseBatch(b)
+	}
+	for _, c := range sg.creases {
+		releaseBatch(c.batch)
+	}
+	sg.creases = nil
+}
+
+func (s *gpuShared) retainReleasedTexture(src *Texture, id uint64) {
+	if s == nil || src == nil || id == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	if s.releasedTexData == nil {
+		s.releasedTexData = make(map[releasedTexKey]*sharedTexData)
+	}
+	for dk, td := range s.texData {
+		if dk.src != src || td == nil {
+			continue
+		}
+		rk := releasedTexKey{texID: id, cutout: dk.cutout, fullSize: dk.fullSize}
+		if s.releasedTexData[rk] == nil {
+			td.refs++
+			s.releasedTexData[rk] = td
+		}
+	}
+}
+
+func (s *gpuShared) retainReleasedGeometry(id uint64) {
+	if s == nil || id == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	sg := s.geometries[geometryKey{shared: id}]
+	if sg == nil {
+		return
+	}
+	if s.releasedGeoms == nil {
+		s.releasedGeoms = make(map[uint64]*sharedGeometry)
+	}
+	if s.releasedGeoms[id] == nil {
+		sg.refs++
+		s.releasedGeoms[id] = sg
+	}
+}
+
+func (s *gpuShared) enqueueReleasedTexCleanup(id uint64) {
+	if s == nil || id == 0 {
+		return
+	}
+	s.mu.Lock()
+	if !s.closed {
+		s.deferredTexIDs = append(s.deferredTexIDs, id)
+	}
+	s.mu.Unlock()
+}
+
+func (s *gpuShared) enqueueReleasedGeomCleanup(id uint64) {
+	if s == nil || id == 0 {
+		return
+	}
+	s.mu.Lock()
+	if !s.closed {
+		s.deferredGeomIDs = append(s.deferredGeomIDs, id)
+	}
+	s.mu.Unlock()
+}
+
+func (s *gpuShared) drainDeferredReleases() {
+	if s == nil {
+		return
+	}
+	var deadTex []*sharedTexData
+	var deadGeom []*sharedGeometry
+	s.mu.Lock()
+	for _, id := range s.deferredTexIDs {
+		for rk, td := range s.releasedTexData {
+			if rk.texID != id {
+				continue
+			}
+			delete(s.releasedTexData, rk)
+			td.refs--
+			if td.refs <= 0 {
+				if s.texData[td.key] == td {
+					delete(s.texData, td.key)
+				}
+				deadTex = append(deadTex, td)
+			}
+		}
+	}
+	s.deferredTexIDs = s.deferredTexIDs[:0]
+
+	for _, id := range s.deferredGeomIDs {
+		if sg := s.releasedGeoms[id]; sg != nil {
+			delete(s.releasedGeoms, id)
+			sg.refs--
+			if sg.refs <= 0 {
+				if s.geometries[sg.key] == sg {
+					delete(s.geometries, sg.key)
+				}
+				deadGeom = append(deadGeom, sg)
+			}
+		}
+	}
+	s.deferredGeomIDs = s.deferredGeomIDs[:0]
+	s.mu.Unlock()
+
+	for _, td := range deadTex {
+		releaseTexDataResources(td)
+	}
+	for _, sg := range deadGeom {
+		releaseSharedGeometryResources(sg)
+	}
+}
+
+func (s *gpuShared) recordTextureUpload(staging bool, bytes int64, standIn bool) {
+	if s == nil || bytes <= 0 {
+		return
+	}
+	if staging {
+		s.stageUploadBytes.Add(bytes)
+		if !standIn {
+			s.stageUploadTextures.Add(1)
+		}
+		return
+	}
+	s.encodeUploadBytes.Add(bytes)
+	if !standIn {
+		s.encodeUploadTextures.Add(1)
+	}
+}
+
+func (s *gpuShared) recordGeometryUpload(staging bool, bytes int64, newGeom bool) {
+	if s == nil {
+		return
+	}
+	if staging {
+		if bytes > 0 {
+			s.stageUploadBytes.Add(bytes)
+		}
+		if newGeom {
+			s.stageUploadGeoms.Add(1)
+		}
+		return
+	}
+	if bytes > 0 {
+		s.encodeUploadBytes.Add(bytes)
+	}
+	if newGeom {
+		s.encodeUploadGeoms.Add(1)
+	}
+}
+
+func (s *gpuShared) uploadStats() GPUUploadStats {
+	if s == nil {
+		return GPUUploadStats{}
+	}
+	return GPUUploadStats{
+		EncodeBytes:         s.encodeUploadBytes.Load(),
+		EncodeGeometries:    s.encodeUploadGeoms.Load(),
+		EncodeTextures:      s.encodeUploadTextures.Load(),
+		UploadBytes:         s.stageUploadBytes.Load(),
+		UploadGeometries:    s.stageUploadGeoms.Load(),
+		UploadTextures:      s.stageUploadTextures.Load(),
+		DeferredGPUTextures: s.deferredGPUTextures.Load(),
+		UploadDuration:      time.Duration(s.stageUploadNanos.Load()),
+		SkippedReleasedCPU:  s.skippedReleasedCPU.Load(),
+	}
+}
+
+func (s *gpuShared) resetUploadStats() {
+	if s == nil {
+		return
+	}
+	s.encodeUploadBytes.Store(0)
+	s.encodeUploadGeoms.Store(0)
+	s.encodeUploadTextures.Store(0)
+	s.stageUploadBytes.Store(0)
+	s.stageUploadGeoms.Store(0)
+	s.stageUploadTextures.Store(0)
+	s.deferredGPUTextures.Store(0)
+	s.stageUploadNanos.Store(0)
+	s.skippedReleasedCPU.Store(0)
 }
 
 func (s *gpuShared) syncFrom(g *gpuRenderer) {
@@ -249,13 +482,44 @@ func (s *gpuShared) copyTo(g *gpuRenderer) {
 }
 
 func (s *gpuShared) release() {
+	var deadTex []*sharedTexData
+	var deadGeom []*sharedGeometry
 	s.mu.Lock()
 	s.refs--
 	if s.refs > 0 {
 		s.mu.Unlock()
 		return
 	}
+	s.closed = true
+	s.deferredTexIDs = nil
+	s.deferredGeomIDs = nil
+	for rk, td := range s.releasedTexData {
+		delete(s.releasedTexData, rk)
+		td.refs--
+		if td.refs <= 0 {
+			if s.texData[td.key] == td {
+				delete(s.texData, td.key)
+			}
+			deadTex = append(deadTex, td)
+		}
+	}
+	for id, sg := range s.releasedGeoms {
+		delete(s.releasedGeoms, id)
+		sg.refs--
+		if sg.refs <= 0 {
+			if s.geometries[sg.key] == sg {
+				delete(s.geometries, sg.key)
+			}
+			deadGeom = append(deadGeom, sg)
+		}
+	}
 	s.mu.Unlock()
+	for _, td := range deadTex {
+		releaseTexDataResources(td)
+	}
+	for _, sg := range deadGeom {
+		releaseSharedGeometryResources(sg)
+	}
 	s.post.release()
 	s.oit.release()
 	for i := range s.msaaSets {
@@ -457,6 +721,7 @@ type gpuRenderer struct {
 	geometries       map[geometryKey]*gpuGeometry
 	texRetireSeq     map[uint64]uint64
 	geomRetireSeq    map[uint64]uint64
+	sceneLiveSeen    map[uint64]*sceneLiveSet
 	nodes            []*gpuGeometry // By frame geometry index.
 	activeGeomNodes  []*gpuGeometry
 	prevGeomNodes    []*gpuGeometry
@@ -477,10 +742,19 @@ type gpuRenderer struct {
 	runOffsets       []uint32    // Each slice's run offset for each slot, one dynamic offset apiece.
 	meshScratch      []byte      // Reusable encoding scratch for in-place mesh updates.
 	flowScratch      []UV        // Reusable vertex flow scratch for in-place mesh updates.
+	uploadSeenGroups map[uploadSetGroup]bool
+	uploadWantSets   map[geometryKey]int
+	uploadCountedTex map[sharedTexDataKey]bool
+	uploadCountGeom  map[geometryKey]uint8
+	gpuMipScratch    gpuMipScratch
+	gpuTimer         sessionGPUTimer
+	statsScratch     StatsScratch
+	lastStats        FrameStats
 	textureUploads   uint64
 	mu               sync.Mutex
 	closed           bool
 	warming          bool // True during GPUSession.Warm so warmed hook programs stay pinned.
+	stagingUpload    bool // True during Upload, Warm, UploadTexture, UploadSharedGeometry.
 	measureTimings   bool // Set by GPU benchmarks to time Encode sub-stages without per-frame overhead in production.
 	lastTimings      gpuEncodeTimings
 	initErr          error
@@ -847,7 +1121,7 @@ func (g *gpuRenderer) encodeWithDrawn(dev *wgpu.Device, encoder *wgpu.CommandEnc
 	if err = g.prepareProcedural(dev, f, g.activeDraws); err != nil {
 		return err
 	}
-	if err = g.prepareTextures(dev, f, g.activeDraws); err != nil {
+	if err = g.prepareTextures(dev, encoder, f, drawn); err != nil {
 		return err
 	}
 	if err = g.prepareEnvironment(dev, f, g.activeDraws); err != nil {
@@ -1012,7 +1286,7 @@ func (g *gpuRenderer) encodeWithDrawn(dev *wgpu.Device, encoder *wgpu.CommandEnc
 		g.lastTimings.plan = time.Since(stageStart)
 		stageStart = time.Now()
 	}
-	if err = g.prepareGeometry(dev, f, g.activeDraws); err != nil {
+	if err = g.prepareGeometry(dev, f, g.activeDraws, drawn); err != nil {
 		return err
 	}
 	if err = g.prepareHooks(dev, f, g.activeDraws); err != nil {
@@ -1094,6 +1368,9 @@ func (g *gpuRenderer) encodeWithDrawn(dev *wgpu.Device, encoder *wgpu.CommandEnc
 		}
 		return g.drawScene(f, snapshot, oitActive, target.Load, false, encoder, color, depth)
 	})
+	if err == nil && !g.warming {
+		g.lastStats = f.statsWithDrawn(drawn, &g.statsScratch, true, g.lod.drawn)
+	}
 	if g.measureTimings {
 		g.lastTimings.passes = time.Since(stageStart)
 	}
@@ -1135,7 +1412,7 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 			colorAtt.View = g.target.msaaColorView
 			colorAtt.ResolveTarget = color
 		}
-		pass, err := encoder.BeginRenderPass(&wgpu.RenderPassDescriptor{ColorAttachments: []wgpu.RenderPassColorAttachment{colorAtt}, DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: depth, DepthLoadOp: gputypes.LoadOpClear, DepthStoreOp: gputypes.StoreOpStore, DepthClearValue: 1, StencilReadOnly: true}})
+		pass, err := g.beginRenderPass(encoder, &wgpu.RenderPassDescriptor{ColorAttachments: []wgpu.RenderPassColorAttachment{colorAtt}, DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: depth, DepthLoadOp: gputypes.LoadOpClear, DepthStoreOp: gputypes.StoreOpStore, DepthClearValue: 1, StencilReadOnly: true}}, gpuStageScene)
 		if err != nil {
 			return err
 		}
@@ -1529,6 +1806,14 @@ func pointPipelineMS(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wgpu
 	return dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{Label: fragment, Layout: layout, Vertex: wgpu.VertexState{Module: shader, EntryPoint: vertex}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: false, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: ms, Fragment: &wgpu.FragmentState{Module: shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: sceneFormat, Blend: &blend, WriteMask: gputypes.ColorWriteMaskAll}}}})
 }
 
+func (g *gpuRenderer) beginRenderPass(enc *wgpu.CommandEncoder, desc *wgpu.RenderPassDescriptor, stage gpuTimingStage) (*wgpu.RenderPassEncoder, error) {
+	return g.gpuTimer.beginRenderPass(enc, desc, stage)
+}
+
+func (g *gpuRenderer) beginComputePass(enc *wgpu.CommandEncoder, desc *wgpu.ComputePassDescriptor, stage gpuTimingStage) (*wgpu.ComputePassEncoder, error) {
+	return g.gpuTimer.beginComputePass(enc, desc, stage)
+}
+
 func (g *gpuRenderer) releaseUploadedCPU(f Frame, activeDraws []int) {
 	if g.shared == nil || !g.shared.releaseCPU.Load() {
 		return
@@ -1536,9 +1821,13 @@ func (g *gpuRenderer) releaseUploadedCPU(f Frame, activeDraws []int) {
 	aniso := f.anisotropy()
 	var keyBuf [7]textureKey
 	releaseItem := func(geom *Geometry, st *geometryState) {
+		var flowMap *Texture
+		if geom.Material != nil && geom.Material.Normal.Flow.Map != nil {
+			flowMap = geom.Material.Normal.Flow.Map.texture
+		}
 		keys, _, _, _ := drawTextureKeys(&keyBuf, geom, st, aniso)
 		for _, tk := range keys {
-			if tk.src != nil {
+			if tk.src != nil && tk.src != flowMap {
 				tk.src.releaseCPU(g.shared)
 			}
 		}
@@ -1591,6 +1880,7 @@ func (g *gpuRenderer) releaseResources() {
 		t.release()
 		delete(g.textures, src)
 	}
+	g.gpuMipScratch.release()
 	g.releaseExternals()
 	g.releaseGPUBoxClamp()
 	if g.environmentBind != nil {
@@ -1602,7 +1892,8 @@ func (g *gpuRenderer) releaseResources() {
 		delete(g.geometries, key)
 	}
 	g.nodes, g.activeGeomNodes, g.prevGeomNodes = nil, nil, nil
-	g.texRetireSeq, g.geomRetireSeq = nil, nil
+	g.texRetireSeq, g.geomRetireSeq, g.sceneLiveSeen = nil, nil, nil
+	g.uploadSeenGroups, g.uploadWantSets, g.uploadCountedTex, g.uploadCountGeom = nil, nil, nil, nil
 	// The last frame's draws and runs point at the sets just released.
 	g.draws, g.blendDraw, g.sortedRuns = nil, nil, nil
 	for i, b := range g.batches {

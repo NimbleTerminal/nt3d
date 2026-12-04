@@ -70,33 +70,35 @@ func (s *Scene) SceneLights(root NodeID) []Light {
 }
 
 func (s *Scene) sceneLightsRelative(root NodeID, ref [3]float64) []Light {
+	return s.sceneLightsRelativeInto(nil, root, ref)
+}
+
+func (s *Scene) sceneLightsRelativeInto(dst []Light, root NodeID, ref [3]float64) []Light {
 	if s.lightCount == 0 {
 		return nil
-	}
-	var out []Light
-	var visit func(NodeID)
-	visit = func(id NodeID) {
-		if len(out) >= MaxLights {
-			return
-		}
-		n := s.nodes[id]
-		if n == nil || !n.Visible {
-			return
-		}
-		if n.light != nil {
-			out = append(out, s.resolveNodeLightRelative(id, n, ref))
-		}
-		for _, c := range n.Children {
-			visit(c)
-			if len(out) >= MaxLights {
-				return
-			}
-		}
 	}
 	if root != Root && !s.visible(root) {
 		return nil
 	}
-	visit(root)
+	out := dst[:0]
+	s.lightVisitStack = append(s.lightVisitStack[:0], root)
+	for len(s.lightVisitStack) > 0 && len(out) < MaxLights {
+		id := s.lightVisitStack[len(s.lightVisitStack)-1]
+		s.lightVisitStack = s.lightVisitStack[:len(s.lightVisitStack)-1]
+		n := s.nodes[id]
+		if n == nil || !n.Visible {
+			continue
+		}
+		if n.light != nil {
+			out = append(out, s.resolveNodeLightRelative(id, n, ref))
+			if len(out) >= MaxLights {
+				break
+			}
+		}
+		for i := len(n.Children) - 1; i >= 0; i-- {
+			s.lightVisitStack = append(s.lightVisitStack, n.Children[i])
+		}
+	}
 	return out
 }
 

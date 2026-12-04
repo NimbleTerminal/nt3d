@@ -16,7 +16,9 @@ func Run(App, Options) error {
 
 func (h *Host) SetTitle(string) {}
 
-func (h *Host) show(string) {}
+func (h *Host) showBanner(string, string) {}
+
+func (h *Host) simulateDeviceLost(reason string) { h.lost(reason) }
 
 func showFailure(string) {}
 

@@ -14,7 +14,13 @@ import (
 // and mipmaps average encoded vectors without sRGB conversion. The sampled
 // vector is normalized after applying Material.Normal.Strength to X and Y.
 func NewNormalMap(src image.Image) (*Texture, error) {
-	t, err := NewTexture(src)
+	return NewNormalMapWithOptions(src, TextureOptions{})
+}
+
+// NewNormalMapWithOptions snapshots a tangent-space RGB normal image with
+// optional mipmap and CPU-retention settings; see NewNormalMap and TextureOptions.
+func NewNormalMapWithOptions(src image.Image, opts TextureOptions) (*Texture, error) {
+	t, err := NewTextureWithOptions(src, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +103,14 @@ func hookRepeat(m *Material) bool {
 // sRGB conversion: red encodes ambient occlusion, green encodes perceptual
 // roughness, and blue encodes metalness in [0,1]. Alpha is ignored.
 func NewORMMap(src image.Image) (*Texture, error) {
-	return asORM(NewNormalMap(src))
+	return NewORMMapWithOptions(src, TextureOptions{})
+}
+
+// NewORMMapWithOptions snapshots a linear occlusion/roughness/metallic RGB
+// image with optional mipmap and CPU-retention settings; see NewORMMap and
+// TextureOptions.
+func NewORMMapWithOptions(src image.Image, opts TextureOptions) (*Texture, error) {
+	return asORM(NewNormalMapWithOptions(src, opts))
 }
 
 // asORM marks a linear-data texture as an ORM map, which is stored and

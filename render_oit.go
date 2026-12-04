@@ -341,10 +341,10 @@ func (g *gpuRenderer) encodeOITPass(f Frame, encoder *wgpu.CommandEncoder, depth
 		revealAtt.View = g.oit.revealMSAAView
 		revealAtt.ResolveTarget = g.oit.revealView
 	}
-	pass, err := encoder.BeginRenderPass(&wgpu.RenderPassDescriptor{
+	pass, err := g.beginRenderPass(encoder, &wgpu.RenderPassDescriptor{
 		ColorAttachments:       []wgpu.RenderPassColorAttachment{accumAtt, revealAtt},
 		DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: depth, DepthLoadOp: gputypes.LoadOpLoad, DepthStoreOp: gputypes.StoreOpStore, StencilReadOnly: true},
-	})
+	}, gpuStageScene)
 	if err != nil {
 		return err
 	}

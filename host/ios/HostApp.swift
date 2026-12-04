@@ -160,6 +160,14 @@ final class HostViewController: UIViewController {
         ])
 
         NotificationCenter.default.addObserver(
+            self, selector: #selector(sceneWillDeactivate(_:)),
+            name: UIScene.willDeactivateNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(sceneDidActivate(_:)),
+            name: UIScene.didActivateNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
             self, selector: #selector(sceneDidEnterBackground(_:)),
             name: UIScene.didEnterBackgroundNotification, object: nil
         )
@@ -210,16 +218,24 @@ final class HostViewController: UIViewController {
         }
 
         if #available(iOS 27.1, *) {
-            let midY = bounds.midY
             for region in view.reservedRegions(kind: .occlusion) where region.isActive {
                 let r = region.frame.intersection(bounds)
                 if r.isNull || r.isEmpty {
                     continue
                 }
-                if r.midY < midY {
-                    top = max(top, r.maxY - bounds.minY)
-                } else {
-                    bottom = max(bottom, bounds.maxY - r.minY)
+                let dTop = r.maxY - bounds.minY
+                let dBottom = bounds.maxY - r.minY
+                let dLeft = r.maxX - bounds.minX
+                let dRight = bounds.maxX - r.minX
+                let best = min(min(dTop, dBottom), min(dLeft, dRight))
+                if best == dTop && dTop < bounds.height * 0.5 {
+                    top = max(top, dTop)
+                } else if best == dBottom && dBottom < bounds.height * 0.5 {
+                    bottom = max(bottom, dBottom)
+                } else if best == dLeft && dLeft < bounds.width * 0.5 {
+                    left = max(left, dLeft)
+                } else if best == dRight && dRight < bounds.width * 0.5 {
+                    right = max(right, dRight)
                 }
             }
         }
@@ -347,12 +363,34 @@ final class HostViewController: UIViewController {
         pollFailure()
     }
 
+    @objc private func sceneWillDeactivate(_ note: Notification) {
+        if let scene = view.window?.windowScene, let sender = note.object as? UIScene, sender !== scene {
+            return
+        }
+        NT3DHostActive(0, monotonicSeconds(CACurrentMediaTime()))
+        pollFailure()
+    }
+
+    @objc private func sceneDidActivate(_ note: Notification) {
+        if let scene = view.window?.windowScene, let sender = note.object as? UIScene, sender !== scene {
+            return
+        }
+        NT3DHostActive(1, monotonicSeconds(CACurrentMediaTime()))
+        pollFailure()
+    }
+
     @objc private func sceneDidEnterBackground(_ note: Notification) {
+        if let scene = view.window?.windowScene, let sender = note.object as? UIScene, sender !== scene {
+            return
+        }
         displayLink?.isPaused = true
         NT3DHostLifecycle(1, monotonicSeconds(CACurrentMediaTime()))
     }
 
     @objc private func sceneWillEnterForeground(_ note: Notification) {
+        if let scene = view.window?.windowScene, let sender = note.object as? UIScene, sender !== scene {
+            return
+        }
         NT3DHostLifecycle(0, monotonicSeconds(CACurrentMediaTime()))
         displayLink?.isPaused = false
     }

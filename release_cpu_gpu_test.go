@@ -421,3 +421,247 @@ func TestGPUSessionReleaseCPUNamesNodeWhenCPUDataNeededLater(t *testing.T) {
 	_, err = session1.RenderToImage(f)
 	assertNamesHero("re-upload after simulated device loss", err)
 }
+
+// GPUSession.Upload with SetReleaseCPU(true) pre-uploads static creased-outline
+// geometry and releases its CPU slices immediately, shares static creases across
+// NewView, exposes typed *CPUReleasedError on unrelated sessions, and supports
+// SetSkipReleasedCPU opt-in recovery.
+func TestGPUReleaseCPUCreasedOutlineUploadAndSkipMode(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+	session.SetReleaseCPU(true)
+
+	s := NewScene()
+	s.SetLook(Look{Background: color.RGBA{R: 20, G: 22, B: 28, A: 255}, Lighting: DefaultLighting()})
+	creasedCube, err := BuildCuboid(Cuboid{
+		Size:  nt3dmath.Vec3{X: 1.4, Y: 1.4, Z: 1.4},
+		Color: color.RGBA{R: 220, G: 180, B: 90, A: 255},
+	})
+	check(t, err)
+	creasedCube.Outline = OutlineStyle{Width: 2, Crease: 30, Color: color.RGBA{R: 15, G: 15, B: 20, A: 255}}
+
+	refCube := creasedCube
+	refScene := NewScene()
+	refScene.SetLook(s.Look())
+	_, err = refScene.SetGeometry("creased", refCube)
+	check(t, err)
+
+	creasedID, err := s.SetGeometry("creased", creasedCube)
+	check(t, err)
+	if s.HeldCPUBytes() <= 0 {
+		t.Fatalf("expected positive HeldCPUBytes before Upload, got %d", s.HeldCPUBytes())
+	}
+
+	uf, err := s.UploadFrame(nil)
+	check(t, err)
+	_, rem, err := session.Upload(uf, 0)
+	check(t, err)
+	if rem != 0 {
+		t.Fatalf("Upload remaining = %d, want 0", rem)
+	}
+	if s.HeldCPUBytes() != 0 || session.ReleasedCPUBytes() <= 0 {
+		t.Fatalf("expected creased-outline CPU data released during Upload: held=%d released=%d", s.HeldCPUBytes(), session.ReleasedCPUBytes())
+	}
+
+	cam := DefaultCamera()
+	f, err := s.StillFrame(cam, 64, 64)
+	check(t, err)
+	gotImg, err := session.RenderToImage(f)
+	check(t, err)
+
+	view, err := session.NewView()
+	check(t, err)
+	defer view.Close()
+	viewImg, err := view.RenderToImage(f)
+	check(t, err)
+	if !sameImage(gotImg, viewImg) {
+		t.Fatal("NewView creased-outline render differs after Upload CPU release")
+	}
+
+	refSession, err := NewGPUSession(dev)
+	check(t, err)
+	defer refSession.Close()
+	refFrame, err := refScene.StillFrame(cam, 64, 64)
+	check(t, err)
+	wantImg, err := refSession.RenderToImage(refFrame)
+	check(t, err)
+	if !sameImage(gotImg, wantImg) {
+		t.Fatal("creased-outline render after Upload CPU release differs from reference")
+	}
+
+	// Add a KeepCPU companion node and verify CPUReleasedError + SetSkipReleasedCPU on refSession.
+	keptCube, err := BuildCuboid(Cuboid{Size: nt3dmath.Vec3{X: 0.8, Y: 0.8, Z: 0.8}, Color: color.RGBA{R: 50, G: 200, B: 100, A: 255}})
+	check(t, err)
+	keptCube.KeepCPU = true
+	_, err = s.SetGeometry("kept", keptCube)
+	check(t, err)
+
+	fMixed, err := s.StillFrame(cam, 64, 64)
+	check(t, err)
+	_, err = refSession.RenderToImage(fMixed)
+	var ce *CPUReleasedError
+	if !errors.As(err, &ce) || ce.Node != creasedID || ce.Name != "creased" {
+		t.Fatalf("expected *CPUReleasedError for node %d ('creased'), got %v (%+v)", creasedID, err, ce)
+	}
+
+	refSession.SetSkipReleasedCPU(true)
+	if !refSession.SkipReleasedCPU() {
+		t.Fatal("expected SkipReleasedCPU() == true")
+	}
+	if _, err := refSession.RenderToImage(fMixed); err != nil {
+		t.Fatalf("RenderToImage with SetSkipReleasedCPU(true) failed: %v", err)
+	}
+	if refSession.UploadStats().SkippedReleasedCPU == 0 {
+		t.Fatal("expected UploadStats().SkippedReleasedCPU > 0 after skipping released draw")
+	}
+}
+
+// Under SetReleaseCPU(true), textures and SharedGeometries temporarily removed
+// from a Scene stay resident on the GPU while reachable in Go so re-adding them
+// later succeeds without ErrCPUReleased, and SetNodePoints + dynamic vertex
+// updates continue working after upload.
+func TestGPUReleaseCPUReturningAssetsAndInPlacePointAndVertexUpdates(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+	session.SetReleaseCPU(true)
+
+	s := NewScene()
+	s.SetLook(Look{Background: color.RGBA{R: 10, G: 12, B: 16, A: 255}, Lighting: Lighting{Ambient: Ambient{Sky: color.RGBA{R: 255, G: 255, B: 255, A: 255}, Intensity: 1}}})
+
+	tileTex := makeReleaseCPUTestTexture(t, color.NRGBA{R: 210, G: 60, B: 180, A: 255})
+	cube, err := BuildCuboid(Cuboid{
+		Size:     nt3dmath.Vec3{X: 1.5, Y: 1.5, Z: 1.5},
+		Material: &Material{Shading: ShadeUnlit, Texture: tileTex},
+	})
+	check(t, err)
+	tileSG, err := NewSharedGeometry(cube)
+	check(t, err)
+
+	tileID, err := s.SetShared("tile-a", tileSG)
+	check(t, err)
+
+	cam := DefaultCamera()
+	f1, err := s.StillFrame(cam, 48, 48)
+	check(t, err)
+	img1, err := session.RenderToImage(f1)
+	check(t, err)
+	if tileTex.HasCPU() {
+		t.Fatal("expected tileTex.HasCPU() == false after GPU upload with SetReleaseCPU(true)")
+	}
+
+	// Stream tile-a out of the scene and render an empty frame so scene eviction runs.
+	check(t, s.Remove(tileID))
+	fEmpty, err := s.StillFrame(cam, 48, 48)
+	check(t, err)
+	_, err = session.RenderToImage(fEmpty)
+	check(t, err)
+
+	// Stream tile-a back in using the same Go *SharedGeometry and *Texture references:
+	// must render identically without ErrCPUReleased!
+	_, err = s.SetShared("tile-a-returned", tileSG)
+	check(t, err)
+	fReturned, err := s.StillFrame(cam, 48, 48)
+	check(t, err)
+	imgReturned, err := session.RenderToImage(fReturned)
+	check(t, err)
+	if !sameImage(img1, imgReturned) {
+		t.Fatal("re-added CPU-released SharedGeometry + Texture rendered differently")
+	}
+
+	// Dynamic SetNodePoints after CPU release:
+	pts1 := []Point{
+		{Position: nt3dmath.Vec3{X: -0.2}, Radius: 6, Color: color.RGBA{R: 255, G: 50, B: 50, A: 255}},
+		{Position: nt3dmath.Vec3{X: 0.2}, Radius: 6, Color: color.RGBA{R: 50, G: 255, B: 50, A: 255}},
+	}
+	ptID, err := s.SetGeometry("particles", Geometry{Points: pts1})
+	check(t, err)
+	fPt1, err := s.StillFrame(cam, 48, 48)
+	check(t, err)
+	_, err = session.RenderToImage(fPt1)
+	check(t, err)
+
+	var ptBounds nt3dmath.AABB
+	ptBounds.Include(nt3dmath.Vec3{X: -1, Y: -1, Z: -1})
+	ptBounds.Include(nt3dmath.Vec3{X: 1, Y: 1, Z: 1})
+	pts2 := []Point{
+		{Position: nt3dmath.Vec3{Y: -0.2}, Radius: 6, Color: color.RGBA{R: 50, G: 120, B: 255, A: 255}},
+		{Position: nt3dmath.Vec3{Y: 0.2}, Radius: 6, Color: color.RGBA{R: 255, G: 220, B: 50, A: 255}},
+	}
+	if err := s.SetNodePoints(ptID, pts2, ptBounds); err != nil {
+		t.Fatalf("SetNodePoints after CPU release failed: %v", err)
+	}
+	fPt2, err := s.StillFrame(cam, 48, 48)
+	check(t, err)
+	if _, err := session.RenderToImage(fPt2); err != nil {
+		t.Fatalf("rendering updated points after CPU release failed: %v", err)
+	}
+
+	// Dynamic SetNodeVertices after initial SetNodeVertices before first upload:
+	grid, err := BuildHeightfield(Heightfield{
+		NX: 5, NY: 5, MinX: -1, MaxX: 1, MinY: -1, MaxY: 1,
+		Sampler: func(x, y float32) float32 { return 0 },
+		Color:   color.RGBA{R: 40, G: 150, B: 220, A: 255},
+	})
+	check(t, err)
+	gridID, err := s.SetGeometry("wave", grid)
+	check(t, err)
+	check(t, s.SetNodeVertices(gridID, grid.Vertices, grid.Bounds))
+	fWave1, err := s.StillFrame(cam, 48, 48)
+	check(t, err)
+	_, err = session.RenderToImage(fWave1)
+	check(t, err)
+	// Even after GPU upload with SetReleaseCPU(true), topology stays retained on meshUpdate nodes!
+	if err := s.SetNodeVertices(gridID, grid.Vertices, grid.Bounds); err != nil {
+		t.Fatalf("second SetNodeVertices after CPU release failed: %v", err)
+	}
+	fWave2, err := s.StillFrame(cam, 48, 48)
+	check(t, err)
+	if _, err := session.RenderToImage(fWave2); err != nil {
+		t.Fatalf("rendering second SetNodeVertices after CPU release failed: %v", err)
+	}
+}
+
+// GPUSession.HasGPUTiming, SetGPUTiming, and GPUTimes run cleanly across Encode,
+// MarkSubmitted, Render, and Close whether or not the adapter advertises
+// FeatureTimestampQuery.
+func TestGPUSessionTimingLifecycle(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+
+	_ = session.HasGPUTiming()
+	check(t, session.SetGPUTiming(true))
+
+	s := NewScene()
+	cube, err := BuildCuboid(Cuboid{Size: nt3dmath.Vec3{X: 1, Y: 1, Z: 1}, Color: color.RGBA{R: 200, G: 90, B: 60, A: 255}})
+	check(t, err)
+	_, err = s.SetGeometry("cube", cube)
+	check(t, err)
+
+	const w, h = 48, 48
+	const format = gputypes.TextureFormatRGBA8Unorm
+	_, viewTarget := createHostTarget(t, dev, w, h, format)
+	target := GPUTarget{Color: viewTarget, Format: format, Width: w, Height: h}
+	f, err := s.StillFrame(DefaultCamera(), w, h)
+	check(t, err)
+
+	for range 3 {
+		check(t, session.Render(f, target))
+	}
+	times := session.GPUTimes()
+	if session.HasGPUTiming() && times.Total <= 0 {
+		t.Fatalf("expected positive GPUTimes().Total when HasGPUTiming() is true, got %+v", times)
+	}
+	if !session.HasGPUTiming() && times != (GPUPassTimes{}) {
+		t.Fatalf("expected zero GPUTimes() when HasGPUTiming() is false, got %+v", times)
+	}
+	check(t, session.SetGPUTiming(false))
+	if session.GPUTimes() != (GPUPassTimes{}) {
+		t.Fatalf("expected zero GPUTimes() after SetGPUTiming(false), got %+v", session.GPUTimes())
+	}
+}

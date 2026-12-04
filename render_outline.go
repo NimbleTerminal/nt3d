@@ -170,11 +170,92 @@ func creaseKeyForDraw(f Frame, d gpuDraw) (creaseUploadKey, uint64, creaseDispla
 	}, poseRev, disp
 }
 
+func staticCreaseKey(geom *Geometry, st *geometryState) creaseUploadKey {
+	var flags uint32
+	if geom.Material != nil && geom.Material.Repeat {
+		flags |= 1
+	}
+	var cutBits uint32
+	if geom.Material != nil && geom.Material.blended() && st.indexCount(geom) > 0 {
+		cutBits = 0xFFFFFFFF
+	} else if geom.Material != nil && geom.Material.cutout() {
+		cutBits = math.Float32bits(geom.Material.threshold())
+	}
+	return creaseUploadKey{
+		angleBits: math.Float32bits(geom.Outline.Crease),
+		cutBits:   cutBits,
+		flags:     flags,
+	}
+}
+
+func encodeCreaseSegmentData(geom *Geometry, st *geometryState, verts []Vertex, flags uint32) []byte {
+	segments := creaseSegments(verts, geom.Indices, geom.UV, geom.Outline.Crease)
+	isTrans := geom.Material != nil && geom.Material.blended() && st.indexCount(geom) > 0
+	cutVal := float32(1)
+	if !isTrans && geom.Material != nil && geom.Material.cutout() {
+		cutVal = geom.Material.threshold()
+	}
+	flagFloat := float32(flags)
+	data := make([]byte, 0, len(segments)*48)
+	for _, v := range segments {
+		alpha := cutVal
+		if isTrans {
+			alpha = v.opacity
+		}
+		data = appendFloats(data, v.pos.X, v.pos.Y, v.pos.Z, v.uv.U, v.normal.X, v.normal.Y, v.normal.Z, v.uv.V, alpha, flagFloat, 0, 0)
+	}
+	return data
+}
+
+func (g *gpuRenderer) ensureStaticCrease(dev *wgpu.Device, node *gpuGeometry, geom *Geometry, st *geometryState) (int64, error) {
+	key := staticCreaseKey(geom, st)
+	c := node.lookupCrease(g.shared, key)
+	var uploaded int64
+	if c == nil {
+		if len(geom.Indices) == 0 && st.cpuReleased() {
+			return 0, ErrCPUReleased
+		}
+		data := encodeCreaseSegmentData(geom, st, geom.Vertices, key.flags)
+		c = &gpuCrease{}
+		if err := g.uploadData(dev, &c.batch, data, 48); err != nil {
+			return 0, err
+		}
+		c.capacity = c.batch.size
+		uploaded = int64(c.batch.size)
+		if g.shared != nil && g.stagingUpload && uploaded > 0 {
+			g.shared.stageUploadBytes.Add(uploaded)
+		}
+		node.storeStaticCrease(g.shared, key, c)
+	}
+	if c.batch.buffer != nil {
+		for _, set := range node.sets {
+			if set.creaseBinds[c] != nil {
+				continue
+			}
+			entries := []wgpu.BindGroupEntry{
+				{Binding: 0, Buffer: g.uniform, Size: uniformSize},
+				{Binding: 1, Buffer: c.batch.buffer, Size: c.capacity},
+				{Binding: 2, Buffer: set.transform, Size: uint64(set.capacity) * instanceRecordSize},
+			}
+			bind, err := dev.CreateBindGroup(&wgpu.BindGroupDescriptor{Layout: g.bindLayout, Entries: entries})
+			if err != nil {
+				return uploaded, err
+			}
+			if set.creaseBinds == nil {
+				set.creaseBinds = map[*gpuCrease]*wgpu.BindGroup{}
+			}
+			set.creaseBinds[c] = bind
+		}
+	}
+	return uploaded, nil
+}
+
 // prepareCreases uploads the crease edges each draw of a creased mesh needs,
 // updating posed or displaced meshes in place when capacity permits, and pairs
 // them with the draw's transforms.
 func (g *gpuRenderer) prepareCreases(dev *wgpu.Device, f Frame) error {
 	g.creaseFrame++
+	skipReleased := g.shared != nil && g.shared.skipReleasedCPU.Load()
 	for _, d := range g.draws {
 		fd := &f.Draws[d.index]
 		geom := &fd.Geometry
@@ -182,30 +263,26 @@ func (g *gpuRenderer) prepareCreases(dev *wgpu.Device, f Frame) error {
 			continue
 		}
 		key, poseRev, disp := creaseKeyForDraw(f, d)
-		c := d.geom.creases[key]
+		staticCrease := poseRev == 0 && !disp.active
+		var c *gpuCrease
+		if staticCrease {
+			c = d.geom.lookupCrease(g.shared, key)
+		} else {
+			c = d.geom.creases[key]
+		}
 		if c == nil || c.poseRevision != poseRev || c.displace != disp {
 			if len(geom.Indices) == 0 && fd.state.cpuReleased() {
-				return cpuReleasedDrawError(fd)
+				if skipReleased {
+					g.shared.skippedReleasedCPU.Add(1)
+					continue
+				}
+				return cpuReleasedResourceError(fd.Node, fd.Name, "crease", nil, nil)
 			}
 			verts := geom.Vertices
 			if disp.active {
 				verts = displacedVertices(geom, disp.world)
 			}
-			segments := creaseSegments(verts, geom.Indices, geom.UV, geom.Outline.Crease)
-			isTrans := fd.transparent()
-			cutVal := float32(1)
-			if !isTrans && geom.Material != nil && geom.Material.cutout() {
-				cutVal = geom.Material.threshold()
-			}
-			flagFloat := float32(key.flags)
-			data := make([]byte, 0, len(segments)*48)
-			for _, v := range segments {
-				alpha := cutVal
-				if isTrans {
-					alpha = v.opacity
-				}
-				data = appendFloats(data, v.pos.X, v.pos.Y, v.pos.Z, v.uv.U, v.normal.X, v.normal.Y, v.normal.Z, v.uv.V, alpha, flagFloat, 0, 0)
-			}
+			data := encodeCreaseSegmentData(geom, &fd.state, verts, key.flags)
 			if c == nil {
 				if len(d.geom.creases) >= maxCreaseAngles {
 					for k, old := range d.geom.creases {
@@ -218,7 +295,7 @@ func (g *gpuRenderer) prepareCreases(dev *wgpu.Device, f Frame) error {
 								delete(set.creaseBinds, old)
 							}
 						}
-						releaseBatch(old.batch)
+						d.geom.releaseCreaseEntry(g.shared, k, old)
 						delete(d.geom.creases, k)
 					}
 				}
@@ -227,10 +304,14 @@ func (g *gpuRenderer) prepareCreases(dev *wgpu.Device, f Frame) error {
 					return err
 				}
 				c.capacity = c.batch.size
-				if d.geom.creases == nil {
-					d.geom.creases = map[creaseUploadKey]*gpuCrease{}
+				if staticCrease {
+					d.geom.storeStaticCrease(g.shared, key, c)
+				} else {
+					if d.geom.creases == nil {
+						d.geom.creases = map[creaseUploadKey]*gpuCrease{}
+					}
+					d.geom.creases[key] = c
 				}
-				d.geom.creases[key] = c
 			} else {
 				c.poseRevision, c.displace = poseRev, disp
 				if len(data) == 0 {

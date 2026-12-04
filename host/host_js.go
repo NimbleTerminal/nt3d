@@ -213,6 +213,14 @@ func (h *Host) listen() {
 	}
 	h.on(window, "resize", true, changed)
 	h.on(window, "orientationchange", true, changed)
+	h.on(window, "blur", true, func(js.Value) {
+		if !h.hiddenBefore {
+			h.deactivated(milliseconds(window.Get("performance").Call("now").Float()))
+		}
+	})
+	h.on(window, "focus", true, func(js.Value) {
+		h.activated()
+	})
 	if vv := window.Get("visualViewport"); vv.Truthy() {
 		h.on(vv, "resize", true, changed)
 	}
@@ -322,6 +330,11 @@ func (h *Host) draw(now time.Duration) error {
 		encoder.DiscardEncoding()
 		return err
 	}
+	if h.frameArg.skipPresent {
+		encoder.DiscardEncoding()
+		h.surface.DiscardTexture()
+		return nil
+	}
 	tSubmit := time.Now()
 	commands, err := encoder.Finish()
 	if err != nil {
@@ -386,12 +399,27 @@ func (h *Host) close() {
 // SetTitle names the page.
 func (h *Host) SetTitle(title string) { js.Global().Get("document").Set("title", title) }
 
-// show writes a failure over the page: on a phone nobody can open a
-// console to find out why the canvas is blank.
-func (h *Host) show(text string) { showFailure(text) }
+// showBanner logs logText to the browser console and writes bannerText over the
+// page, since on a phone nobody can open a console to find out why the canvas
+// is blank.
+func (h *Host) showBanner(logText, bannerText string) {
+	js.Global().Get("console").Call("error", logText)
+	renderFailureBanner(bannerText)
+}
+
+func (h *Host) simulateDeviceLost(reason string) {
+	if !h.done {
+		h.lost(reason)
+		h.finish()
+	}
+}
 
 func showFailure(text string) {
 	js.Global().Get("console").Call("error", text)
+	renderFailureBanner(text)
+}
+
+func renderFailureBanner(text string) {
 	doc := js.Global().Get("document")
 	body := doc.Get("body")
 	if !body.Truthy() {

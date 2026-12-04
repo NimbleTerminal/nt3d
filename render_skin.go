@@ -167,7 +167,7 @@ func (g *gpuRenderer) skinGeometry(dev *wgpu.Device, encoder *wgpu.CommandEncode
 				return err
 			}
 		}
-		pass, err := encoder.BeginComputePass(&wgpu.ComputePassDescriptor{Label: "skin mesh"})
+		pass, err := g.beginComputePass(encoder, &wgpu.ComputePassDescriptor{Label: "skin mesh"}, gpuStageCompute)
 		if err != nil {
 			return err
 		}

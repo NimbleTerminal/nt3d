@@ -162,9 +162,19 @@ type Frame struct {
 	// that are not clustered count against the budget first. A cluster in
 	// view always draws at least one splat, so a frame can run over by up
 	// to one splat per visible cluster. Scene.Frame sets it.
-	SplatBudget  int
-	sceneLive    *sceneLiveSet
-	extraUploads []lodUploadItem
+	SplatBudget   int
+	sceneLive     *sceneLiveSet
+	extraUploads  []lodUploadItem
+	omittedHidden int
+	omittedCulled int
+}
+
+// Omitted returns the counts of geometry draws omitted from f.Draws by
+// Scene.FrameInto or Scene.StillFrameInto when FrameOptions.SkipHidden and
+// FrameOptions.SkipCulled are set. Scene.Frame, Scene.StillFrame, and manual
+// frames report (0, 0).
+func (f Frame) Omitted() (hidden, culled int) {
+	return f.omittedHidden, f.omittedCulled
 }
 
 // DefaultSplatBudget is the splat budget a frame gets when it names none.
@@ -284,12 +294,28 @@ func (s *Scene) frameInto(dst []Draw, camera Camera, width, height int, opts Fra
 		Origin:      frameOrigin, Cull: true, Linear: true, SplatBudget: s.splatBudget,
 		sceneLive: s.liveAssets(),
 	}
-	f.ReflectionProbes = s.reflectionProbesRelative(frameOrigin)
+	if reuseDst {
+		s.frameProbes = s.reflectionProbesRelativeInto(s.frameProbes, frameOrigin)
+		f.ReflectionProbes = s.frameProbes
+	} else {
+		f.ReflectionProbes = s.reflectionProbesRelative(frameOrigin)
+	}
 	// The scene's light nodes are its lights; without any, the look's are.
-	if lights := s.sceneLightsRelative(Root, frameOrigin); len(lights) > 0 {
-		f.Lighting.Lights = lights
+	var sceneLights []Light
+	if reuseDst {
+		s.frameSceneLights = s.sceneLightsRelativeInto(s.frameSceneLights, Root, frameOrigin)
+		sceneLights = s.frameSceneLights
+	} else {
+		sceneLights = s.sceneLightsRelative(Root, frameOrigin)
+	}
+	if len(sceneLights) > 0 {
+		f.Lighting.Lights = sceneLights
 	} else if len(look.Lighting.Lights) > 0 {
-		f.Lighting.Lights = lightsRelative(look.Lighting.Lights, frameOrigin)
+		if reuseDst {
+			f.Lighting.Lights = s.lookLightsRelativeCached(frameOrigin)
+		} else {
+			f.Lighting.Lights = lightsRelative(look.Lighting.Lights, frameOrigin)
+		}
 	}
 	if width < 1 || height < 1 || width > MaxFramePixels || height > MaxFramePixels/width {
 		return f, fmt.Errorf("nt3d: frame area must be 1..%d pixels", MaxFramePixels)
@@ -306,6 +332,7 @@ func (s *Scene) frameInto(dst []Draw, camera Camera, width, height int, opts Fra
 
 	if opts.SkipHidden {
 		nodes := s.visibleGeometryNodes()
+		f.omittedHidden = s.geometryCount - len(nodes)
 		var out []Draw
 		if reuseDst {
 			out = dst[:0]
@@ -324,12 +351,7 @@ func (s *Scene) frameInto(dst []Draw, camera Camera, width, height int, opts Fra
 	}
 
 	seq := s.sequence()
-	nGeom := 0
-	for _, id := range seq {
-		if s.nodes[id].geometry != nil {
-			nGeom++
-		}
-	}
+	nGeom := s.geometryCount
 	var out []Draw
 	reusedSame := false
 	if reuseDst && cap(dst) >= nGeom {
@@ -371,12 +393,14 @@ func (s *Scene) appendNodeDraw(out []Draw, f *Frame, relCam *Camera, frameOrigin
 		visible = visible && inDepth
 	}
 	if opts.SkipHidden && !visible {
+		f.omittedHidden++
 		return out
 	}
 	if opts.SkipCulled && visible && geom.Bounds.IsValid() {
 		pad := overhang(&geom.Geometry, &geom.geometryState)
 		clip := f.Matrix.Mul(world)
 		if clip.Outside(geom.Bounds.Min, geom.Bounds.Max, pad*invW, pad*invH) {
+			f.omittedCulled++
 			return out
 		}
 	}
@@ -536,6 +560,14 @@ func validateFrameDrawn(f Frame, drawnBuf []bool) ([]bool, error) {
 	}
 	// Alpha points order across geometries, one slot each.
 	drawn := f.drawnInto(drawnBuf, 1)
-	_, err := f.planBlend(drawn)
-	return drawn, err
+	alphaSlots := 0
+	for i := range f.Draws {
+		if drawn[i] && f.Draws[i].blendedPoints() && f.Draws[i].Geometry.PointStyle.Blend == AlphaBlend {
+			alphaSlots++
+			if alphaSlots > maxBlendSlots {
+				return drawn, fmt.Errorf("nt3d: frame exceeds GPU binding limit")
+			}
+		}
+	}
+	return drawn, nil
 }

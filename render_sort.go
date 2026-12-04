@@ -62,6 +62,7 @@ type gpuSort struct {
 	resolveBinds                              []resolveBind
 	splatBind                                 *wgpu.BindGroup
 	splatBound                                [4]*wgpu.Buffer // what splatBind was made over
+	timer                                     *sessionGPUTimer
 }
 
 // sortSlot is an alpha point geometry the key pass reads: its point
@@ -309,6 +310,7 @@ func (g *gpuRenderer) encodeSort(dev *wgpu.Device, encoder *wgpu.CommandEncoder,
 		return err
 	}
 	s := &g.sort
+	s.timer = &g.gpuTimer
 	if err := s.ensure(dev, plan.points, len(plan.slots)); err != nil {
 		return err
 	}
@@ -444,7 +446,7 @@ func (s *gpuSort) encodeKeys(dev *wgpu.Device, encoder *wgpu.CommandEncoder, pla
 		}
 		s.keyBinds[slot], s.keyPoints[slot] = bind, sl.points
 	}
-	pass, err := encoder.BeginComputePass(&wgpu.ComputePassDescriptor{Label: "sort keys"})
+	pass, err := s.timer.beginComputePass(encoder, &wgpu.ComputePassDescriptor{Label: "sort keys"}, gpuStageCompute)
 	if err != nil {
 		return err
 	}
@@ -497,7 +499,7 @@ func (s *gpuSort) encodeSortPasses(dev *wgpu.Device, encoder *wgpu.CommandEncode
 		}
 		s.passBinds[i] = bind
 	}
-	pass, err := encoder.BeginComputePass(&wgpu.ComputePassDescriptor{Label: "sort passes"})
+	pass, err := s.timer.beginComputePass(encoder, &wgpu.ComputePassDescriptor{Label: "sort passes"}, gpuStageCompute)
 	if err != nil {
 		return err
 	}
@@ -532,7 +534,7 @@ func (s *gpuSort) encodeRuns(dev *wgpu.Device, encoder *wgpu.CommandEncoder, n i
 		s.runBind = bind
 	}
 	encoder.ClearBuffer(s.counts, 0, s.counts.Size())
-	pass, err := encoder.BeginComputePass(&wgpu.ComputePassDescriptor{Label: "sort runs"})
+	pass, err := s.timer.beginComputePass(encoder, &wgpu.ComputePassDescriptor{Label: "sort runs"}, gpuStageCompute)
 	if err != nil {
 		return err
 	}

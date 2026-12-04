@@ -35,8 +35,9 @@ type Host struct {
 	recognizer *nt3dgesture.Recognizer
 	gestures   []nt3dgesture.Gesture // Reused for each batch recognized.
 
-	done bool  // The host is stopping.
-	err  error // Why, when it failed: what Run returns.
+	done     bool  // The host is stopping.
+	inactive bool  // Deactivated was sent without a matching Activated yet.
+	err      error // Why, when it failed: what Run returns.
 
 	platform // What the browser or the window adds.
 }
@@ -118,7 +119,34 @@ func (h *Host) Fail(err error) {
 		return
 	}
 	h.err, h.done = err, true
-	h.show(err.Error())
+	h.showBanner(err.Error(), err.Error())
+}
+
+// FailBanner ends the host with err (returned by Run and written in full to the
+// developer log/console) while displaying banner on the user-facing failure
+// banner (or err.Error() when banner is empty). The first failure is kept.
+func (h *Host) FailBanner(err error, banner string) {
+	if err == nil || h.err != nil {
+		return
+	}
+	h.err, h.done = err, true
+	if banner == "" {
+		banner = err.Error()
+	}
+	h.showBanner(err.Error(), banner)
+}
+
+// SimulateDeviceLost triggers the host's device-loss path with reason so an
+// application can exercise its Event{Type: DeviceLost} handler and second-Run
+// recovery without needing a hardware GPU reset.
+func (h *Host) SimulateDeviceLost(reason string) {
+	if h == nil {
+		return
+	}
+	if reason == "" {
+		reason = "simulated device loss"
+	}
+	h.simulateDeviceLost(reason)
 }
 
 // ShowFailure puts text where the user can read it — in the banner at the
@@ -226,6 +254,27 @@ func (h *Host) hidden(now time.Duration) {
 func (h *Host) shown() {
 	if h.app.Event != nil {
 		h.app.Event(Event{Type: Shown})
+	}
+}
+
+func (h *Host) deactivated(now time.Duration) {
+	if h.inactive {
+		return
+	}
+	h.inactive = true
+	h.dispatch(h.recognizer.Reset(now, h.gestures[:0]))
+	if h.app.Event != nil {
+		h.app.Event(Event{Type: Deactivated})
+	}
+}
+
+func (h *Host) activated() {
+	if !h.inactive {
+		return
+	}
+	h.inactive = false
+	if h.app.Event != nil {
+		h.app.Event(Event{Type: Activated})
 	}
 }
 

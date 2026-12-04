@@ -96,6 +96,8 @@ var noState geometryState
 type sceneGeometry struct {
 	Geometry
 	geometryState
+	cpuSlot   int
+	cpuShared bool
 }
 
 // Geometry contains points, indexed triangles, boxes, line pairs, and arrow instances.

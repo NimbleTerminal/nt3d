@@ -1074,9 +1074,9 @@ func (g *gpuRenderer) encodeSSAO(dev *wgpu.Device, enc *wgpu.CommandEncoder, ps 
 	}
 
 	runPass := func(dst *wgpu.TextureView, pipe *wgpu.RenderPipeline, bg0, bg1 *wgpu.BindGroup) error {
-		pass, e := enc.BeginRenderPass(&wgpu.RenderPassDescriptor{
+		pass, e := g.beginRenderPass(enc, &wgpu.RenderPassDescriptor{
 			ColorAttachments: []wgpu.RenderPassColorAttachment{{View: dst, LoadOp: gputypes.LoadOpClear, StoreOp: gputypes.StoreOpStore}},
-		})
+		}, gpuStagePost)
 		if e != nil {
 			return e
 		}
@@ -1162,9 +1162,9 @@ func (g *gpuRenderer) encodeBloom(dev *wgpu.Device, enc *wgpu.CommandEncoder, ps
 	}
 
 	runBloom := func(dst *wgpu.TextureView, load gputypes.LoadOp, pipe *wgpu.RenderPipeline, srcBind *wgpu.BindGroup) error {
-		pass, e := enc.BeginRenderPass(&wgpu.RenderPassDescriptor{
+		pass, e := g.beginRenderPass(enc, &wgpu.RenderPassDescriptor{
 			ColorAttachments: []wgpu.RenderPassColorAttachment{{View: dst, LoadOp: load, StoreOp: gputypes.StoreOpStore}},
-		})
+		}, gpuStagePost)
 		if e != nil {
 			return e
 		}
@@ -1286,9 +1286,9 @@ func (g *gpuRenderer) resolveWithPost(dev *wgpu.Device, enc *wgpu.CommandEncoder
 	if target.Load || !fullTarget {
 		loadOp = gputypes.LoadOpLoad
 	}
-	pass, err := enc.BeginRenderPass(&wgpu.RenderPassDescriptor{
+	pass, err := g.beginRenderPass(enc, &wgpu.RenderPassDescriptor{
 		ColorAttachments: []wgpu.RenderPassColorAttachment{{View: target.Color, LoadOp: loadOp, StoreOp: gputypes.StoreOpStore}},
-	})
+	}, gpuStagePost)
 	if err != nil {
 		return err
 	}
@@ -1364,9 +1364,9 @@ func (g *gpuRenderer) resolvePostWithOverlays(dev *wgpu.Device, enc *wgpu.Comman
 		return err
 	}
 
-	pass, err := enc.BeginRenderPass(&wgpu.RenderPassDescriptor{
+	pass, err := g.beginRenderPass(enc, &wgpu.RenderPassDescriptor{
 		ColorAttachments: []wgpu.RenderPassColorAttachment{{View: p.overlayView, LoadOp: gputypes.LoadOpClear, StoreOp: gputypes.StoreOpStore}},
-	})
+	}, gpuStagePost)
 	if err != nil {
 		return err
 	}

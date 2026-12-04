@@ -78,13 +78,20 @@ func (s *Scene) ReflectionProbes() []ReflectionProbe { return slices.Clone(s.ref
 // lights nothing the frame can show, and a frame holding it would be refused
 // whole, so it is left out.
 func (s *Scene) reflectionProbesRelative(origin [3]float64) []ReflectionProbe {
-	shift := func(v nt3dmath.Vec3) nt3dmath.Vec3 {
-		return nt3dmath.Vec3{X: float32(float64(v.X) - origin[0]), Y: float32(float64(v.Y) - origin[1]), Z: float32(float64(v.Z) - origin[2])}
-	}
 	if len(s.reflectionProbes) == 0 {
 		return nil
 	}
-	out := make([]ReflectionProbe, 0, len(s.reflectionProbes))
+	return s.reflectionProbesRelativeInto(make([]ReflectionProbe, 0, len(s.reflectionProbes)), origin)
+}
+
+func (s *Scene) reflectionProbesRelativeInto(dst []ReflectionProbe, origin [3]float64) []ReflectionProbe {
+	if len(s.reflectionProbes) == 0 {
+		return nil
+	}
+	shift := func(v nt3dmath.Vec3) nt3dmath.Vec3 {
+		return nt3dmath.Vec3{X: float32(float64(v.X) - origin[0]), Y: float32(float64(v.Y) - origin[1]), Z: float32(float64(v.Z) - origin[2])}
+	}
+	out := dst[:0]
 	for _, p := range s.reflectionProbes {
 		p.Position, p.Bounds.Min, p.Bounds.Max = shift(p.Position), shift(p.Bounds.Min), shift(p.Bounds.Max)
 		if lo, at, hi := p.Bounds.Min, p.Position, p.Bounds.Max; lo.X < at.X && at.X < hi.X && lo.Y < at.Y && at.Y < hi.Y && lo.Z < at.Z && at.Z < hi.Z {

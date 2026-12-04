@@ -416,10 +416,14 @@ func (s *Scene) applyLODVariantBinding(id NodeID, n *sceneNode, b *variantBindin
 			anyTexChanged = true
 		}
 		if sg := b.lodShared[t]; sg != nil {
-			cand := cloneSceneGeometry(&sg.geometry)
-			cand.Material = cloneMaterial(target)
-			cand.Outline = lg.Outline
-			if storedVertexMaterialEqual(&sg.geometry, cand) {
+			probe := sg.geometry
+			probe.Material = cloneMaterial(target)
+			probe.Outline = lg.Outline
+			if storedVertexMaterialEqual(&sg.geometry, &probe) {
+				unregisterSceneGeometry(lg)
+				cand := cloneSceneGeometry(&sg.geometry)
+				cand.Material = probe.Material
+				cand.Outline = lg.Outline
 				cand.retainKeys = lg.retainKeys
 				cand.lodTierPlusOne = t + 1
 				if n.lod[t].shared == nil {

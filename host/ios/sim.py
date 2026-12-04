@@ -23,6 +23,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True, help="path to simulator .app bundle")
     parser.add_argument("--console", action="store_true", help="attach console stdout/stderr until exit")
+    parser.add_argument("--no-open", action="store_true", help="do not bring Simulator or DeviceHub GUI to front")
     parser.add_argument("--env", action="append", default=[], help="KEY=VALUE environment variable for launch")
     args = parser.parse_args(argv)
 
@@ -64,9 +65,11 @@ def main() -> None:
     if args.console:
         cmd.append("--console-pty")
     cmd.extend([udid, info["CFBundleIdentifier"], *launch_args])
-    subprocess.run(cmd, check=True, env=env)
+    res = subprocess.run(cmd, env=env)
+    if res.returncode != 0:
+        raise SystemExit(res.returncode)
 
-    if not args.console:
+    if not args.console and not args.no_open:
         developer = Path(subprocess.check_output(["xcode-select", "-p"], text=True).strip())
         hub = developer.parent / "Applications" / "DeviceHub.app"
         sim = developer / "Applications" / "Simulator.app"

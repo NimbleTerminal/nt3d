@@ -5,13 +5,21 @@ package nt3d
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"slices"
+	"time"
 	"unsafe"
 
 	"github.com/gogpu/wgpu"
 
 	"nimbleterminal.dev/nt3d/math"
 )
+
+type uploadSetGroup struct {
+	key  geometryKey
+	base *Texture
+	norm *Texture
+}
 
 // Manual frames retain their frame-wide revision/index contract. Scene frames
 // use stable node identities and independent geometry revisions, and shared
@@ -92,6 +100,13 @@ type sharedGeometry struct {
 	meshRevision  uint64
 	skin          *gpuSkin
 	batches       [slotCount]gpuBatch
+	creases       map[creaseUploadKey]*sharedCrease
+}
+
+type sharedCrease struct {
+	batch   gpuBatch
+	refs    int
+	meshRev uint64
 }
 
 func (sg *sharedGeometry) byteSize() int64 {
@@ -148,13 +163,108 @@ type gpuCrease struct {
 	used         uint64 // The crease frame a draw last used it in.
 	poseRevision uint64
 	displace     creaseDisplaceState
+	shared       *sharedCrease
 }
 
-func (n *gpuGeometry) clearCreases() {
-	for _, c := range n.creases {
-		releaseBatch(c.batch)
+func (n *gpuGeometry) lookupCrease(shared *gpuShared, key creaseUploadKey) *gpuCrease {
+	if c := n.creases[key]; c != nil {
+		return c
+	}
+	if n.shared != nil && shared != nil {
+		shared.mu.Lock()
+		sc := n.shared.creases[key]
+		if sc != nil && sc.meshRev == n.creasesRev {
+			sc.refs++
+		} else {
+			sc = nil
+		}
+		shared.mu.Unlock()
+		if sc != nil {
+			c := &gpuCrease{batch: sc.batch, capacity: sc.batch.size, shared: sc}
+			if n.creases == nil {
+				n.creases = make(map[creaseUploadKey]*gpuCrease)
+			}
+			n.creases[key] = c
+			return c
+		}
+	}
+	return nil
+}
+
+func (n *gpuGeometry) storeStaticCrease(shared *gpuShared, key creaseUploadKey, c *gpuCrease) {
+	if n.shared != nil && shared != nil {
+		var freeBatch gpuBatch
+		shared.mu.Lock()
+		if n.shared.creases == nil {
+			n.shared.creases = make(map[creaseUploadKey]*sharedCrease)
+		}
+		if existing := n.shared.creases[key]; existing != nil && existing.meshRev == n.creasesRev {
+			existing.refs++
+			freeBatch = c.batch
+			c.batch = existing.batch
+			c.capacity = existing.batch.size
+			c.shared = existing
+		} else {
+			if existing != nil && existing.refs <= 0 {
+				freeBatch = existing.batch
+				existing.batch = gpuBatch{}
+			}
+			sc := &sharedCrease{batch: c.batch, refs: 1, meshRev: n.creasesRev}
+			n.shared.creases[key] = sc
+			c.shared = sc
+		}
+		shared.mu.Unlock()
+		releaseBatch(freeBatch)
+	}
+	if n.creases == nil {
+		n.creases = make(map[creaseUploadKey]*gpuCrease)
+	}
+	n.creases[key] = c
+}
+
+func (n *gpuGeometry) releaseCreaseEntry(shared *gpuShared, key creaseUploadKey, c *gpuCrease) {
+	if c == nil {
+		return
+	}
+	if c.shared != nil && n.shared != nil && shared != nil {
+		var freeBatch gpuBatch
+		shared.mu.Lock()
+		c.shared.refs--
+		stillCurrent := n.shared.creases[key] == c.shared
+		_, pinned := shared.releasedGeoms[n.shared.key.shared]
+		if c.shared.refs <= 0 && (!pinned || !stillCurrent) {
+			if stillCurrent {
+				delete(n.shared.creases, key)
+			}
+			freeBatch = c.shared.batch
+			c.shared.batch = gpuBatch{}
+		}
+		shared.mu.Unlock()
+		releaseBatch(freeBatch)
+		return
+	}
+	releaseBatch(c.batch)
+}
+
+func (n *gpuGeometry) clearCreases(shared *gpuShared) {
+	for k, c := range n.creases {
+		n.releaseCreaseEntry(shared, k, c)
 	}
 	n.creases = nil
+	if n.shared != nil && shared != nil {
+		var oldBatches []gpuBatch
+		shared.mu.Lock()
+		for k, sc := range n.shared.creases {
+			if sc.refs <= 0 {
+				oldBatches = append(oldBatches, sc.batch)
+				delete(n.shared.creases, k)
+			}
+		}
+		shared.mu.Unlock()
+		for _, b := range oldBatches {
+			releaseBatch(b)
+		}
+	}
 	for _, s := range n.sets {
 		for _, b := range s.creaseBinds {
 			b.Release()
@@ -169,8 +279,8 @@ func (n *gpuGeometry) release(shared *gpuShared) {
 		s.release()
 	}
 	n.sets = nil
-	for _, c := range n.creases {
-		releaseBatch(c.batch)
+	for k, c := range n.creases {
+		n.releaseCreaseEntry(shared, k, c)
 	}
 	n.creases = nil
 	if n.shared != nil && shared != nil {
@@ -185,15 +295,7 @@ func (n *gpuGeometry) release(shared *gpuShared) {
 		}
 		sg := n.shared
 		shared.mu.Unlock()
-		sg.skin.release()
-		releaseBatch(sg.sprite)
-		releaseBatch(sg.sh)
-		releaseBatch(sg.axes)
-		releaseBatch(sg.shBytes)
-		releaseBatch(sg.order)
-		for _, b := range sg.batches {
-			releaseBatch(b)
-		}
+		releaseSharedGeometryResources(sg)
 		return
 	}
 	n.skin.release()
@@ -321,10 +423,11 @@ func frameGeometryKey(f Frame, i int) geometryKey {
 
 func (g *gpuRenderer) evictRetiredGeometries(live *sceneLiveSet, manualUsed map[geometryKey]bool) {
 	if live != nil {
+		g.recordSceneLive(live)
 		if g.geomRetireSeq == nil {
 			g.geomRetireSeq = make(map[uint64]uint64, 2)
 		}
-		if g.geomRetireSeq[live.sceneID] == live.seq {
+		if live.seq <= g.geomRetireSeq[live.sceneID] {
 			return
 		}
 		g.geomRetireSeq[live.sceneID] = live.seq
@@ -359,7 +462,12 @@ func (g *gpuRenderer) ensureGeometryNode(dev *wgpu.Device, key geometryKey, geom
 	node = g.geometries[key]
 	if node == nil {
 		g.shared.mu.Lock()
-		if sg := g.shared.geometries[key]; sg != nil && (!key.manual || sg.manual == manualSig(geom)) {
+		sg := g.shared.geometries[key]
+		if sg == nil && key.shared != 0 && g.shared.releasedGeoms[key.shared] != nil {
+			sg = g.shared.releasedGeoms[key.shared]
+			g.shared.geometries[key] = sg
+		}
+		if sg != nil && (!key.manual || sg.manual == manualSig(geom)) {
 			sg.refs++
 			node = &gpuGeometry{
 				sh:            sg.sh,
@@ -383,7 +491,9 @@ func (g *gpuRenderer) ensureGeometryNode(dev *wgpu.Device, key geometryKey, geom
 			return nil, 0, ErrCPUReleased
 		}
 		node = &gpuGeometry{}
-		for kind, data := range geometryData(geom, st) {
+		var batches [slotCount][]byte
+		batches, g.meshScratch, g.flowScratch = geometryDataWithScratch(geom, st, g.meshScratch[:0], g.flowScratch)
+		for kind, data := range batches {
 			record := 48
 			if kind == slotPoint {
 				record = pointRecord
@@ -451,6 +561,7 @@ func (g *gpuRenderer) ensureGeometryNode(dev *wgpu.Device, key geometryKey, geom
 		g.shared.mu.Unlock()
 		g.geometries[key] = node
 		g.uploads++
+		g.shared.recordGeometryUpload(g.stagingUpload, uploadedBytes, true)
 	}
 	if sceneID != 0 {
 		node.owner.addScene(sceneID)
@@ -477,23 +588,29 @@ func (g *gpuRenderer) ensureGeometryNode(dev *wgpu.Device, key geometryKey, geom
 			if st.cpuReleased() && len(geom.Indices) == 0 {
 				return nil, uploadedBytes, ErrCPUReleased
 			}
-			data, _ := appendMeshRecords(nil, nil, geom, st)
-			if err := g.uploadData(dev, &node.batches[slot], data, 48); err != nil {
+			g.meshScratch, g.flowScratch = appendMeshRecords(g.meshScratch[:0], g.flowScratch, geom, st)
+			if err := g.uploadData(dev, &node.batches[slot], g.meshScratch, 48); err != nil {
 				return nil, uploadedBytes, err
 			}
-			uploadedBytes += int64(node.batches[slot].size)
+			slotBytes := int64(node.batches[slot].size)
 			if slot == slotTextured && st.isExtended(&geom) {
 				node.batches[slotTextured].count = uint32(st.indexCount(&geom))
 			}
+			keptSlot := true
 			if node.shared != nil {
 				g.shared.mu.Lock()
 				if node.shared.batches[slot].buffer == nil {
 					node.shared.batches[slot] = node.batches[slot]
 				} else {
+					keptSlot = false
 					releaseBatch(node.batches[slot])
 					node.batches[slot] = node.shared.batches[slot]
 				}
 				g.shared.mu.Unlock()
+			}
+			if keptSlot {
+				uploadedBytes += slotBytes
+				g.shared.recordGeometryUpload(g.stagingUpload, slotBytes, false)
 			}
 		}
 	}
@@ -506,7 +623,9 @@ func (g *gpuRenderer) ensureGeometryNode(dev *wgpu.Device, key geometryKey, geom
 		if err := g.uploadData(dev, &node.order, orderData(geom.Clusters.Order), 4); err != nil {
 			return nil, uploadedBytes, err
 		}
-		uploadedBytes += int64(node.order.size)
+		orderBytes := int64(node.order.size)
+		uploadedBytes += orderBytes
+		g.shared.recordGeometryUpload(g.stagingUpload, orderBytes, false)
 	}
 	u := st.pointUpdate
 	revision := uint64(0)
@@ -546,7 +665,7 @@ func (g *gpuRenderer) ensureGeometryNode(dev *wgpu.Device, key geometryKey, geom
 		meshRev = mu.revision
 	}
 	if node.creasesRev != meshRev {
-		node.clearCreases()
+		node.clearCreases(g.shared)
 		node.creasesRev = meshRev
 	}
 	if node.meshRevision != meshRev && len(geom.Indices) > 0 {
@@ -593,7 +712,10 @@ func (g *gpuRenderer) ensureGeometryNode(dev *wgpu.Device, key geometryKey, geom
 // the frame's drawn instances into draws: each geometry's opaque instances
 // together, split only by texture, and each transparent instance alone, as
 // blending order needs.
-func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []int) error {
+func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []int, drawn []bool) error {
+	if g.shared != nil {
+		g.shared.drainDeferredReleases()
+	}
 	if g.geometries == nil {
 		g.geometries = make(map[geometryKey]*gpuGeometry)
 	}
@@ -705,6 +827,7 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []i
 	}
 
 	aniso := f.anisotropy()
+	skipReleased := g.shared != nil && g.shared.skipReleasedCPU.Load()
 	for slot, i := range activeDraws {
 		d := &f.Draws[i]
 		geom, st := d.Geometry, &d.state
@@ -715,6 +838,13 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []i
 		node, _, err := g.ensureGeometryNode(dev, key, geom, st, sceneID, manual)
 		if err != nil {
 			if errors.Is(err, ErrCPUReleased) {
+				if skipReleased {
+					if i < len(drawn) {
+						drawn[i] = false
+					}
+					g.shared.skippedReleasedCPU.Add(1)
+					continue
+				}
 				return cpuReleasedDrawError(d)
 			}
 			return err
@@ -796,6 +926,10 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []i
 			st := ex.state
 			if _, _, err := g.ensureGeometryNode(dev, ex.key, ex.geom, &st, sceneID, manual); err != nil {
 				if errors.Is(err, ErrCPUReleased) {
+					if skipReleased {
+						g.shared.skippedReleasedCPU.Add(1)
+						continue
+					}
 					return cpuReleasedNodeError(ex.node, ex.name)
 				}
 				return err
@@ -890,6 +1024,19 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []i
 // budgetBytes > 0, it stops once uploadedBytes >= budgetBytes and returns the
 // count of items in f that still need uploading.
 func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) (uploadedBytes int64, remaining int, err error) {
+	t0 := time.Now()
+	prevStaging := g.stagingUpload
+	g.stagingUpload = true
+	defer func() {
+		g.stagingUpload = prevStaging
+		if uploadedBytes > 0 && g.shared != nil {
+			g.shared.stageUploadNanos.Add(max(1, time.Since(t0).Nanoseconds()))
+		}
+	}()
+
+	if g.shared != nil {
+		g.shared.drainDeferredReleases()
+	}
 	if g.textures == nil {
 		g.textures = make(map[textureKey]*gpuTexture)
 	}
@@ -900,23 +1047,48 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 		g.geometries = make(map[geometryKey]*gpuGeometry)
 	}
 	var sceneID uint64
+	var newestLive *sceneLiveSet
 	manual := f.sceneLive == nil
 	if f.sceneLive != nil {
 		sceneID = f.sceneLive.sceneID
 		g.evictRetiredTextures(f.sceneLive, nil)
 		g.evictRetiredGeometries(f.sceneLive, nil)
+		newestLive = g.sceneLiveSeen[sceneID]
+	}
+	staleSnapshot := newestLive != nil && f.sceneLive != nil && newestLive.seq > f.sceneLive.seq
+	geomStillLive := func(key geometryKey) bool {
+		if !staleSnapshot {
+			return true
+		}
+		_, ok := newestLive.geoms[key]
+		return ok
+	}
+	texStillLive := func(src *Texture) bool {
+		if src == nil {
+			return false
+		}
+		if !staleSnapshot || isStandInTexture(src) {
+			return true
+		}
+		_, ok := newestLive.texs[src]
+		return ok
 	}
 	aniso := f.anisotropy()
 	var keyBuf [7]textureKey
 	var usedExternal map[externalKey]bool
 
-	type uploadSetGroup struct {
-		key  geometryKey
-		base *Texture
-		norm *Texture
+	if g.uploadSeenGroups == nil {
+		g.uploadSeenGroups = make(map[uploadSetGroup]bool, max(16, len(f.Draws)))
+	} else {
+		clear(g.uploadSeenGroups)
 	}
-	seenSetGroups := make(map[uploadSetGroup]bool, len(f.Draws))
-	wantSetsPerKey := make(map[geometryKey]int, len(f.Draws)/2+1)
+	if g.uploadWantSets == nil {
+		g.uploadWantSets = make(map[geometryKey]int, max(16, len(f.Draws)/2+1))
+	} else {
+		clear(g.uploadWantSets)
+	}
+	seenSetGroups := g.uploadSeenGroups
+	wantSetsPerKey := g.uploadWantSets
 	for pos := range f.Draws {
 		i := f.drawIndex(pos)
 		d := &f.Draws[i]
@@ -924,6 +1096,9 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 			continue
 		}
 		k := frameGeometryKey(f, i)
+		if !geomStillLive(k) {
+			continue
+		}
 		if d.transparent() || d.blendedPoints() {
 			wantSetsPerKey[k]++
 			continue
@@ -940,18 +1115,32 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 	}
 	for idx := range f.extraUploads {
 		ex := &f.extraUploads[idx]
+		if !geomStillLive(ex.key) {
+			continue
+		}
 		if wantSetsPerKey[ex.key] < 1 {
 			wantSetsPerKey[ex.key] = 1
 		}
 	}
 
 	itemNeedsUpload := func(key geometryKey, geom *Geometry, st *geometryState) bool {
+		if !geomStillLive(key) {
+			return false
+		}
 		keys, _, _, _ := drawTextureKeys(&keyBuf, geom, st, aniso)
+		allMatTexLive := true
 		for _, tk := range keys {
 			if tk.src == nil || tk.src.shader != "" || tk.src.external.Load() != nil {
 				continue
 			}
+			if !texStillLive(tk.src) {
+				allMatTexLive = false
+				continue
+			}
 			if g.textures[tk] == nil {
+				return true
+			}
+			if td := g.textures[tk].data; td != nil && td.revision.Load() != tk.src.revision.Load() {
 				return true
 			}
 		}
@@ -968,11 +1157,11 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 				return true
 			}
 		}
-		if mapped(*geom) && st.indexCount(geom) > 0 {
+		if allMatTexLive && mapped(*geom) && st.indexCount(geom) > 0 {
 			if g.materialBindLayout == nil {
 				return true
 			}
-			if g.materialBinds[g.materialKey(geom.Material, aniso)] == nil {
+			if mk := g.materialKey(geom.Material, aniso); mk.complete() && g.materialBinds[mk] == nil {
 				return true
 			}
 		}
@@ -980,10 +1169,16 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 		if geom.GPUBoxes == nil && len(node.sets) < wantSets {
 			return true
 		}
+		if geom.Outline.Width > 0 && geom.Outline.Crease > 0 && st.indexCount(geom) >= 3 && st.posed == nil && geom.Displacement == nil {
+			if node.lookupCrease(g.shared, staticCreaseKey(geom, st)) == nil {
+				return true
+			}
+		}
 		return false
 	}
 
 	releaseCPU := g.shared != nil && g.shared.releaseCPU.Load()
+	skipReleased := g.shared != nil && g.shared.skipReleasedCPU.Load()
 	uploadOne := func(key geometryKey, geom Geometry, st *geometryState, nodeID NodeID, nodeName string) (int64, error) {
 		var itemBytes int64
 		keys, sk, hasSprite, texNeeded := drawTextureKeys(&keyBuf, &geom, st, aniso)
@@ -992,22 +1187,32 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 				return 0, err
 			}
 		}
+		allMatTexLive := true
 		for _, tk := range keys {
-			tb, err := g.ensureUploadedTexture(dev, tk, sceneID, manual, &usedExternal)
+			if tk.src == nil {
+				continue
+			}
+			if tk.src.shader != "" || tk.src.external.Load() != nil {
+				if g.shared != nil {
+					g.shared.deferredGPUTextures.Add(1)
+				}
+				continue
+			}
+			if !texStillLive(tk.src) {
+				allMatTexLive = false
+				continue
+			}
+			tb, err := g.ensureUploadedTexture(dev, nil, tk, sceneID, manual, &usedExternal)
 			if err != nil {
 				if errors.Is(err, ErrCPUReleased) {
-					return itemBytes, cpuReleasedNodeError(nodeID, nodeName)
+					return itemBytes, cpuReleasedTextureError(nodeID, nodeName, tk.src)
 				}
 				return itemBytes, err
 			}
 			itemBytes += tb
 		}
-		if hasSprite {
-			if e := g.externalSlots[sk]; e != nil {
-				if err := e.ensureSpriteBind(dev, g.spriteBindLayout); err != nil {
-					return itemBytes, err
-				}
-			} else if t := g.textures[sk]; t != nil {
+		if hasSprite && sk.src != nil && sk.src.shader == "" && sk.src.external.Load() == nil && texStillLive(sk.src) {
+			if t := g.textures[sk]; t != nil {
 				if err := t.ensureSpriteBind(dev, g.spriteBindLayout); err != nil {
 					return itemBytes, err
 				}
@@ -1037,23 +1242,42 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 						return itemBytes, err
 					}
 					itemBytes += instanceRecordSize
+					if g.shared != nil {
+						g.shared.stageUploadBytes.Add(instanceRecordSize)
+					}
 				}
 				node.used = savedUsed
 				node.warmSets = len(node.sets)
 			}
 		}
-		if mapped(geom) && st.indexCount(&geom) > 0 {
-			if _, err := g.ensureMaterialBind(dev, geom.Material, aniso); err != nil {
-				return itemBytes, err
+		if geom.Outline.Width > 0 && geom.Outline.Crease > 0 && st.indexCount(&geom) >= 3 && st.posed == nil && geom.Displacement == nil {
+			cb, cErr := g.ensureStaticCrease(dev, node, &geom, st)
+			itemBytes += cb
+			if cErr != nil {
+				if errors.Is(cErr, ErrCPUReleased) {
+					return itemBytes, cpuReleasedResourceError(nodeID, nodeName, "crease", nil, nil)
+				}
+				return itemBytes, cErr
+			}
+		}
+		if allMatTexLive && mapped(geom) && st.indexCount(&geom) > 0 {
+			if mk := g.materialKey(geom.Material, aniso); mk.complete() {
+				if _, err := g.ensureMaterialBind(dev, geom.Material, aniso); err != nil {
+					return itemBytes, err
+				}
 			}
 		}
 		if releaseCPU {
+			var flowMap *Texture
+			if geom.Material != nil && geom.Material.Normal.Flow.Map != nil {
+				flowMap = geom.Material.Normal.Flow.Map.texture
+			}
 			for _, tk := range keys {
-				if tk.src != nil {
+				if tk.src != nil && tk.src != flowMap && texStillLive(tk.src) {
 					tk.src.releaseCPU(g.shared)
 				}
 			}
-			if st.posed == nil && !(geom.Outline.Width > 0 && geom.Outline.Crease > 0) && st.cpu != nil {
+			if st.posed == nil && geom.Displacement == nil && st.cpu != nil {
 				st.cpu.release(g.shared)
 			}
 		}
@@ -1067,6 +1291,9 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 			continue
 		}
 		key := frameGeometryKey(f, i)
+		if !geomStillLive(key) {
+			continue
+		}
 		if !itemNeedsUpload(key, &d.Geometry, &d.state) {
 			// Ensure scene ownership is recorded even when shared cache already held it.
 			if sceneID != 0 {
@@ -1083,12 +1310,19 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 		added, err := uploadOne(key, d.Geometry, &d.state, d.Node, d.Name)
 		uploadedBytes += added
 		if err != nil {
+			if errors.Is(err, ErrCPUReleased) && skipReleased {
+				g.shared.skippedReleasedCPU.Add(1)
+				continue
+			}
 			return uploadedBytes, remaining, err
 		}
 	}
 
 	for idx := range f.extraUploads {
 		ex := &f.extraUploads[idx]
+		if !geomStillLive(ex.key) {
+			continue
+		}
 		if !itemNeedsUpload(ex.key, &ex.geom, &ex.state) {
 			if sceneID != 0 {
 				if node := g.geometries[ex.key]; node != nil {
@@ -1104,11 +1338,503 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 		added, err := uploadOne(ex.key, ex.geom, &ex.state, ex.node, ex.name)
 		uploadedBytes += added
 		if err != nil {
+			if errors.Is(err, ErrCPUReleased) && skipReleased {
+				g.shared.skippedReleasedCPU.Add(1)
+				continue
+			}
 			return uploadedBytes, remaining, err
 		}
 	}
 
 	return uploadedBytes, remaining, nil
+}
+
+func estimatedTextureUploadBytes(tk textureKey) int64 {
+	src := tk.src
+	if src == nil || src.shader != "" || src.external.Load() != nil {
+		return 0
+	}
+	if len(src.hdr) > 0 {
+		var total int64
+		for _, lv := range src.hdr {
+			total += int64(lv.width * lv.height * 8)
+		}
+		return total
+	}
+	if tk.fullSize || src.noMipmaps || (src.gpuMipmaps && !tk.cutout) {
+		return int64(src.width * src.height * 4)
+	}
+	var total int64
+	for mw, mh := max(1, src.width), max(1, src.height); ; {
+		total += int64(mw * mh * 4)
+		if mw == 1 && mh == 1 {
+			return total
+		}
+		mw = max(1, mw>>1)
+		mh = max(1, mh>>1)
+	}
+}
+
+func estimatedGeometryBaseBytes(geom *Geometry, st *geometryState) int64 {
+	var total int64
+	nPoints := st.pointCount(geom)
+	total += int64(nPoints) * pointRecord
+	total += int64(st.boxCount(geom)) * 48
+	total += int64(st.lineCount(geom)) * 48
+	total += int64(st.arrowCount(geom)) * 48
+	if geom.DropShadow.Strength > 0 && geom.Bounds.IsValid() {
+		total += 48
+	}
+	if nIdx := st.indexCount(geom); nIdx > 0 {
+		meshBytes := int64(nIdx) * 48
+		if mapped(*geom) && st.isExtended(geom) {
+			meshBytes *= 2
+		}
+		total += meshBytes
+	}
+	if geom.PointStyle.Shape == GaussianPoint && nPoints > 0 {
+		compact, p := compactGaussians(geom.PointStyle), geom.GaussianSHPalette
+		shBytes := int64(4 * shHeaderFloats)
+		if !compact {
+			shBytes += int64(len(geom.GaussianSH)) * 12
+			if p != nil {
+				shBytes += int64(len(p.Coefficients)) * 12
+			}
+		}
+		total += shBytes
+	}
+	if !(geom.PointStyle.Shape == GaussianPoint && !geom.PointStyle.Precise || geom.PointStyle.Texture == nil && geom.PointStyle.Shape != GaussianPoint) {
+		total += int64(nPoints) * 48
+	}
+	if compactGaussians(geom.PointStyle) {
+		total += int64(nPoints) * 24
+	}
+	if (compactGaussians(geom.PointStyle) || geom.GaussianSHPalette != nil) && len(geom.GaussianSH) > 0 {
+		compact, p := compactGaussians(geom.PointStyle), geom.GaussianSHPalette
+		labelsAt, paletteAt := shLayout(geom)
+		size := labelsAt
+		if p == nil {
+			size = (3*len(geom.GaussianSH) + 3) &^ 3
+		} else {
+			size = (2*nPoints+3)&^3 + labelsAt
+			if compact {
+				size = (paletteAt + 3*len(p.Coefficients) + 3) &^ 3
+			}
+		}
+		total += int64(size)
+	}
+	if geom.Clusters != nil && geom.PointStyle.Blend == AlphaBlend {
+		total += int64(len(geom.Clusters.Order)) * 4
+	}
+	return total
+}
+
+func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingItems int, err error) {
+	var newestLive *sceneLiveSet
+	if f.sceneLive != nil && g.sceneLiveSeen != nil {
+		newestLive = g.sceneLiveSeen[f.sceneLive.sceneID]
+	}
+	staleSnapshot := newestLive != nil && f.sceneLive != nil && newestLive.seq > f.sceneLive.seq
+	geomStillLive := func(key geometryKey) bool {
+		if !staleSnapshot {
+			return true
+		}
+		_, ok := newestLive.geoms[key]
+		return ok
+	}
+	texStillLive := func(src *Texture) bool {
+		if src == nil {
+			return false
+		}
+		if !staleSnapshot || isStandInTexture(src) {
+			return true
+		}
+		_, ok := newestLive.texs[src]
+		return ok
+	}
+
+	if g.uploadSeenGroups == nil {
+		g.uploadSeenGroups = make(map[uploadSetGroup]bool, max(16, len(f.Draws)))
+	} else {
+		clear(g.uploadSeenGroups)
+	}
+	if g.uploadWantSets == nil {
+		g.uploadWantSets = make(map[geometryKey]int, max(16, len(f.Draws)/2+1))
+	} else {
+		clear(g.uploadWantSets)
+	}
+	if g.uploadCountedTex == nil {
+		g.uploadCountedTex = make(map[sharedTexDataKey]bool, 32)
+	} else {
+		clear(g.uploadCountedTex)
+	}
+	if g.uploadCountGeom == nil {
+		g.uploadCountGeom = make(map[geometryKey]uint8, max(16, len(f.Draws)/2+1))
+	} else {
+		clear(g.uploadCountGeom)
+	}
+
+	aniso := f.anisotropy()
+	var keyBuf [7]textureKey
+
+	for pos := range f.Draws {
+		i := f.drawIndex(pos)
+		d := &f.Draws[i]
+		if d.Geometry.GPUBoxes != nil {
+			continue
+		}
+		k := frameGeometryKey(f, i)
+		if !geomStillLive(k) {
+			continue
+		}
+		if d.transparent() || d.blendedPoints() {
+			g.uploadWantSets[k]++
+			continue
+		}
+		sg := uploadSetGroup{key: k}
+		if d.Geometry.Material != nil {
+			sg.base = baseMap(d.Geometry.Material)
+			sg.norm = normalMap(d.Geometry.Material)
+		}
+		if !g.uploadSeenGroups[sg] {
+			g.uploadSeenGroups[sg] = true
+			g.uploadWantSets[k]++
+		}
+	}
+	for idx := range f.extraUploads {
+		ex := &f.extraUploads[idx]
+		if !geomStillLive(ex.key) {
+			continue
+		}
+		if g.uploadWantSets[ex.key] < 1 {
+			g.uploadWantSets[ex.key] = 1
+		}
+	}
+
+	const (
+		geomFlagBase uint8 = 1 << 0
+		geomFlagMesh uint8 = 1 << 1
+		geomFlagTex  uint8 = 1 << 2
+		geomFlagSets uint8 = 1 << 3
+	)
+
+	inspectItem := func(key geometryKey, geom *Geometry, st *geometryState) {
+		if !geomStillLive(key) {
+			return
+		}
+		keys, _, _, _ := drawTextureKeys(&keyBuf, geom, st, aniso)
+		allMatTexLive := true
+		needs := false
+		for _, tk := range keys {
+			if tk.src == nil || tk.src.shader != "" || tk.src.external.Load() != nil {
+				continue
+			}
+			if !texStillLive(tk.src) {
+				allMatTexLive = false
+				continue
+			}
+			curRev := tk.src.revision.Load()
+			if g.textures != nil {
+				if gt := g.textures[tk]; gt != nil && (gt.data == nil || gt.data.revision.Load() == curRev) {
+					continue
+				}
+			}
+			needs = true
+			dk := sharedTexDataKey{src: tk.src, cutout: tk.cutout, fullSize: tk.fullSize}
+			if !g.uploadCountedTex[dk] {
+				g.uploadCountedTex[dk] = true
+				upToDate := false
+				if g.shared != nil {
+					g.shared.mu.Lock()
+					if td := g.shared.texData[dk]; td != nil && td.revision.Load() == curRev {
+						upToDate = true
+					}
+					g.shared.mu.Unlock()
+				}
+				if !upToDate {
+					remainingBytes += estimatedTextureUploadBytes(tk)
+				}
+			}
+		}
+
+		var node *gpuGeometry
+		if g.geometries != nil {
+			node = g.geometries[key]
+		}
+		var sharedNode *sharedGeometry
+		if node != nil {
+			sharedNode = node.shared
+		} else if g.shared != nil {
+			g.shared.mu.Lock()
+			if sg := g.shared.geometries[key]; sg != nil && (!key.manual || sg.manual == manualSig(*geom)) {
+				sharedNode = sg
+			}
+			g.shared.mu.Unlock()
+		}
+
+		flags := g.uploadCountGeom[key]
+		if node == nil {
+			needs = true
+			if sharedNode == nil && flags&geomFlagBase == 0 {
+				flags |= geomFlagBase
+				if st.indexCount(geom) > 0 {
+					if mapped(*geom) {
+						flags |= geomFlagTex
+					} else {
+						flags |= geomFlagMesh
+					}
+				}
+				remainingBytes += estimatedGeometryBaseBytes(geom, st)
+			}
+		}
+		if nIdx := st.indexCount(geom); nIdx > 0 {
+			slot := slotMesh
+			slotFlag := geomFlagMesh
+			if mapped(*geom) {
+				slot = slotTextured
+				slotFlag = geomFlagTex
+			}
+			hasSlot := (node != nil && node.batches[slot].buffer != nil) || (sharedNode != nil && sharedNode.batches[slot].buffer != nil)
+			if !hasSlot {
+				needs = true
+				if flags&slotFlag == 0 {
+					flags |= slotFlag
+					slotBytes := int64(nIdx) * 48
+					if slot == slotTextured && st.isExtended(geom) {
+						slotBytes *= 2
+					}
+					remainingBytes += slotBytes
+				}
+			}
+		}
+		if allMatTexLive && mapped(*geom) && st.indexCount(geom) > 0 {
+			if g.materialBindLayout == nil {
+				needs = true
+			} else if mk := g.materialKey(geom.Material, aniso); mk.complete() && (g.materialBinds == nil || g.materialBinds[mk] == nil) {
+				needs = true
+			}
+		}
+		if geom.GPUBoxes == nil {
+			curSets, warmSets, curUsed := 0, 0, 0
+			if node != nil {
+				curSets, warmSets, curUsed = len(node.sets), node.warmSets, node.used
+			}
+			wantSets := max(1, curSets+g.uploadWantSets[key]-warmSets)
+			if curSets < wantSets {
+				needs = true
+			}
+			if flags&geomFlagSets == 0 {
+				flags |= geomFlagSets
+				wantTotal := max(1, curUsed+g.uploadWantSets[key])
+				if wantTotal > warmSets && curSets < wantTotal {
+					remainingBytes += int64(wantTotal-curSets) * instanceRecordSize
+				}
+			}
+		}
+		g.uploadCountGeom[key] = flags
+		if needs {
+			remainingItems++
+		}
+	}
+
+	for pos := range f.Draws {
+		i := f.drawIndex(pos)
+		d := &f.Draws[i]
+		if d.Geometry.GPUBoxes != nil {
+			continue
+		}
+		inspectItem(frameGeometryKey(f, i), &d.Geometry, &d.state)
+	}
+	for idx := range f.extraUploads {
+		ex := &f.extraUploads[idx]
+		inspectItem(ex.key, &ex.geom, &ex.state)
+	}
+	return remainingBytes, remainingItems, nil
+}
+
+func (g *gpuRenderer) uploadPinnedTexture(dev *wgpu.Device, tex *Texture) (int64, error) {
+	if tex == nil || !tex.valid() {
+		return 0, fmt.Errorf("nt3d: invalid texture")
+	}
+	if tex.shader != "" || tex.external.Load() != nil {
+		return 0, fmt.Errorf("nt3d: UploadTexture requires an image texture, not a procedural or external texture")
+	}
+	t0 := time.Now()
+	prevStaging := g.stagingUpload
+	g.stagingUpload = true
+	var uploaded int64
+	defer func() {
+		g.stagingUpload = prevStaging
+		if uploaded > 0 && g.shared != nil {
+			g.shared.stageUploadNanos.Add(max(1, time.Since(t0).Nanoseconds()))
+		}
+	}()
+	if g.shared != nil {
+		g.shared.drainDeferredReleases()
+	}
+	if g.textures == nil {
+		g.textures = make(map[textureKey]*gpuTexture)
+	}
+	var usedExternal map[externalKey]bool
+	key := textureKey{src: tex, aniso: MaxAnisotropy}
+	tb, err := g.ensureUploadedTexture(dev, nil, key, 0, false, &usedExternal)
+	if err != nil {
+		return 0, err
+	}
+	uploaded = tb
+	if t := g.textures[key]; t != nil {
+		t.owner.userPin = true
+	}
+	if g.shared != nil && g.shared.releaseCPU.Load() {
+		tex.releaseCPU(g.shared)
+	}
+	return uploaded, nil
+}
+
+func (g *gpuRenderer) releasePinnedTexture(tex *Texture) {
+	allEmpty := true
+	for key, t := range g.textures {
+		if key.src != tex {
+			continue
+		}
+		if t.owner.userPin {
+			t.owner.userPin = false
+		}
+		if t.owner.empty() {
+			g.releaseBindsUsingView(t.view)
+			t.release()
+			delete(g.textures, key)
+		} else {
+			allEmpty = false
+		}
+	}
+	if allEmpty && g.shared != nil {
+		g.shared.enqueueReleasedTexCleanup(tex.ensureID())
+		g.shared.drainDeferredReleases()
+	}
+}
+
+func (g *gpuRenderer) uploadPinnedSharedGeometry(dev *wgpu.Device, sg *SharedGeometry) (int64, error) {
+	if sg == nil {
+		return 0, errors.New("nt3d: nil shared geometry")
+	}
+	t0 := time.Now()
+	prevStaging := g.stagingUpload
+	g.stagingUpload = true
+	var uploaded int64
+	defer func() {
+		g.stagingUpload = prevStaging
+		if uploaded > 0 && g.shared != nil {
+			g.shared.stageUploadNanos.Add(max(1, time.Since(t0).Nanoseconds()))
+		}
+	}()
+	if g.geometries == nil {
+		g.geometries = make(map[geometryKey]*gpuGeometry)
+	}
+	if g.shared != nil {
+		g.shared.drainDeferredReleases()
+	}
+	if g.textures == nil {
+		g.textures = make(map[textureKey]*gpuTexture)
+	}
+	if g.materialBinds == nil {
+		g.materialBinds = make(map[materialBindKey]*wgpu.BindGroup)
+	}
+	geom := sg.geometry.Geometry
+	st := sg.geometry.geometryState
+	var keyBuf [7]textureKey
+	var usedExternal map[externalKey]bool
+	keys, _, _, texNeeded := drawTextureKeys(&keyBuf, &geom, &st, MaxAnisotropy)
+	if texNeeded && (g.materialBindLayout == nil || g.spriteBindLayout == nil || g.textureLayout == nil || g.spriteLayout == nil) {
+		if err := g.ensureTexturePipelines(dev); err != nil {
+			return 0, err
+		}
+	}
+	for _, tk := range keys {
+		if tk.src == nil || tk.src.shader != "" || tk.src.external.Load() != nil {
+			continue
+		}
+		tb, err := g.ensureUploadedTexture(dev, nil, tk, 0, false, &usedExternal)
+		if err != nil {
+			return uploaded, err
+		}
+		uploaded += tb
+		if !isStandInTexture(tk.src) {
+			if t := g.textures[tk]; t != nil {
+				t.owner.userPin = true
+			}
+		}
+	}
+	key := geometryKey{shared: sg.id}
+	node, gb, err := g.ensureGeometryNode(dev, key, geom, &st, 0, false)
+	uploaded += gb
+	if err != nil {
+		return uploaded, err
+	}
+	node.owner.userPin = true
+	if node.warmSets < 1 {
+		savedUsed := node.used
+		node.used = len(node.sets)
+		if len(node.sets) < 1 {
+			set, err := g.instanceSet(dev, node, 1)
+			if err != nil {
+				node.used = savedUsed
+				return uploaded, err
+			}
+			if err := g.bindPoints(dev, node, set, false); err != nil {
+				node.used = savedUsed
+				return uploaded, err
+			}
+			uploaded += instanceRecordSize
+			if g.shared != nil {
+				g.shared.stageUploadBytes.Add(instanceRecordSize)
+			}
+		}
+		node.used = savedUsed
+		node.warmSets = len(node.sets)
+	}
+	if geom.Outline.Width > 0 && geom.Outline.Crease > 0 && st.indexCount(&geom) >= 3 && geom.Displacement == nil {
+		cb, cErr := g.ensureStaticCrease(dev, node, &geom, &st)
+		uploaded += cb
+		if cErr != nil {
+			return uploaded, cErr
+		}
+	}
+	if g.shared != nil && g.shared.releaseCPU.Load() {
+		var flowMap *Texture
+		if geom.Material != nil && geom.Material.Normal.Flow.Map != nil {
+			flowMap = geom.Material.Normal.Flow.Map.texture
+		}
+		for _, tk := range keys {
+			if tk.src != nil && tk.src != flowMap {
+				tk.src.releaseCPU(g.shared)
+			}
+		}
+		if st.cpu != nil && geom.Displacement == nil {
+			st.cpu.release(g.shared)
+		}
+	}
+	return uploaded, nil
+}
+
+func (g *gpuRenderer) releasePinnedSharedGeometry(sg *SharedGeometry) {
+	if g.geometries == nil {
+		return
+	}
+	key := geometryKey{shared: sg.id}
+	node := g.geometries[key]
+	if node == nil || !node.owner.userPin {
+		return
+	}
+	node.owner.userPin = false
+	if node.owner.empty() {
+		node.release(g.shared)
+		delete(g.geometries, key)
+		if g.shared != nil {
+			g.shared.enqueueReleasedGeomCleanup(sg.id)
+			g.shared.drainDeferredReleases()
+		}
+	}
 }
 
 // instanceReach is how many other draws may follow an instanced group before
@@ -1489,6 +2215,11 @@ func appendMeshRecords(dst []byte, flowScratch []UV, geom Geometry, st *geometry
 }
 
 func geometryData(geom Geometry, st *geometryState) (data [slotCount][]byte) {
+	data, _, _ = geometryDataWithScratch(geom, st, nil, nil)
+	return data
+}
+
+func geometryDataWithScratch(geom Geometry, st *geometryState, meshScratch []byte, flowScratch []UV) (data [slotCount][]byte, meshOut []byte, flowOut []UV) {
 	// Each record is twelve floats; each kind is sized once, so encoding
 	// allocates per kind rather than per record.
 	const record = 12 * 4
@@ -1519,12 +2250,14 @@ func geometryData(geom Geometry, st *geometryState) (data [slotCount][]byte) {
 		data[slotPoint] = appendFloats(data[slotPoint], p.Position.X, p.Position.Y, p.Position.Z, sign*p.Radius)
 		data[slotPoint] = binary.LittleEndian.AppendUint32(data[slotPoint], uint32(p.Color.R)|uint32(p.Color.G)<<8|uint32(p.Color.B)<<16|uint32(p.Color.A)<<24)
 	}
+	meshOut, flowOut = meshScratch, flowScratch
 	if len(geom.Indices) > 0 {
 		slot := slotMesh
 		if mapped(geom) {
 			slot = slotTextured
 		}
-		data[slot], _ = appendMeshRecords(nil, nil, geom, st)
+		meshOut, flowOut = appendMeshRecords(meshScratch[:0], flowScratch, geom, st)
+		data[slot] = meshOut
 	}
 	for _, b := range geom.Boxes {
 		vertex(slotBox, Vertex{b.Min, b.Size, b.Color}, 1)
@@ -1535,7 +2268,7 @@ func geometryData(geom Geometry, st *geometryState) (data [slotCount][]byte) {
 	for _, a := range geom.Arrows {
 		data[slotArrow] = appendFloats(data[slotArrow], a.Start.X, a.Start.Y, a.Start.Z, lineWidth(a.Width), a.End.X, a.End.Y, a.End.Z, a.HeadSize, float32(a.Color.R)/255, float32(a.Color.G)/255, float32(a.Color.B)/255, 0)
 	}
-	return
+	return data, meshOut, flowOut
 }
 
 // pointRecord is the bytes of a point's record: position and radius, four

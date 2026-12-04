@@ -150,3 +150,42 @@ func FuzzFit(f *testing.F) {
 		}
 	})
 }
+
+// mergeOcclusionInsets assigns each active occlusion rectangle to the nearest
+// edge by penetration depth and caps every inset below half the viewport side,
+// so a full-height vertical side strip sets Left or Right rather than inflating
+// Bottom to the full viewport height.
+func TestMergeOcclusionInsetsClassifiesNearestEdge(t *testing.T) {
+	const viewW, viewH = 1376.0, 1032.0
+
+	// 1. Full-height left edge strip (x: 0..24, y: 0..1032): midY == bounds.midY!
+	// Previously became bottom = 1032; must set Left = 24 and leave Bottom = 0.
+	ins := mergeOcclusionRect(Insets{}, 0, 0, viewW, viewH, 0, 0, 24, viewH)
+	if ins != (Insets{Left: 24}) {
+		t.Fatalf("left strip insets = %+v, want Left=24", ins)
+	}
+
+	// 2. Full-height right edge strip (x: 1350..1376, y: 0..1032): must set Right = 26.
+	ins = mergeOcclusionRect(ins, 0, 0, viewW, viewH, 1350, 0, 26, viewH)
+	if ins != (Insets{Left: 24, Right: 26}) {
+		t.Fatalf("right strip insets = %+v, want Left=24 Right=26", ins)
+	}
+
+	// 3. Top-left iPadOS window-controls pill (x: 12..80, y: 12..53): dTop=53 < dLeft=80.
+	ins = mergeOcclusionRect(ins, 0, 0, viewW, viewH, 12, 12, 68, 41)
+	if ins != (Insets{Top: 53, Left: 24, Right: 26}) {
+		t.Fatalf("window-controls pill insets = %+v, want Top=53 Left=24 Right=26", ins)
+	}
+
+	// 4. Bottom home-indicator bar (x: 488..888, y: 1012..1027): dBottom=20.
+	ins = mergeOcclusionRect(ins, 0, 0, viewW, viewH, 488, 1012, 400, 15)
+	if ins != (Insets{Top: 53, Right: 26, Bottom: 20, Left: 24}) {
+		t.Fatalf("home-bar insets = %+v, want Top=53 Right=26 Bottom=20 Left=24", ins)
+	}
+
+	// 5. Pathological full-screen rect covering the whole view must be ignored (< 0.5 * side).
+	ins = mergeOcclusionRect(ins, 0, 0, viewW, viewH, 0, 0, viewW, viewH)
+	if ins != (Insets{Top: 53, Right: 26, Bottom: 20, Left: 24}) {
+		t.Fatalf("full-screen rect inflated insets = %+v", ins)
+	}
+}

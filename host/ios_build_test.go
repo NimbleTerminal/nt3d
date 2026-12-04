@@ -208,3 +208,206 @@ func TestIOSBuildScriptFlagsAndValidation(t *testing.T) {
 		t.Fatalf("App.xcconfig did not include %q after Signing.local.xcconfig:\n%s", extraXC, xc)
 	}
 }
+
+// build.sh mirrors --resources (removing stale files on rebuild without
+// touching non-resource bundle files), supports --clean, quotes multi-token
+// --goflags safely with -trimpath enabled by default, strips symbols in Release,
+// and removes any partial .app bundle if the build fails.
+func TestIOSBuildScriptResourcesMirrorCleanQuotedGoflagsAndFailureCleanup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script test")
+	}
+	script, err := filepath.Abs(filepath.Join("ios", "build.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tmp := t.TempDir()
+	pkgDir := filepath.Join(tmp, "app")
+	resDir := filepath.Join(tmp, "res")
+	outDir := filepath.Join(tmp, "out")
+	for _, d := range []string{pkgDir, resDir, outDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(resDir, "keep.txt"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(resDir, "stale.txt"), []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	genCmd := exec.Command("sh", script,
+		"--pkg", pkgDir,
+		"--name", "MirrorApp",
+		"--out", outDir,
+		"--goflags", "-ldflags='-X main.build=hello world'",
+		"--resources", resDir,
+		"iphonesimulator",
+	)
+	genCmd.Env = append(os.Environ(), "NT3D_IOS_SKIP_XCODEBUILD=1")
+	if out, err := genCmd.CombinedOutput(); err != nil {
+		t.Fatalf("build.sh failed: %v\n%s", err, out)
+	}
+
+	proj := filepath.Join(outDir, "project")
+	prepareBytes, err := os.ReadFile(filepath.Join(proj, "prepare.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepare := string(prepareBytes)
+	if !strings.Contains(prepare, "-trimpath") {
+		t.Fatalf("prepare.sh did not pass -trimpath by default:\n%s", prepare)
+	}
+	if !strings.Contains(prepare, "'-ldflags=-X main.build=hello world'") {
+		t.Fatalf("prepare.sh did not preserve quoted --goflags token:\n%s", prepare)
+	}
+
+	xcBytes, err := os.ReadFile(filepath.Join(proj, "App.xcconfig"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(xcBytes), "STRIP_INSTALLED_PRODUCT = YES") {
+		t.Fatalf("App.xcconfig missing Release symbol strip settings:\n%s", xcBytes)
+	}
+
+	// Execute copy-resources.sh against a simulated .app directory with an Info.plist.
+	bundleDir := filepath.Join(outDir, "MirrorApp.app")
+	if err := os.MkdirAll(bundleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundleDir, "Info.plist"), []byte("<plist/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	copyScript := filepath.Join(proj, "copy-resources.sh")
+	runCopy := func() {
+		t.Helper()
+		c := exec.Command("sh", copyScript)
+		c.Env = append(os.Environ(),
+			"SRCROOT="+proj,
+			"TARGET_BUILD_DIR="+outDir,
+			"UNLOCALIZED_RESOURCES_FOLDER_PATH=MirrorApp.app",
+		)
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("copy-resources.sh failed: %v\n%s", err, out)
+		}
+	}
+	runCopy()
+	if _, err := os.Stat(filepath.Join(bundleDir, "stale.txt")); err != nil {
+		t.Fatalf("stale.txt was not copied initially: %v", err)
+	}
+
+	// Remove stale.txt from source resDir and re-run copy-resources.sh:
+	// stale.txt must be removed from MirrorApp.app while Info.plist and keep.txt remain!
+	if err := os.Remove(filepath.Join(resDir, "stale.txt")); err != nil {
+		t.Fatal(err)
+	}
+	runCopy()
+	if _, err := os.Stat(filepath.Join(bundleDir, "stale.txt")); !os.IsNotExist(err) {
+		t.Fatalf("removed resource stale.txt remained in reused .app bundle (err=%v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(bundleDir, "keep.txt")); err != nil {
+		t.Fatalf("keep.txt missing after mirror sync: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(bundleDir, "Info.plist")); err != nil {
+		t.Fatalf("Info.plist removed by resource mirror sync: %v", err)
+	}
+
+	// --clean removes existing MirrorApp.app.
+	cleanCmd := exec.Command("sh", script, "--clean", "--pkg", pkgDir, "--name", "MirrorApp", "--out", outDir, "iphonesimulator")
+	cleanCmd.Env = append(os.Environ(), "NT3D_IOS_SKIP_XCODEBUILD=1")
+	if out, err := cleanCmd.CombinedOutput(); err != nil {
+		t.Fatalf("build.sh --clean failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(bundleDir); !os.IsNotExist(err) {
+		t.Fatalf("--clean left old .app bundle behind (err=%v)", err)
+	}
+
+	// A failing xcodebuild must delete any partial $out/$name.app so stale binaries never linger.
+	fakeBin := filepath.Join(tmp, "fakebin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeXcodebuild := "#!/bin/sh\nmkdir -p \"" + bundleDir + "\"\ntouch \"" + filepath.Join(bundleDir, "partial") + "\"\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(fakeBin, "xcodebuild"), []byte(fakeXcodebuild), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	failCmd := exec.Command("sh", script, "--pkg", pkgDir, "--name", "MirrorApp", "--out", outDir, "iphonesimulator")
+	failCmd.Env = append(os.Environ(), "PATH="+fakeBin+":"+os.Getenv("PATH"))
+	if _, err := failCmd.CombinedOutput(); err == nil {
+		t.Fatal("expected build.sh with failing xcodebuild to return non-zero")
+	}
+	if _, err := os.Stat(bundleDir); !os.IsNotExist(err) {
+		t.Fatalf("failed build left partial %s behind (err=%v)", bundleDir, err)
+	}
+}
+
+// sim.py supports --no-open to suppress launching GUI Simulator/DeviceHub apps
+// and propagates non-zero process exit codes under --console.
+func TestIOSSimPyNoOpenAndExitPropagation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX script test")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 unavailable")
+	}
+	simPy, err := filepath.Abs(filepath.Join("ios", "sim.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tmp := t.TempDir()
+	appBundle := filepath.Join(tmp, "Test.app")
+	if err := os.MkdirAll(appBundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plist := `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>MinimumOSVersion</key><string>18.0</string>
+<key>CFBundleIdentifier</key><string>dev.nimbleterminal.test</string>
+</dict></plist>`
+	if err := os.WriteFile(filepath.Join(appBundle, "Info.plist"), []byte(plist), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeBin := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	openMarker := filepath.Join(tmp, "opened")
+	if err := os.WriteFile(filepath.Join(fakeBin, "open"), []byte("#!/bin/sh\ntouch \""+openMarker+"\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeXcrun := `#!/bin/sh
+if [ "$2" = "list" ]; then
+  printf '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-18-0":[{"udid":"SIM-1","name":"iPad Pro","state":"Booted"}]}}\n'
+  exit 0
+fi
+if [ "$2" = "launch" ]; then
+  exit "${FAKE_LAUNCH_EXIT:-0}"
+fi
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(fakeBin, "xcrun"), []byte(fakeXcrun), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. --no-open launches without invoking open(1).
+	cmdNoOpen := exec.Command("python3", simPy, "--app", appBundle, "--no-open")
+	cmdNoOpen.Env = append(os.Environ(), "PATH="+fakeBin+":"+os.Getenv("PATH"))
+	if out, err := cmdNoOpen.CombinedOutput(); err != nil {
+		t.Fatalf("sim.py --no-open failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(openMarker); !os.IsNotExist(err) {
+		t.Fatal("sim.py --no-open still invoked open(1)")
+	}
+
+	// 2. --console propagates non-zero exit code from simctl launch.
+	cmdFail := exec.Command("python3", simPy, "--app", appBundle, "--console")
+	cmdFail.Env = append(os.Environ(), "PATH="+fakeBin+":"+os.Getenv("PATH"), "FAKE_LAUNCH_EXIT=7")
+	if _, err := cmdFail.CombinedOutput(); err == nil {
+		t.Fatal("expected sim.py --console to exit non-zero when launched app fails")
+	}
+}

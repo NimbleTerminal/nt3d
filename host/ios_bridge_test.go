@@ -4,6 +4,7 @@ package nt3dhost
 
 import (
 	"bytes"
+	"errors"
 	"log"
 	"strings"
 	"testing"
@@ -311,5 +312,139 @@ func TestIOSBridgeLifecycleAndRotationRedraw(t *testing.T) {
 	}
 	if len(rec.gestures) == 0 || rec.gestures[len(rec.gestures)-1].Type != nt3dgesture.DragEnd || !rec.gestures[len(rec.gestures)-1].Canceled {
 		t.Fatalf("gestures on background = %+v, want trailing canceled DragEnd", rec.gestures)
+	}
+}
+
+// FailBanner logs the full underlying error while showing a separate user
+// banner, SimulateDeviceLost triggers Event{Type: DeviceLost} + ErrDeviceLost,
+// and Frame.SkipPresent marks the frame to discard presentation without failing.
+func TestHostFailBannerSimulateDeviceLostAndSkipPresent(t *testing.T) {
+	var logBuf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(prev)
+
+	h := newHost(App{}, Options{})
+	techErr := errors.New("shader compile line 412: unexpected token")
+	h.FailBanner(techErr, "Graphics setup could not finish on this device.")
+	if !errors.Is(h.err, techErr) || !h.done {
+		t.Fatalf("FailBanner state: err=%v done=%v", h.err, h.done)
+	}
+	if !strings.Contains(logBuf.String(), "shader compile line 412") {
+		t.Fatalf("FailBanner did not log full technical error: %q", logBuf.String())
+	}
+
+	var gotLost Event
+	h2 := newHost(App{
+		Event: func(e Event) {
+			if e.Type == DeviceLost {
+				gotLost = e
+			}
+		},
+	}, Options{})
+	h2.SimulateDeviceLost("watchdog timeout")
+	if gotLost.Type != DeviceLost || !errors.Is(gotLost.Err, ErrDeviceLost) || !errors.Is(h2.err, ErrDeviceLost) {
+		t.Fatalf("SimulateDeviceLost: event=%+v err=%v", gotLost, h2.err)
+	}
+
+	var f Frame
+	if f.SkippedPresent() {
+		t.Fatal("fresh Frame reported SkippedPresent")
+	}
+	f.SkipPresent()
+	if !f.SkippedPresent() {
+		t.Fatal("SkipPresent did not mark Frame")
+	}
+}
+
+// Scene deactivation (UIScene.willDeactivateNotification) delivers Deactivated
+// and synchronously draws one immediate frame before returning so a privacy
+// cover is presented before the OS app-switcher snapshot, then delivers
+// Activated on return.
+func TestIOSBridgeDeactivatedDrawsImmediateFrameBeforeReturning(t *testing.T) {
+	b := newIOSBridge()
+	b.attachLayer(0xBEEF, 1032, 1376, 2, 32, 0, 20, 0)
+
+	var events []EventType
+	framesAfterDeactivate := 0
+	sawDeactivated := false
+
+	h := newHost(App{
+		Event: func(e Event) {
+			events = append(events, e.Type)
+			if e.Type == Deactivated {
+				sawDeactivated = true
+			}
+		},
+	}, Options{})
+
+	_ = b.beginRun("Privacy")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = b.markReady()
+		var local []iosEvent
+		for {
+			var (
+				doFrame bool
+				frameAt time.Duration
+				vp      Viewport
+				ins     Insets
+				ok      bool
+			)
+			local, doFrame, frameAt, vp, ins, ok = b.nextBatch(local[:0], &h.done)
+			if !ok {
+				return
+			}
+			for i := range local {
+				switch local[i].kind {
+				case iosEvDeactivated:
+					h.deactivated(local[i].at)
+				case iosEvActivated:
+					h.activated()
+				}
+			}
+			if doFrame {
+				_, _, _ = h.begin(frameAt, vp, ins)
+				if sawDeactivated {
+					framesAfterDeactivate++
+				}
+				b.finishFrame(true)
+			}
+		}
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for !b.isReady() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+
+	// setActive(false) must deliver Deactivated AND complete 1 frame before returning!
+	b.setActive(false, 0.5)
+	if framesAfterDeactivate != 1 {
+		t.Fatalf("frames drawn synchronously during setActive(false) = %d, want 1", framesAfterDeactivate)
+	}
+	b.setActive(true, 1.0)
+	// Tick once to flush Activated event batch.
+	_ = b.tick(1.016)
+
+	h.Stop()
+	b.mu.Lock()
+	b.cond.Broadcast()
+	b.mu.Unlock()
+	<-done
+	b.endRun()
+
+	hasDeact, hasAct := false, false
+	for _, et := range events {
+		if et == Deactivated {
+			hasDeact = true
+		}
+		if et == Activated {
+			hasAct = true
+		}
+	}
+	if !hasDeact || !hasAct {
+		t.Fatalf("lifecycle events = %v, want both Deactivated and Activated", events)
 	}
 }

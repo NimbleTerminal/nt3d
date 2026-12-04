@@ -391,7 +391,7 @@ func (g *gpuRenderer) encodePlainResolve(dev *wgpu.Device, encoder *wgpu.Command
 	if target.Load || !fullTarget {
 		loadOp = gputypes.LoadOpLoad
 	}
-	pass, err := encoder.BeginRenderPass(&wgpu.RenderPassDescriptor{ColorAttachments: []wgpu.RenderPassColorAttachment{{View: target.Color, LoadOp: loadOp, StoreOp: gputypes.StoreOpStore}}})
+	pass, err := g.beginRenderPass(encoder, &wgpu.RenderPassDescriptor{ColorAttachments: []wgpu.RenderPassColorAttachment{{View: target.Color, LoadOp: loadOp, StoreOp: gputypes.StoreOpStore}}}, gpuStagePost)
 	if err != nil {
 		return err
 	}

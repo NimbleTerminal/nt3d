@@ -120,7 +120,7 @@ func (g *gpuRenderer) prepareSnapshot(dev *wgpu.Device, w, h int) (err error) {
 // refreshes both textures; only depth is consumed by the remaining particles.
 func (g *gpuRenderer) captureScene(e *wgpu.CommandEncoder) error {
 	s := &g.screen
-	p, err := e.BeginRenderPass(&wgpu.RenderPassDescriptor{ColorAttachments: []wgpu.RenderPassColorAttachment{{View: s.colorView, LoadOp: gputypes.LoadOpClear, StoreOp: gputypes.StoreOpStore}}, DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: s.depthView, DepthLoadOp: gputypes.LoadOpClear, DepthStoreOp: gputypes.StoreOpStore, DepthClearValue: 1, StencilReadOnly: true}})
+	p, err := g.beginRenderPass(e, &wgpu.RenderPassDescriptor{ColorAttachments: []wgpu.RenderPassColorAttachment{{View: s.colorView, LoadOp: gputypes.LoadOpClear, StoreOp: gputypes.StoreOpStore}}, DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: s.depthView, DepthLoadOp: gputypes.LoadOpClear, DepthStoreOp: gputypes.StoreOpStore, DepthClearValue: 1, StencilReadOnly: true}}, gpuStageScene)
 	if err != nil {
 		return err
 	}
@@ -135,7 +135,7 @@ func (g *gpuRenderer) resumeScene(e *wgpu.CommandEncoder, color, depth *wgpu.Tex
 		att.View = g.target.msaaColorView
 		att.ResolveTarget = color
 	}
-	return e.BeginRenderPass(&wgpu.RenderPassDescriptor{ColorAttachments: []wgpu.RenderPassColorAttachment{att}, DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: depth, DepthLoadOp: gputypes.LoadOpLoad, DepthStoreOp: gputypes.StoreOpStore, StencilReadOnly: true}})
+	return g.beginRenderPass(e, &wgpu.RenderPassDescriptor{ColorAttachments: []wgpu.RenderPassColorAttachment{att}, DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: depth, DepthLoadOp: gputypes.LoadOpLoad, DepthStoreOp: gputypes.StoreOpStore, StencilReadOnly: true}}, gpuStageScene)
 }
 
 const captureShader = `

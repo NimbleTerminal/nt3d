@@ -5,6 +5,7 @@ package nt3d
 import (
 	"errors"
 	"image"
+	"sync/atomic"
 
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
@@ -21,6 +22,33 @@ type sharedTexData struct {
 	byteSize int64
 	key      sharedTexDataKey
 	refs     int
+	revision atomic.Uint64
+	gpuMips  []proceduralMip
+}
+
+type gpuMipScratch struct {
+	w, h int
+	data bool
+	mips []proceduralMip
+}
+
+func releaseProceduralMips(mips []proceduralMip) {
+	for _, mip := range mips {
+		if mip.downBind != nil {
+			mip.downBind.Release()
+		}
+		if mip.view != nil {
+			mip.view.Release()
+		}
+		if mip.tex != nil {
+			mip.tex.Release()
+		}
+	}
+}
+
+func (s *gpuMipScratch) release() {
+	releaseProceduralMips(s.mips)
+	*s = gpuMipScratch{}
 }
 
 type gpuTexture struct {
@@ -88,6 +116,10 @@ func (t *gpuTexture) release() {
 		t.sampler.Release()
 	}
 	if releaseTexData {
+		if t.data != nil {
+			releaseProceduralMips(t.data.gpuMips)
+			t.data.gpuMips = nil
+		}
 		if t.view != nil {
 			t.view.Release()
 		}
@@ -105,6 +137,14 @@ type materialBindKey struct {
 
 func (k materialBindKey) usesView(v *wgpu.TextureView) bool {
 	return k.baseView == v || k.normalView == v || k.ormView == v || k.emissiveView == v || k.lightMapView == v
+}
+
+func (k materialBindKey) complete() bool {
+	return k.baseView != nil && k.baseSamp != nil &&
+		k.normalView != nil && k.normalSamp != nil &&
+		k.ormView != nil && k.ormSamp != nil &&
+		k.emissiveView != nil && k.emissiveSamp != nil &&
+		k.lightMapView != nil && k.lightMapSamp != nil
 }
 
 func (g *gpuRenderer) releaseBindsUsingView(v *wgpu.TextureView) {
@@ -126,15 +166,22 @@ func (g *gpuRenderer) releaseBindsUsingView(v *wgpu.TextureView) {
 }
 
 func (g *gpuRenderer) slotBinding(key textureKey) (*wgpu.TextureView, *wgpu.Sampler) {
+	if key.src == nil {
+		return nil, nil
+	}
 	if key.src.shader != "" {
-		p := g.procedural[proceduralKey{key.src, key.repeat}]
-		return p.view, p.sampler
+		if p := g.procedural[proceduralKey{key.src, key.repeat}]; p != nil {
+			return p.view, p.sampler
+		}
+		return nil, nil
 	}
 	if e := g.externalSlots[key]; e != nil {
 		return e.sampled(), e.sampler
 	}
-	t := g.textures[key]
-	return t.view, t.sampler
+	if t := g.textures[key]; t != nil {
+		return t.view, t.sampler
+	}
+	return nil, nil
 }
 
 func (g *gpuRenderer) materialKey(m *Material, aniso int) materialBindKey {
@@ -152,6 +199,277 @@ func (g *gpuRenderer) materialKey(m *Material, aniso int) materialBindKey {
 		baseView: bv, normalView: nv, ormView: ov, emissiveView: ev,
 		baseSamp: bs, normalSamp: ns, ormSamp: os, emissiveSamp: es,
 	}
+}
+
+func writeTextureMipChain(dev *wgpu.Device, tex *wgpu.Texture, levels []*image.NRGBA) (int64, error) {
+	var totalBytes int64
+	for m, level := range levels {
+		lw, lh := level.Rect.Dx(), level.Rect.Dy()
+		stride := level.Stride
+		lsize := wgpu.Extent3D{Width: uint32(lw), Height: uint32(lh), DepthOrArrayLayers: 1}
+		data := level.Pix[:(lh-1)*stride+lw*4]
+		totalBytes += int64(lw * lh * 4)
+		if err := dev.Queue().WriteTexture(
+			&wgpu.ImageCopyTexture{Texture: tex, MipLevel: uint32(m)},
+			data,
+			&wgpu.ImageDataLayout{BytesPerRow: uint32(stride), RowsPerImage: uint32(lh)},
+			&lsize,
+		); err != nil {
+			return totalBytes, err
+		}
+	}
+	return totalBytes, nil
+}
+
+func writeTextureFromCPU(dev *wgpu.Device, tex *wgpu.Texture, src *Texture, cutout, fullSize bool) (int64, error) {
+	if fullSize || src.noMipmaps {
+		src.cpuMu.RLock()
+		defer src.cpuMu.RUnlock()
+		if src.cpuReleased.Load() || len(src.pixels) < src.width*src.height*4 {
+			return 0, ErrCPUReleased
+		}
+		w, h := src.width, src.height
+		lsize := wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1}
+		if err := dev.Queue().WriteTexture(
+			&wgpu.ImageCopyTexture{Texture: tex, MipLevel: 0},
+			src.pixels[:w*h*4],
+			&wgpu.ImageDataLayout{BytesPerRow: uint32(w * 4), RowsPerImage: uint32(h)},
+			&lsize,
+		); err != nil {
+			return 0, err
+		}
+		return int64(w * h * 4), nil
+	}
+	chain, err := src.uploadLevels(cutout, fullSize)
+	if err != nil {
+		return 0, err
+	}
+	return writeTextureMipChain(dev, tex, chain)
+}
+
+func allocProceduralMips(dev *wgpu.Device, downGroup *wgpu.BindGroupLayout, dims [][2]int, format gputypes.TextureFormat) ([]proceduralMip, error) {
+	mips := make([]proceduralMip, len(dims))
+	for m, d := range dims {
+		usage := gputypes.TextureUsageRenderAttachment | gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopySrc
+		if m == 0 {
+			usage = gputypes.TextureUsageCopyDst | gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopySrc
+		}
+		mip := proceduralMip{w: d[0], h: d[1]}
+		var err error
+		mip.tex, err = dev.CreateTexture(&wgpu.TextureDescriptor{
+			Label:         "nt3d gpu mip scratch",
+			Size:          wgpu.Extent3D{Width: uint32(d[0]), Height: uint32(d[1]), DepthOrArrayLayers: 1},
+			MipLevelCount: 1,
+			SampleCount:   1,
+			Dimension:     wgpu.TextureDimension2D,
+			Format:        format,
+			Usage:         usage,
+		})
+		if err != nil {
+			releaseProceduralMips(mips[:m])
+			return nil, err
+		}
+		mip.view, err = dev.CreateTextureView(mip.tex, nil)
+		if err != nil {
+			mip.tex.Release()
+			releaseProceduralMips(mips[:m])
+			return nil, err
+		}
+		if m > 0 {
+			mip.downBind, err = dev.CreateBindGroup(&wgpu.BindGroupDescriptor{
+				Layout:  downGroup,
+				Entries: []wgpu.BindGroupEntry{{Binding: 0, TextureView: mips[m-1].view}},
+			})
+			if err != nil {
+				mip.view.Release()
+				mip.tex.Release()
+				releaseProceduralMips(mips[:m])
+				return nil, err
+			}
+		}
+		mips[m] = mip
+	}
+	return mips, nil
+}
+
+func encodeGPUMipDownsample(enc *wgpu.CommandEncoder, downPipe *wgpu.RenderPipeline, mips []proceduralMip, dstTex *wgpu.Texture, dstOldUsage gputypes.TextureUsage) error {
+	for m := 1; m < len(mips); m++ {
+		if m > 1 {
+			enc.TransitionTextures([]wgpu.TextureBarrier{{
+				Texture: mips[m-1].tex,
+				Usage: wgpu.TextureUsageTransition{
+					OldUsage: gputypes.TextureUsageRenderAttachment,
+					NewUsage: gputypes.TextureUsageTextureBinding,
+				},
+			}})
+		}
+		mpass, err := enc.BeginRenderPass(&wgpu.RenderPassDescriptor{
+			ColorAttachments: []wgpu.RenderPassColorAttachment{{
+				View:    mips[m].view,
+				LoadOp:  gputypes.LoadOpClear,
+				StoreOp: gputypes.StoreOpStore,
+			}},
+		})
+		if err != nil {
+			return err
+		}
+		mpass.SetPipeline(downPipe)
+		mpass.SetBindGroup(0, mips[m].downBind, nil)
+		mpass.Draw(gputypes.DrawArgs{VertexCount: 3, InstanceCount: 1})
+		if err := mpass.End(); err != nil {
+			return err
+		}
+	}
+	preCopy := make([]wgpu.TextureBarrier, 0, len(mips)+1)
+	for m := range mips {
+		oldUsage := gputypes.TextureUsageTextureBinding
+		if m == len(mips)-1 {
+			oldUsage = gputypes.TextureUsageRenderAttachment
+		}
+		preCopy = append(preCopy, wgpu.TextureBarrier{
+			Texture: mips[m].tex,
+			Usage:   wgpu.TextureUsageTransition{OldUsage: oldUsage, NewUsage: gputypes.TextureUsageCopySrc},
+		})
+	}
+	preCopy = append(preCopy, wgpu.TextureBarrier{
+		Texture: dstTex,
+		Usage:   wgpu.TextureUsageTransition{OldUsage: dstOldUsage, NewUsage: gputypes.TextureUsageCopyDst},
+	})
+	enc.TransitionTextures(preCopy)
+	for m, mip := range mips {
+		enc.CopyTextureToTexture(mip.tex, dstTex, []wgpu.TextureCopy{{
+			Source:      wgpu.ImageCopyTexture{Texture: mip.tex, MipLevel: 0, Aspect: gputypes.TextureAspectAll},
+			Destination: wgpu.ImageCopyTexture{Texture: dstTex, MipLevel: uint32(m), Aspect: gputypes.TextureAspectAll},
+			Size:        wgpu.Extent3D{Width: uint32(mip.w), Height: uint32(mip.h), DepthOrArrayLayers: 1},
+		}})
+	}
+	postCopy := make([]wgpu.TextureBarrier, 0, len(mips)+1)
+	for m, mip := range mips {
+		nextUsage := gputypes.TextureUsageRenderAttachment
+		if m == 0 {
+			nextUsage = gputypes.TextureUsageTextureBinding
+		}
+		postCopy = append(postCopy, wgpu.TextureBarrier{
+			Texture: mip.tex,
+			Usage:   wgpu.TextureUsageTransition{OldUsage: gputypes.TextureUsageCopySrc, NewUsage: nextUsage},
+		})
+	}
+	postCopy = append(postCopy, wgpu.TextureBarrier{
+		Texture: dstTex,
+		Usage:   wgpu.TextureUsageTransition{OldUsage: gputypes.TextureUsageCopyDst, NewUsage: gputypes.TextureUsageTextureBinding},
+	})
+	enc.TransitionTextures(postCopy)
+	return nil
+}
+
+func (g *gpuRenderer) writeTextureGPUMips(dev *wgpu.Device, enc *wgpu.CommandEncoder, dstTex *wgpu.Texture, src *Texture, dstOldUsage gputypes.TextureUsage, td *sharedTexData) (int64, error) {
+	w, h := src.width, src.height
+	dims := mipDims(w, h)
+	if len(dims) <= 1 {
+		return writeTextureFromCPU(dev, dstTex, src, false, true)
+	}
+	downGroup, downPipe, err := g.ensureProcDownPipeline(dev, src.data)
+	if err != nil {
+		return 0, err
+	}
+	format := gputypes.TextureFormatRGBA8UnormSrgb
+	if src.data {
+		format = gputypes.TextureFormatRGBA8Unorm
+	}
+
+	if enc != nil && td != nil {
+		var mips []proceduralMip
+		if g.shared != nil {
+			g.shared.mu.Lock()
+		}
+		mips = td.gpuMips
+		if g.shared != nil {
+			g.shared.mu.Unlock()
+		}
+		if len(mips) == 0 {
+			allocated, err := allocProceduralMips(dev, downGroup, dims, format)
+			if err != nil {
+				return 0, err
+			}
+			if g.shared != nil {
+				g.shared.mu.Lock()
+			}
+			if len(td.gpuMips) == 0 {
+				td.gpuMips = allocated
+				mips = allocated
+			} else {
+				mips = td.gpuMips
+				releaseProceduralMips(allocated)
+			}
+			if g.shared != nil {
+				g.shared.mu.Unlock()
+			}
+		}
+		src.cpuMu.RLock()
+		if src.cpuReleased.Load() || len(src.pixels) < w*h*4 {
+			src.cpuMu.RUnlock()
+			return 0, ErrCPUReleased
+		}
+		lsize := wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1}
+		err = dev.Queue().WriteTexture(
+			&wgpu.ImageCopyTexture{Texture: mips[0].tex, MipLevel: 0},
+			src.pixels[:w*h*4],
+			&wgpu.ImageDataLayout{BytesPerRow: uint32(w * 4), RowsPerImage: uint32(h)},
+			&lsize,
+		)
+		src.cpuMu.RUnlock()
+		if err != nil {
+			return 0, err
+		}
+		if err := encodeGPUMipDownsample(enc, downPipe, mips, dstTex, dstOldUsage); err != nil {
+			return 0, err
+		}
+		return int64(w * h * 4), nil
+	}
+
+	if g.gpuMipScratch.w != w || g.gpuMipScratch.h != h || g.gpuMipScratch.data != src.data || len(g.gpuMipScratch.mips) != len(dims) {
+		g.gpuMipScratch.release()
+		mips, err := allocProceduralMips(dev, downGroup, dims, format)
+		if err != nil {
+			return 0, err
+		}
+		g.gpuMipScratch = gpuMipScratch{w: w, h: h, data: src.data, mips: mips}
+	}
+	src.cpuMu.RLock()
+	if src.cpuReleased.Load() || len(src.pixels) < w*h*4 {
+		src.cpuMu.RUnlock()
+		return 0, ErrCPUReleased
+	}
+	lsize := wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1}
+	err = dev.Queue().WriteTexture(
+		&wgpu.ImageCopyTexture{Texture: g.gpuMipScratch.mips[0].tex, MipLevel: 0},
+		src.pixels[:w*h*4],
+		&wgpu.ImageDataLayout{BytesPerRow: uint32(w * 4), RowsPerImage: uint32(h)},
+		&lsize,
+	)
+	src.cpuMu.RUnlock()
+	if err != nil {
+		return 0, err
+	}
+	mipEnc, err := dev.CreateCommandEncoder(&wgpu.CommandEncoderDescriptor{Label: "nt3d gpu mipmaps"})
+	if err != nil {
+		return 0, err
+	}
+	if err := encodeGPUMipDownsample(mipEnc, downPipe, g.gpuMipScratch.mips, dstTex, dstOldUsage); err != nil {
+		mipEnc.DiscardEncoding()
+		return 0, err
+	}
+	cmd, err := mipEnc.Finish()
+	if err != nil {
+		return 0, err
+	}
+	if _, err := dev.Queue().Submit(cmd); err != nil {
+		cmd.Release()
+		return 0, err
+	}
+	dev.Poll(wgpu.PollWait)
+	dev.FreeCommandBuffer(cmd)
+	return int64(w * h * 4), nil
 }
 
 func uploadTextureLevels(dev *wgpu.Device, levels []*image.NRGBA, srgb bool, addrU, addrV gputypes.AddressMode, aniso int) (*gpuTexture, error) {
@@ -172,22 +490,10 @@ func uploadTextureLevels(dev *wgpu.Device, levels []*image.NRGBA, srgb bool, add
 	if err != nil {
 		return nil, err
 	}
-	var totalBytes int64
-	for m, level := range levels {
-		lw, lh := level.Rect.Dx(), level.Rect.Dy()
-		stride := level.Stride
-		lsize := wgpu.Extent3D{Width: uint32(lw), Height: uint32(lh), DepthOrArrayLayers: 1}
-		data := level.Pix[:(lh-1)*stride+lw*4]
-		totalBytes += int64(lw * lh * 4)
-		if err := dev.Queue().WriteTexture(
-			&wgpu.ImageCopyTexture{Texture: tex, MipLevel: uint32(m)},
-			data,
-			&wgpu.ImageDataLayout{BytesPerRow: uint32(stride), RowsPerImage: uint32(lh)},
-			&lsize,
-		); err != nil {
-			tex.Release()
-			return nil, err
-		}
+	totalBytes, err := writeTextureMipChain(dev, tex, levels)
+	if err != nil {
+		tex.Release()
+		return nil, err
 	}
 	view, err := dev.CreateTextureView(tex, nil)
 	if err != nil {
@@ -339,7 +645,7 @@ func isStandInTexture(src *Texture) bool {
 	return src == whiteMap || src == normalMap(nil) || src == ormMap(nil) || src == emissiveMap(nil) || src == lightMapTexture(nil)
 }
 
-func (g *gpuRenderer) ensureUploadedTexture(dev *wgpu.Device, key textureKey, sceneID uint64, manual bool, usedExternal *map[externalKey]bool) (uploadedBytes int64, err error) {
+func (g *gpuRenderer) ensureUploadedTexture(dev *wgpu.Device, enc *wgpu.CommandEncoder, key textureKey, sceneID uint64, manual bool, usedExternal *map[externalKey]bool) (uploadedBytes int64, err error) {
 	src := key.src
 	if src == nil || src.shader != "" {
 		return 0, nil
@@ -364,6 +670,15 @@ func (g *gpuRenderer) ensureUploadedTexture(dev *wgpu.Device, key textureKey, sc
 			g.textures[key] = t
 		} else if existingData := g.shared.texData[dk]; existingData != nil {
 			existingData.refs++
+			td = existingData
+		} else if rk := (releasedTexKey{texID: src.ensureID(), cutout: key.cutout, fullSize: key.fullSize}); g.shared.releasedTexData[rk] != nil {
+			existingData := g.shared.releasedTexData[rk]
+			existingData.refs++
+			existingData.key = dk
+			if g.shared.texData == nil {
+				g.shared.texData = make(map[sharedTexDataKey]*sharedTexData)
+			}
+			g.shared.texData[dk] = existingData
 			td = existingData
 		}
 		g.shared.mu.Unlock()
@@ -396,10 +711,12 @@ func (g *gpuRenderer) ensureUploadedTexture(dev *wgpu.Device, key textureKey, sc
 		g.shared.mu.Unlock()
 		g.textures[key] = t
 	}
+	useGPUMips := src.gpuMipmaps && !key.cutout && !key.fullSize && !src.noMipmaps && len(src.hdr) == 0
 	if t == nil {
 		if src.isCPUReleased() {
 			return 0, ErrCPUReleased
 		}
+		startRev := src.revision.Load()
 		if len(src.hdr) > 0 {
 			var tex *wgpu.Texture
 			var view *wgpu.TextureView
@@ -414,19 +731,69 @@ func (g *gpuRenderer) ensureUploadedTexture(dev *wgpu.Device, key textureKey, sc
 			}
 			t = &gpuTexture{tex: tex, view: view, sampler: sampler, byteSize: hdrBytes}
 		} else {
-			chain := src.levels()
-			if key.cutout {
-				chain = src.cutoutLevels()
-			}
-			if key.fullSize {
-				chain = chain[:1]
-			}
 			addr := gputypes.AddressModeClampToEdge
 			if key.repeat {
 				addr = gputypes.AddressModeRepeat
 			}
-			if t, err = uploadTextureLevels(dev, chain, !src.data, addr, addr, key.aniso); err != nil {
-				return 0, err
+			if useGPUMips || key.fullSize || src.noMipmaps {
+				w, h := src.width, src.height
+				mipCount := 1
+				if useGPUMips {
+					mipCount = len(mipDims(w, h))
+				}
+				format := gputypes.TextureFormatRGBA8UnormSrgb
+				if src.data {
+					format = gputypes.TextureFormatRGBA8Unorm
+				}
+				tex, tErr := dev.CreateTexture(&wgpu.TextureDescriptor{
+					Label:         "nt3d texture",
+					Size:          wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
+					MipLevelCount: uint32(mipCount),
+					SampleCount:   1,
+					Dimension:     wgpu.TextureDimension2D,
+					Format:        format,
+					Usage:         gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
+				})
+				if tErr != nil {
+					return 0, tErr
+				}
+				var ub int64
+				if useGPUMips {
+					ub, err = g.writeTextureGPUMips(dev, nil, tex, src, gputypes.TextureUsageNone, nil)
+				} else {
+					ub, err = writeTextureFromCPU(dev, tex, src, key.cutout, key.fullSize)
+				}
+				if err != nil {
+					tex.Release()
+					return 0, err
+				}
+				view, vErr := dev.CreateTextureView(tex, nil)
+				if vErr != nil {
+					tex.Release()
+					return 0, vErr
+				}
+				sampler, sErr := dev.CreateSampler(&wgpu.SamplerDescriptor{
+					AddressModeU: addr,
+					AddressModeV: addr,
+					MagFilter:    gputypes.FilterModeLinear,
+					MinFilter:    gputypes.FilterModeLinear,
+					MipmapFilter: gputypes.FilterModeLinear,
+					Anisotropy:   uint16(max(1, min(key.aniso, MaxAnisotropy))),
+				})
+				if sErr != nil {
+					view.Release()
+					tex.Release()
+					return 0, sErr
+				}
+				t = &gpuTexture{tex: tex, view: view, sampler: sampler, byteSize: ub}
+			} else {
+				chain, cErr := src.uploadLevels(key.cutout, key.fullSize)
+				if cErr != nil {
+					return 0, cErr
+				}
+				if t, err = uploadTextureLevels(dev, chain, !src.data, addr, addr, key.aniso); err != nil {
+					return 0, err
+				}
 			}
 		}
 		uploadedBytes = t.byteSize
@@ -435,6 +802,7 @@ func (g *gpuRenderer) ensureUploadedTexture(dev *wgpu.Device, key textureKey, sc
 			g.shared.texData = make(map[sharedTexDataKey]*sharedTexData)
 		}
 		td = &sharedTexData{tex: t.tex, view: t.view, byteSize: t.byteSize, key: dk, refs: 1}
+		td.revision.Store(startRev)
 		g.shared.texData[dk] = td
 		t.data = td
 		t.shared = g.shared
@@ -444,6 +812,23 @@ func (g *gpuRenderer) ensureUploadedTexture(dev *wgpu.Device, key textureKey, sc
 		g.shared.mu.Unlock()
 		g.textures[key] = t
 		g.textureUploads++
+		g.shared.recordTextureUpload(g.stagingUpload, uploadedBytes, isStandInTexture(src))
+	} else if t.data != nil && len(src.hdr) == 0 {
+		if curRev := src.revision.Load(); t.data.revision.Load() != curRev {
+			var ub int64
+			if useGPUMips {
+				ub, err = g.writeTextureGPUMips(dev, enc, t.data.tex, src, gputypes.TextureUsageTextureBinding, t.data)
+			} else {
+				ub, err = writeTextureFromCPU(dev, t.data.tex, src, key.cutout, key.fullSize)
+			}
+			if err != nil {
+				return 0, err
+			}
+			t.data.revision.Store(curRev)
+			uploadedBytes += ub
+			g.textureUploads++
+			g.shared.recordTextureUpload(g.stagingUpload, ub, isStandInTexture(src))
+		}
 	}
 	if isStandInTexture(src) {
 		t.owner.pin = true
@@ -455,12 +840,28 @@ func (g *gpuRenderer) ensureUploadedTexture(dev *wgpu.Device, key textureKey, sc
 	return uploadedBytes, nil
 }
 
+func (g *gpuRenderer) recordSceneLive(live *sceneLiveSet) *sceneLiveSet {
+	if live == nil {
+		return nil
+	}
+	if g.sceneLiveSeen == nil {
+		g.sceneLiveSeen = make(map[uint64]*sceneLiveSet, 2)
+	}
+	cur := g.sceneLiveSeen[live.sceneID]
+	if cur == nil || live.seq > cur.seq {
+		g.sceneLiveSeen[live.sceneID] = live
+		return live
+	}
+	return cur
+}
+
 func (g *gpuRenderer) evictRetiredTextures(live *sceneLiveSet, manualUsed map[textureKey]bool) {
 	if live != nil {
+		g.recordSceneLive(live)
 		if g.texRetireSeq == nil {
 			g.texRetireSeq = make(map[uint64]uint64, 2)
 		}
-		if g.texRetireSeq[live.sceneID] == live.seq {
+		if live.seq <= g.texRetireSeq[live.sceneID] {
 			return
 		}
 		g.texRetireSeq[live.sceneID] = live.seq
@@ -522,7 +923,10 @@ func (g *gpuRenderer) ensureMaterialBind(dev *wgpu.Device, m *Material, aniso in
 
 // prepareTextures uploads any new image textures on active draws, caches
 // material bind groups, and releases textures retired by the Scene.
-func (g *gpuRenderer) prepareTextures(dev *wgpu.Device, f Frame, activeDraws []int) error {
+func (g *gpuRenderer) prepareTextures(dev *wgpu.Device, enc *wgpu.CommandEncoder, f Frame, drawn []bool) error {
+	if g.shared != nil {
+		g.shared.drainDeferredReleases()
+	}
 	if g.textures == nil {
 		g.textures = make(map[textureKey]*gpuTexture)
 	}
@@ -540,7 +944,7 @@ func (g *gpuRenderer) prepareTextures(dev *wgpu.Device, f Frame, activeDraws []i
 		sceneID = f.sceneLive.sceneID
 		g.evictRetiredTextures(f.sceneLive, nil)
 	} else {
-		manualUsed = make(map[textureKey]bool, len(activeDraws)*2)
+		manualUsed = make(map[textureKey]bool, len(g.activeDraws)*2)
 	}
 
 	var usedExternal map[externalKey]bool
@@ -549,29 +953,43 @@ func (g *gpuRenderer) prepareTextures(dev *wgpu.Device, f Frame, activeDraws []i
 	needTextured := false
 	aniso := f.anisotropy()
 	var keyBuf [7]textureKey
+	skipReleased := g.shared != nil && g.shared.skipReleasedCPU.Load()
 
-	for _, di := range activeDraws {
+	kept := g.activeDraws[:0]
+	for _, di := range g.activeDraws {
 		d := &f.Draws[di]
 		geom := &d.Geometry
 		keys, sk, hasSprite, texNeeded := drawTextureKeys(&keyBuf, geom, &d.state, aniso)
+		drawSkipped := false
+		for _, key := range keys {
+			if manual && key.src != nil && key.src.shader == "" && !isStandInTexture(key.src) {
+				manualUsed[key] = true
+			}
+			if _, err := g.ensureUploadedTexture(dev, enc, key, sceneID, manual, &usedExternal); err != nil {
+				if errors.Is(err, ErrCPUReleased) {
+					if skipReleased {
+						drawSkipped = true
+						drawn[di] = false
+						g.shared.skippedReleasedCPU.Add(1)
+						break
+					}
+					return cpuReleasedTextureError(d.Node, d.Name, key.src)
+				}
+				return err
+			}
+		}
+		if drawSkipped {
+			continue
+		}
 		if texNeeded {
 			needTextured = true
 		}
 		if hasSprite {
 			spriteKeys = append(spriteKeys, sk)
 		}
-		for _, key := range keys {
-			if manual && key.src != nil && key.src.shader == "" && !isStandInTexture(key.src) {
-				manualUsed[key] = true
-			}
-			if _, err := g.ensureUploadedTexture(dev, key, sceneID, manual, &usedExternal); err != nil {
-				if errors.Is(err, ErrCPUReleased) {
-					return cpuReleasedDrawError(d)
-				}
-				return err
-			}
-		}
+		kept = append(kept, di)
 	}
+	g.activeDraws = kept
 	if manual {
 		g.evictRetiredTextures(nil, manualUsed)
 	}
@@ -601,7 +1019,7 @@ func (g *gpuRenderer) prepareTextures(dev *wgpu.Device, f Frame, activeDraws []i
 			return err
 		}
 	}
-	for _, di := range activeDraws {
+	for _, di := range g.activeDraws {
 		d := &f.Draws[di]
 		geom := &d.Geometry
 		if mapped(*geom) && d.indexCount() > 0 {
