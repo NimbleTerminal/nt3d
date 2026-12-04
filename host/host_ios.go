@@ -9,7 +9,14 @@ package nt3dhost
 #cgo LDFLAGS: -framework Foundation -framework QuartzCore
 #include <stdint.h>
 #include <stdlib.h>
+#include <os/log.h>
+#include <os/proc.h>
+#import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
+
+static uint64_t nt3d_ios_available_memory(void) {
+	return (uint64_t)os_proc_available_memory();
+}
 
 static void nt3d_ios_layer_set_resize_gravity(uintptr_t layer_ptr) {
 	if (layer_ptr == 0) {
@@ -17,6 +24,43 @@ static void nt3d_ios_layer_set_resize_gravity(uintptr_t layer_ptr) {
 	}
 	CALayer *layer = (__bridge CALayer *)(void *)layer_ptr;
 	layer.contentsGravity = kCAGravityResize;
+}
+
+static char *nt3d_ios_copy_resource_dir(void) {
+	@autoreleasepool {
+		NSString *path = [[NSBundle mainBundle] resourcePath];
+		if (path == nil || [path length] == 0) {
+			return NULL;
+		}
+		const char *utf8 = [path UTF8String];
+		return utf8 ? strdup(utf8) : NULL;
+	}
+}
+
+static os_log_t nt3d_ios_go_logger(void) {
+	static os_log_t logger = nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		@autoreleasepool {
+			const char *sub = "dev.nimbleterminal.nt3d.host";
+			NSString *bid = [[NSBundle mainBundle] bundleIdentifier];
+			if (bid != nil && [bid length] > 0) {
+				const char *utf8 = [bid UTF8String];
+				if (utf8 != NULL) {
+					sub = utf8;
+				}
+			}
+			logger = os_log_create(sub, "go");
+		}
+	});
+	return logger;
+}
+
+static void nt3d_ios_os_log(const char *msg) {
+	if (msg == NULL) {
+		return;
+	}
+	os_log_with_type(nt3d_ios_go_logger(), OS_LOG_TYPE_DEFAULT, "%{public}s", msg);
 }
 */
 import "C"
@@ -29,7 +73,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 	"unsafe"
 
@@ -40,67 +83,7 @@ import (
 //go:linkname appMain main.main
 func appMain()
 
-type iosEventKind uint8
-
-const (
-	iosEvTouch iosEventKind = iota + 1
-	iosEvWheel
-	iosEvKey
-	iosEvHidden
-	iosEvShown
-	iosEvLost
-	iosEvGPUError
-)
-
-type iosEvent struct {
-	kind    iosEventKind
-	rawID   uint64
-	rawKind int32
-	phase   int32
-	primary bool
-	usage   uint32
-	mods    uint32
-	down    bool
-	repeat  bool
-	x, y    float64
-	delta   float64
-	at      time.Duration
-	text    string
-}
-
-type iosBridgeState struct {
-	mu      sync.Mutex
-	cond    *sync.Cond
-	started bool
-
-	layerAttached bool
-	layer         uintptr
-	viewport      Viewport
-	insets        Insets
-
-	hostReady    bool
-	hostDone     bool
-	framePending bool
-	frameAt      time.Duration
-	hiddenDone   bool
-
-	events  []iosEvent
-	title   string
-	failure string
-}
-
-var iosBridge = func() *iosBridgeState {
-	b := &iosBridgeState{events: make([]iosEvent, 0, 64)}
-	b.cond = sync.NewCond(&b.mu)
-	return b
-}()
-
-func iosSeconds(sec float64) time.Duration {
-	if math.IsNaN(sec) || sec < 0 || sec > 1e9 {
-		return 0
-	}
-	return time.Duration(sec * float64(time.Second))
-}
+var iosBridge = newIOSBridge()
 
 // NT3DHostStart initializes os.Args from the iOS process arguments and starts
 // the Go program's main() on a dedicated goroutine. UIKit keeps the OS main
@@ -109,13 +92,9 @@ func iosSeconds(sec float64) time.Duration {
 //
 //export NT3DHostStart
 func NT3DHostStart(argc C.int, argv **C.char) {
-	iosBridge.mu.Lock()
-	if iosBridge.started {
-		iosBridge.mu.Unlock()
+	if !iosBridge.claimStart() {
 		return
 	}
-	iosBridge.started = true
-	iosBridge.mu.Unlock()
 
 	if argc > 0 && argv != nil {
 		ptrs := unsafe.Slice(argv, int(argc))
@@ -128,25 +107,30 @@ func NT3DHostStart(argc C.int, argv **C.char) {
 		os.Args = filterIOSLaunchArgs(raw)
 	}
 
+	osLog := newIOSLineLogWriter(func(line string) {
+		cstr := C.CString(line)
+		C.nt3d_ios_os_log(cstr)
+		C.free(unsafe.Pointer(cstr))
+	})
+	writers := []io.Writer{os.Stderr, osLog}
 	var logFile *os.File
 	if name := os.Getenv("NT3D_IOS_LOG"); name != "" {
 		if f, err := os.OpenFile(filepath.Join(os.TempDir(), filepath.Base(name)), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
 			logFile = f
-			log.SetOutput(io.MultiWriter(os.Stderr, f))
+			writers = append(writers, f)
 		}
 	}
+	log.SetOutput(io.MultiWriter(writers...))
 
 	go func() {
 		appMain()
+		osLog.Flush()
 		if logFile != nil {
 			_ = logFile.Sync()
 			_ = logFile.Close()
 		}
 		if os.Getenv("NT3D_IOS_EXIT_ON_STOP") == "1" {
-			iosBridge.mu.Lock()
-			failed := iosBridge.failure != ""
-			iosBridge.mu.Unlock()
-			if !failed {
+			if iosBridge.currentFailure() == "" {
 				os.Exit(0)
 			}
 		}
@@ -155,73 +139,48 @@ func NT3DHostStart(argc C.int, argv **C.char) {
 
 //export NT3DHostAttachLayer
 func NT3DHostAttachLayer(layer C.uintptr_t, cssW, cssH, ratio, top, right, bottom, left C.double) {
-	iosBridge.mu.Lock()
-	iosBridge.layer = uintptr(layer)
-	iosBridge.viewport = Viewport{Width: float64(cssW), Height: float64(cssH), PixelRatio: float64(ratio)}
-	iosBridge.insets = Insets{Top: float64(top), Right: float64(right), Bottom: float64(bottom), Left: float64(left)}
-	iosBridge.layerAttached = layer != 0
-	iosBridge.cond.Broadcast()
-	iosBridge.mu.Unlock()
+	iosBridge.attachLayer(uintptr(layer), float64(cssW), float64(cssH), float64(ratio), float64(top), float64(right), float64(bottom), float64(left))
 }
 
 //export NT3DHostLayout
 func NT3DHostLayout(cssW, cssH, ratio, top, right, bottom, left C.double) {
-	iosBridge.mu.Lock()
-	iosBridge.viewport = Viewport{Width: float64(cssW), Height: float64(cssH), PixelRatio: float64(ratio)}
-	iosBridge.insets = Insets{Top: float64(top), Right: float64(right), Bottom: float64(bottom), Left: float64(left)}
-	iosBridge.cond.Broadcast()
-	iosBridge.mu.Unlock()
+	iosBridge.updateLayout(float64(cssW), float64(cssH), float64(ratio), float64(top), float64(right), float64(bottom), float64(left))
 }
 
 //export NT3DHostTouch
 func NT3DHostTouch(touchID C.uint64_t, kind, phase, primary C.int32_t, x, y, timestampSeconds C.double) {
-	iosBridge.mu.Lock()
-	if !iosBridge.hostDone {
-		iosBridge.events = append(iosBridge.events, iosEvent{
-			kind:    iosEvTouch,
-			rawID:   uint64(touchID),
-			rawKind: int32(kind),
-			phase:   int32(phase),
-			primary: primary != 0,
-			x:       float64(x),
-			y:       float64(y),
-			at:      iosSeconds(float64(timestampSeconds)),
-		})
-		iosBridge.cond.Broadcast()
-	}
-	iosBridge.mu.Unlock()
+	iosBridge.enqueueInput(iosEvent{
+		kind:    iosEvTouch,
+		rawID:   uint64(touchID),
+		rawKind: int32(kind),
+		phase:   int32(phase),
+		primary: primary != 0,
+		x:       float64(x),
+		y:       float64(y),
+		at:      iosSeconds(float64(timestampSeconds)),
+	})
 }
 
 //export NT3DHostWheel
 func NT3DHostWheel(x, y, deltaY, timestampSeconds C.double) {
-	iosBridge.mu.Lock()
-	if !iosBridge.hostDone {
-		iosBridge.events = append(iosBridge.events, iosEvent{
-			kind:  iosEvWheel,
-			x:     float64(x),
-			y:     float64(y),
-			delta: float64(deltaY),
-			at:    iosSeconds(float64(timestampSeconds)),
-		})
-		iosBridge.cond.Broadcast()
-	}
-	iosBridge.mu.Unlock()
+	iosBridge.enqueueInput(iosEvent{
+		kind:  iosEvWheel,
+		x:     float64(x),
+		y:     float64(y),
+		delta: float64(deltaY),
+		at:    iosSeconds(float64(timestampSeconds)),
+	})
 }
 
 //export NT3DHostKey
 func NT3DHostKey(hidUsage, modifiers C.uint32_t, down, repeat C.int32_t) {
-	iosBridge.mu.Lock()
-	if !iosBridge.hostDone {
-		iosBridge.events = append(iosBridge.events, iosEvent{
-			kind:   iosEvKey,
-			usage:  uint32(hidUsage),
-			mods:   uint32(modifiers),
-			down:   down != 0,
-			repeat: repeat != 0,
-		})
-		iosBridge.cond.Broadcast()
-	}
-	iosBridge.mu.Unlock()
+	iosBridge.enqueueInput(iosEvent{
+		kind:   iosEvKey,
+		usage:  uint32(hidUsage),
+		mods:   uint32(modifiers),
+		down:   down != 0,
+		repeat: repeat != 0,
+	})
 }
 
 // NT3DHostLifecycle reports scene backgrounding (hidden != 0) and foreground
@@ -231,63 +190,35 @@ func NT3DHostKey(hidUsage, modifiers C.uint32_t, down, repeat C.int32_t) {
 //
 //export NT3DHostLifecycle
 func NT3DHostLifecycle(hidden C.int32_t, timestampSeconds C.double) {
-	iosBridge.mu.Lock()
-	defer iosBridge.mu.Unlock()
-	if iosBridge.hostDone {
-		return
-	}
-	if hidden != 0 {
-		iosBridge.hiddenDone = false
-		iosBridge.events = append(iosBridge.events, iosEvent{
-			kind: iosEvHidden,
-			at:   iosSeconds(float64(timestampSeconds)),
-		})
-		iosBridge.cond.Broadcast()
-		for iosBridge.hostReady && !iosBridge.hostDone && !iosBridge.hiddenDone {
-			iosBridge.cond.Wait()
-		}
-		return
-	}
-	iosBridge.events = append(iosBridge.events, iosEvent{kind: iosEvShown})
-	iosBridge.cond.Broadcast()
+	iosBridge.lifecycle(hidden != 0, float64(timestampSeconds))
 }
 
 // NT3DHostFrame runs one display-link tick on the host goroutine. It returns:
 //
-//	 0 while the Go app is still starting up before Setup finishes,
+//	 0 while no active Run is ready yet,
 //	 1 after a normal tick,
-//	-1 when the host has stopped or failed (inspect NT3DHostCopyFailure).
+//	-1 when a Run ended during the tick or a failure is waiting without Run.
 //
 //export NT3DHostFrame
 func NT3DHostFrame(timestampSeconds C.double) C.int32_t {
-	iosBridge.mu.Lock()
-	defer iosBridge.mu.Unlock()
-	if iosBridge.hostDone {
-		return -1
-	}
-	if !iosBridge.hostReady {
-		return 0
-	}
-	iosBridge.framePending = true
-	iosBridge.frameAt = iosSeconds(float64(timestampSeconds))
-	iosBridge.cond.Broadcast()
-	for iosBridge.framePending && !iosBridge.hostDone {
-		iosBridge.cond.Wait()
-	}
-	if iosBridge.hostDone {
-		return -1
-	}
-	return 1
+	return C.int32_t(iosBridge.tick(float64(timestampSeconds)))
 }
 
-// NT3DHostCopyFailure returns a newly allocated C string holding the first
-// host failure, or NULL if none occurred. The caller frees it with free().
+// NT3DHostFailureSeq returns a sequence number that advances whenever the
+// banner message is set or cleared.
+//
+//export NT3DHostFailureSeq
+func NT3DHostFailureSeq() C.uint64_t {
+	return C.uint64_t(iosBridge.currentFailureSeq())
+}
+
+// NT3DHostCopyFailure returns a newly allocated C string holding the current
+// banner failure text, or NULL if none is active. The caller frees it with
+// free().
 //
 //export NT3DHostCopyFailure
 func NT3DHostCopyFailure() *C.char {
-	iosBridge.mu.Lock()
-	msg := iosBridge.failure
-	iosBridge.mu.Unlock()
+	msg := iosBridge.currentFailure()
 	if msg == "" {
 		return nil
 	}
@@ -330,37 +261,27 @@ type platform struct {
 // bounds in hardware with no extra render pass. Safe-area insets are reported
 // in UIKit points, the same unit as CSS pixels in Safari.
 //
-// Failure: missing GPU support, adapter/device failure, an uncaptured GPU
-// error, or a lost device stops the host, returns ErrNoWebGPU / ErrNoAdapter /
-// ErrNoDevice / ErrGPU / ErrDeviceLost, and displays the message over the view.
+// Failure and device loss: missing GPU support, adapter/device failure, an
+// uncaptured GPU error, or a lost device stops the host, returns ErrNoWebGPU /
+// ErrNoAdapter / ErrNoDevice / ErrGPU / ErrDeviceLost, and displays the
+// message over the view. Call ShowFailure when startup fails before or instead
+// of Run. When the device is lost mid-run, the app receives Event{Type:
+// DeviceLost, Err: err} and Run returns ErrDeviceLost: release everything made
+// on the lost device (such as GPUSession) and either call Run again to open a
+// fresh device on the existing layer and clear the banner, or return from main
+// to leave the failure message on screen.
 func Run(app App, opt Options) error {
 	h := newHost(app, opt)
 
-	iosBridge.mu.Lock()
-	iosBridge.hostDone = false
-	iosBridge.hostReady = false
-	iosBridge.failure = ""
-	if opt.Title != "" {
-		iosBridge.title = opt.Title
-	}
-	for !iosBridge.layerAttached && !h.done {
-		iosBridge.cond.Wait()
-	}
-	layer := iosBridge.layer
-	iosBridge.mu.Unlock()
+	runID := iosBridge.beginRun(opt.Title)
+	layer := iosBridge.waitForLayer(&h.done)
 
 	defer func() {
 		h.close()
-		iosBridge.mu.Lock()
-		iosBridge.hostDone = true
-		iosBridge.hostReady = false
-		iosBridge.framePending = false
-		iosBridge.hiddenDone = true
-		iosBridge.cond.Broadcast()
-		iosBridge.mu.Unlock()
+		iosBridge.endRun()
 	}()
 
-	if err := h.open(layer); err != nil {
+	if err := h.open(layer, runID); err != nil {
 		h.Fail(err)
 		return h.err
 	}
@@ -371,28 +292,21 @@ func Run(app App, opt Options) error {
 		}
 	}
 
-	iosBridge.mu.Lock()
-	iosBridge.hostReady = true
-	iosBridge.cond.Broadcast()
-	iosBridge.mu.Unlock()
+	h.hiddenBefore = iosBridge.markReady()
 
 	local := make([]iosEvent, 0, 64)
 	for {
-		iosBridge.mu.Lock()
-		for !h.done && len(iosBridge.events) == 0 && !iosBridge.framePending {
-			iosBridge.cond.Wait()
-		}
-		if h.done {
-			iosBridge.mu.Unlock()
+		var (
+			doFrame bool
+			frameAt time.Duration
+			vp      Viewport
+			ins     Insets
+			ok      bool
+		)
+		local, doFrame, frameAt, vp, ins, ok = iosBridge.nextBatch(local[:0], &h.done)
+		if !ok {
 			break
 		}
-		local = append(local[:0], iosBridge.events...)
-		iosBridge.events = iosBridge.events[:0]
-		doFrame := iosBridge.framePending
-		frameAt := iosBridge.frameAt
-		vp := iosBridge.viewport
-		ins := iosBridge.insets
-		iosBridge.mu.Unlock()
 
 		sawHidden := false
 		for i := range local {
@@ -438,22 +352,19 @@ func Run(app App, opt Options) error {
 		}
 
 		if sawHidden {
-			iosBridge.mu.Lock()
-			iosBridge.hiddenDone = true
-			iosBridge.cond.Broadcast()
-			iosBridge.mu.Unlock()
+			iosBridge.markHiddenDone()
 		}
 
 		if doFrame {
+			drew := false
 			if !h.done && !h.hiddenBefore {
 				if err := h.draw(frameAt, vp, ins); err != nil {
 					h.Fail(err)
+				} else {
+					drew = true
 				}
 			}
-			iosBridge.mu.Lock()
-			iosBridge.framePending = false
-			iosBridge.cond.Broadcast()
-			iosBridge.mu.Unlock()
+			iosBridge.finishFrame(drew)
 		}
 
 		if h.done {
@@ -463,7 +374,7 @@ func Run(app App, opt Options) error {
 	return h.err
 }
 
-func (h *Host) open(layer uintptr) error {
+func (h *Host) open(layer uintptr, runID uint64) error {
 	if layer == 0 {
 		return ErrNoWebGPU
 	}
@@ -481,29 +392,15 @@ func (h *Host) open(layer uintptr) error {
 	}); err != nil {
 		return fmt.Errorf("%w: %w", ErrNoAdapter, err)
 	}
-	var desc *wgpu.DeviceDescriptor
-	if !h.opt.DefaultLimits {
-		desc = &wgpu.DeviceDescriptor{RequiredLimits: h.adapter.Limits()}
-	}
-	if h.device, err = h.adapter.RequestDevice(desc); err != nil {
+	if h.device, err = requestHostDevice(h.adapter, h.opt.DefaultLimits); err != nil {
 		return fmt.Errorf("%w: %w", ErrNoDevice, err)
 	}
 	h.limits = h.device.Limits()
 	h.device.SetLostCallback(func(info wgpu.DeviceLostInfo) {
-		iosBridge.mu.Lock()
-		if !iosBridge.hostDone {
-			iosBridge.events = append(iosBridge.events, iosEvent{kind: iosEvLost, text: info.Message})
-			iosBridge.cond.Broadcast()
-		}
-		iosBridge.mu.Unlock()
+		iosBridge.enqueueDeviceEvent(runID, iosEvLost, info.Message)
 	})
 	h.device.SetUncapturedErrorCallback(func(e *wgpu.GPUError) {
-		iosBridge.mu.Lock()
-		if !iosBridge.hostDone {
-			iosBridge.events = append(iosBridge.events, iosEvent{kind: iosEvGPUError, text: e.Error()})
-			iosBridge.cond.Broadcast()
-		}
-		iosBridge.mu.Unlock()
+		iosBridge.enqueueDeviceEvent(runID, iosEvGPUError, e.Error())
 	})
 	caps := h.adapter.GetSurfaceCapabilities(h.surface)
 	if caps == nil || len(caps.Formats) == 0 {
@@ -543,6 +440,7 @@ func (h *Host) draw(now time.Duration, vp Viewport, ins Insets) error {
 	if h.app.Frame == nil {
 		return nil
 	}
+	tAcquire := time.Now()
 	texture, _, err := h.surface.GetCurrentTexture()
 	if err != nil {
 		return h.gpuError("the Metal surface gave no texture", err)
@@ -558,6 +456,8 @@ func (h *Host) draw(now time.Duration, vp Viewport, ins Insets) error {
 		return h.gpuError("the surface texture gave no view", err)
 	}
 	defer view.Release()
+	acquireDur := time.Since(tAcquire)
+
 	encoder, err := h.device.CreateCommandEncoder(nil)
 	if err != nil {
 		return h.gpuError("no command encoder", err)
@@ -567,6 +467,8 @@ func (h *Host) draw(now time.Duration, vp Viewport, ins Insets) error {
 		encoder.DiscardEncoding()
 		return err
 	}
+
+	tSubmit := time.Now()
 	commands, err := encoder.Finish()
 	if err != nil {
 		return h.gpuError("the frame's commands were refused", err)
@@ -576,11 +478,17 @@ func (h *Host) draw(now time.Duration, vp Viewport, ins Insets) error {
 		commands.Release()
 		return h.gpuError("the frame was not submitted", err)
 	}
+	submitDur := time.Since(tSubmit)
 	h.inFlight = append(h.inFlight, iosSubmitted{index: subIndex, cmd: commands})
+	h.markTimersSubmitted()
+
+	tPresent := time.Now()
 	if err := h.surface.Present(texture); err != nil {
 		return h.gpuError("presenting the frame", err)
 	}
+	presentDur := time.Since(tPresent)
 	presented = true
+	h.hostMeter.Record(acquireDur, submitDur, presentDur)
 	if h.app.Submitted != nil {
 		h.app.Submitted()
 	}
@@ -620,6 +528,7 @@ func (h *Host) reclaim(wait bool) {
 func (h *Host) close() {
 	h.done = true
 	h.reclaim(true)
+	h.closeTimers()
 	if h.surface != nil {
 		h.surface.Release()
 		h.surface = nil
@@ -640,18 +549,37 @@ func (h *Host) close() {
 
 // SetTitle records the title on iOS (full-screen iOS apps have no title bar).
 func (h *Host) SetTitle(title string) {
-	iosBridge.mu.Lock()
-	iosBridge.title = title
-	iosBridge.mu.Unlock()
+	iosBridge.setTitle(title)
 }
 
 // show logs the failure and records it for the Swift shell's on-screen alert
 // banner, since an iPad or iPhone has no terminal.
 func (h *Host) show(text string) {
 	log.Print(text)
-	iosBridge.mu.Lock()
-	if iosBridge.failure == "" {
-		iosBridge.failure = text
+	iosBridge.recordFailure(text, true)
+}
+
+func showFailure(text string) {
+	log.Print(text)
+	iosBridge.recordFailure(text, false)
+}
+
+func resourceDir() string {
+	cstr := C.nt3d_ios_copy_resource_dir()
+	if cstr == nil {
+		return "."
 	}
-	iosBridge.mu.Unlock()
+	defer C.free(unsafe.Pointer(cstr))
+	if dir := C.GoString(cstr); dir != "" {
+		return dir
+	}
+	return "."
+}
+
+func availableMemory() int64 {
+	n := uint64(C.nt3d_ios_available_memory())
+	if n > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(n)
 }

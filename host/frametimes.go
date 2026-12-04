@@ -23,8 +23,10 @@ type FrameTimes struct {
 	// fewer frames, as a phone in Low Power Mode does, cannot be told from
 	// frames that each take two slots.
 	Period time.Duration
-	// Missed is how many of the display's slots went by without a frame.
-	Missed int
+	// MissedSlots is how many of the display's slots went by without a frame;
+	// a multi-period stall misses several slots in one frame, so MissedSlots
+	// can exceed Frames.
+	MissedSlots int
 }
 
 // Meter keeps running frame-time figures. The zero Meter is ready; it
@@ -68,8 +70,64 @@ func (m *Meter) Figures() FrameTimes {
 	for _, t := range s {
 		// A frame that took nearer two periods than one missed a slot.
 		if slots := int((t + f.Period/2) / f.Period); slots > 1 {
-			f.Missed += slots - 1
+			f.MissedSlots += slots - 1
 		}
 	}
 	return f
+}
+
+// HostTimes are the median CPU durations, over the last Frames (at most
+// MeterFrames), of the host's own work around App.Frame: waiting for the
+// surface's next drawable (Acquire), finishing and submitting the command
+// encoder (Submit), and presenting the drawable (Present). Present is zero in a
+// browser page, where presentation happens after the animation-frame callback
+// returns; all three are zero in a native desktop window, where the window
+// library acquires, submits, and presents outside its draw callback.
+type HostTimes struct {
+	Frames                   int
+	Acquire, Submit, Present time.Duration
+}
+
+// HostMeter keeps running medians of the host's per-frame acquire, submit, and
+// present durations. The zero HostMeter is ready and allocates nothing.
+type HostMeter struct {
+	acquire [MeterFrames]time.Duration
+	submit  [MeterFrames]time.Duration
+	present [MeterFrames]time.Duration
+	n       int
+	next    int
+}
+
+// Record records one frame's acquire, submit, and present durations. Negative
+// durations are clamped to zero.
+func (m *HostMeter) Record(acquire, submit, present time.Duration) {
+	m.acquire[m.next] = max(0, acquire)
+	m.submit[m.next] = max(0, submit)
+	m.present[m.next] = max(0, present)
+	m.next = (m.next + 1) % MeterFrames
+	m.n = min(m.n+1, MeterFrames)
+}
+
+// Reset forgets every recorded frame.
+func (m *HostMeter) Reset() { m.n, m.next = 0, 0 }
+
+// Figures returns the median acquire, submit, and present durations over the
+// frames held.
+func (m *HostMeter) Figures() HostTimes {
+	n := m.n
+	if n == 0 {
+		return HostTimes{}
+	}
+	medianOf := func(ring *[MeterFrames]time.Duration) time.Duration {
+		cp := *ring
+		s := cp[:n]
+		slices.Sort(s)
+		return s[n/2]
+	}
+	return HostTimes{
+		Frames:  n,
+		Acquire: medianOf(&m.acquire),
+		Submit:  medianOf(&m.submit),
+		Present: medianOf(&m.present),
+	}
 }

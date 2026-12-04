@@ -132,7 +132,8 @@ func buildShadowFace(f *Frame, drawn []bool, view shadowView) *shadowMap {
 	for i := range m.depth {
 		m.depth[i] = 1
 	}
-	for gi := range f.Draws {
+	for pos := range f.Draws {
+		gi := f.drawIndex(pos)
 		g := f.Draws[gi].Geometry
 		if !drawn[gi] {
 			continue
@@ -545,7 +546,7 @@ func rasterShadowTriangle(f *Frame, m *shadowMap, corners [3]clipCorner, materia
 					for k := range 3 {
 						base[k] = tex[k] * (qa*corners[0].shade[k] + qb*corners[1].shade[k] + qc*corners[2].shade[k])
 					}
-					alpha = evalMaterialColor(material.Shader, p, n, f.viewAt(p), uv, base)[3]
+					alpha = evalMaterialColor(material.Shader, p, n, f.viewAt(p), uv, UV{}, UV{}, base, 1)[3]
 				}
 				if alpha < material.threshold() {
 					continue

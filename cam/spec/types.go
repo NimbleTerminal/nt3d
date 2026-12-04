@@ -120,6 +120,8 @@ type LookSpec struct {
 }
 
 // LensSpec describes the optical track of a CameraPath.
+// Near and Far accept either a static scalar (Near/Far) or keyframe arrays
+// (NearKeys/FarKeys) in YAML and JSON.
 type LensSpec struct {
 	Fov          []ScalarKey `json:"fov,omitempty" yaml:"fov,omitempty"`
 	FocalLength  []ScalarKey `json:"focal_length,omitempty" yaml:"focal_length,omitempty"`
@@ -128,6 +130,8 @@ type LensSpec struct {
 	Aperture     []ScalarKey `json:"aperture,omitempty" yaml:"aperture,omitempty"`
 	Near         float64     `json:"near,omitempty" yaml:"near,omitempty"`
 	Far          float64     `json:"far,omitempty" yaml:"far,omitempty"`
+	NearKeys     []ScalarKey `json:"-" yaml:"-"`
+	FarKeys      []ScalarKey `json:"-" yaml:"-"`
 }
 
 // MarkerSpec names a synchronization timestamp on the camera path.

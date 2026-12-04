@@ -55,11 +55,13 @@ func (f Frame) planLOD(plan *blendPlan) lodPlan {
 	wants := make([][]uint32, len(plan.slots)) // Per clustered slot, per cluster; 0 for culled.
 	fixed, wanted := 0, 0
 	for k, gi := range plan.slots {
-		g := &f.Draws[gi].Geometry
-		lod.resident += len(g.Points)
+		d := &f.Draws[gi]
+		g := &d.Geometry
+		np := d.pointCount()
+		lod.resident += np
 		if g.Clusters == nil || budget < 0 {
-			lod.slots[k].selected = len(g.Points)
-			fixed += len(g.Points)
+			lod.slots[k].selected = np
+			fixed += np
 			continue
 		}
 		m := f.Matrix.Mul(f.Draws[gi].world())

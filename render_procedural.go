@@ -153,38 +153,50 @@ func mipDims(w, h int) [][2]int {
 	}
 }
 
-func (g *gpuRenderer) prepareProcedural(dev *wgpu.Device, f Frame) error {
-	if g.procedural == nil {
-		g.procedural = make(map[proceduralKey]*proceduralTexture)
-	}
-	used := make(map[proceduralKey]bool)
-	for di := range f.Draws {
-		geom := f.Draws[di].Geometry
-		if mapped(geom) && len(geom.Indices) > 0 {
+func (g *gpuRenderer) prepareProcedural(dev *wgpu.Device, f Frame, activeDraws []int) error {
+	var used map[proceduralKey]bool
+	for _, di := range activeDraws {
+		d := &f.Draws[di]
+		geom := &d.Geometry
+		if mapped(*geom) && d.indexCount() > 0 {
 			m := materialOrZero(geom.Material)
-			for _, key := range []proceduralKey{
+			for _, key := range [5]proceduralKey{
 				{baseMap(&m), m.Repeat},
 				{normalMap(&m), m.Normal.Repeat},
 				{ormMap(&m), m.PBR.ORMRepeat},
 				{emissiveMap(&m), m.Emission.Repeat},
+				{hookMap(&m), hookRepeat(&m)},
 			} {
 				if key.src.shader != "" {
+					if used == nil {
+						used = make(map[proceduralKey]bool, 4)
+					}
 					used[key] = true
 				}
 			}
 		}
 	}
+	if len(used) == 0 && len(g.procedural) == 0 {
+		return nil
+	}
+	if g.procedural == nil {
+		g.procedural = make(map[proceduralKey]*proceduralTexture)
+	}
 	// Recycle only snapshots absent from this frame. Multiple parameter variants
 	// used by the same frame retain independent targets and uniforms.
-	spare := make(map[proceduralKey]*proceduralTexture)
+	var spare map[proceduralKey]*proceduralTexture
 	for key, t := range g.procedural {
 		if !used[key] || t.aniso != f.anisotropy() {
+			if spare == nil {
+				spare = make(map[proceduralKey]*proceduralTexture, len(g.procedural))
+			}
 			spare[key] = t
 			delete(g.procedural, key)
 		}
 	}
 	defer func() {
 		for _, t := range spare {
+			g.releaseBindsUsingView(t.view)
 			g.releaseProcedural(t)
 		}
 	}()
@@ -418,6 +430,12 @@ func (g *gpuRenderer) releaseProcedural(t *proceduralTexture) {
 		return
 	}
 	if t.view != nil {
+		for bk, b := range g.hookBinds {
+			if bk.view == t.view {
+				b.Release()
+				delete(g.hookBinds, bk)
+			}
+		}
 		for mk, b := range g.materialBinds {
 			if mk.usesView(t.view) {
 				b.Release()

@@ -30,13 +30,14 @@ fn outlineOutput(input:Out,vi:u32,ii:u32,code:u32)->Out {
 @vertex fn vs_outline_map(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return outlineOutput(mapOutput(vi,ii,1.0),vi,ii,u32(items[vi].color.y)>>6u);}
 @fragment fn fs_outline_cutout(o:Out)->@location(0) vec4<f32> {
  var a=sampleMap(o.uv,vec2<f32>(0.0),vec2<f32>(0.0),o.repeat).a;
- if nt3dHasMaterial {a=evalMaterialHook(o,vec3<f32>(0.0),vec3<f32>(1.0),a).a;}
+ if nt3dHasMaterial {a=evalMaterialHook(o,vec3<f32>(0.0),vec3<f32>(1.0),a,vec2<f32>(0.0),vec2<f32>(0.0)).a;}
  if a<o.cut {discard;}
  return vec4<f32>(finish(o,o.color.rgb),1.0);
 }
 @fragment fn fs_outline_blend(o:Out)->@location(0) vec4<f32> {
- var alpha=sampleMap(o.uv,dpdx(o.uv),dpdy(o.uv),o.repeat).a*o.cut;
- if nt3dHasMaterial {alpha=evalMaterialHook(o,vec3<f32>(0.0),vec3<f32>(1.0),alpha).a;}
+ let gx=dpdx(o.uv);let gy=dpdy(o.uv);
+ var alpha=sampleMap(o.uv,gx,gy,o.repeat).a*o.cut;
+ if nt3dHasMaterial {alpha=evalMaterialHook(o,vec3<f32>(0.0),vec3<f32>(1.0),alpha,gx,gy).a;}
  return vec4<f32>(finish(o,o.color.rgb),alpha);
 }
 

@@ -462,3 +462,121 @@ fn nt3dMaterial(in: NT3DMaterialInput) -> vec4<f32> {
 		t.Fatalf("Transparent MaterialShader WBOIT GPU vs Software mean abs diff %.2f > 3.0", mad)
 	}
 }
+
+// A MaterialShader with an attached secondary texture samples it at independent
+// UVs and screen-space derivatives identically on WebGPU and in software,
+// including when two draws in the same frame share one WGSL shader with
+// different attached textures and addressing modes.
+func TestGPUMaterialShaderWithTextureMatchesSoftware(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	sess, err := NewGPUSession(dev)
+	check(t, err)
+	defer sess.Close()
+
+	surfImg := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	overAImg := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	overBImg := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	for y := range 32 {
+		for x := range 32 {
+			surfImg.SetNRGBA(x, y, color.NRGBA{R: uint8(24 + x*3), G: uint8(50 + y*2), B: 110, A: 255})
+			dx, dy := float64(x)-8.5, float64(y)-8.5
+			if dx*dx+dy*dy < 36 {
+				overAImg.SetNRGBA(x, y, color.NRGBA{R: 255, G: 217, B: 128, A: 230})
+			}
+			if (x/8+y/8)%2 == 0 {
+				overBImg.SetNRGBA(x, y, color.NRGBA{R: 120, G: 245, B: 190, A: 200})
+			}
+		}
+	}
+	surfTex, err := NewTexture(surfImg)
+	check(t, err)
+	overATex, err := NewTexture(overAImg)
+	check(t, err)
+	overBTex, err := NewTexture(overBImg)
+	check(t, err)
+
+	baseHook, err := NewMaterialShader(`
+fn nt3dMaterial(in: NT3DMaterialInput) -> vec4<f32> {
+	let sub = nt3dMaterialParam(0u);
+	let shade = 0.34 + 0.66 * clamp(in.uv.x, 0.0, 1.0);
+	let uv2 = sub.xy + sub.zw * in.uv;
+	let lights = nt3dSampleTexture(uv2, in.uvDX * sub.zw, in.uvDY * sub.zw);
+	let a = lights.a * (1.0 - clamp(in.uv.x, 0.0, 1.0));
+	let rgb = mix(in.color.rgb * shade, lights.rgb, a);
+	return vec4<f32>(rgb, in.color.a);
+}
+`, func(in MaterialColorInput) [4]float32 {
+		sub := in.Params[0]
+		day := min(float32(1), max(float32(0), in.UV.U))
+		shade := float32(0.34) + float32(0.66)*day
+		uv2 := UV{U: sub[0] + sub[2]*in.UV.U, V: sub[1] + sub[3]*in.UV.V}
+		gx := UV{U: in.UVDX.U * sub[2], V: in.UVDX.V * sub[3]}
+		gy := UV{U: in.UVDY.U * sub[2], V: in.UVDY.V * sub[3]}
+		lights := in.SampleTexture(uv2, gx, gy)
+		a := lights[3] * (1 - day)
+		return [4]float32{
+			in.Color[0]*shade*(1-a) + lights[0]*a,
+			in.Color[1]*shade*(1-a) + lights[1]*a,
+			in.Color[2]*shade*(1-a) + lights[2]*a,
+			in.Color[3],
+		}
+	})
+	check(t, err)
+
+	hookA, err := baseHook.WithTexture(overATex, false)
+	check(t, err)
+	hookA, err = hookA.WithParameters(0, [][4]float32{{0, 0, 0.5, 0.5}})
+	check(t, err)
+
+	hookB, err := baseHook.WithTexture(overBTex, true)
+	check(t, err)
+	hookB, err = hookB.WithParameters(0, [][4]float32{{0.25, 0.25, 2.5, 2.5}})
+	check(t, err)
+
+	sc := NewScene()
+	left := subdividedGridMesh(8, 8, 1.8, color.RGBA{255, 255, 255, 255})
+	left.Material = &Material{Shading: ShadeUnlit, Texture: surfTex, Shader: hookA}
+	leftT, err := TransformGeometry(left, nt3dmath.Translation(nt3dmath.Vec3{X: -1.05}))
+	check(t, err)
+	leftID, err := sc.SetGeometry("left", leftT)
+	check(t, err)
+
+	right := subdividedGridMesh(8, 8, 1.8, color.RGBA{255, 255, 255, 255})
+	right.Material = &Material{Shading: ShadeUnlit, Texture: surfTex, Shader: hookB}
+	rightT, err := TransformGeometry(right, nt3dmath.Translation(nt3dmath.Vec3{X: 1.05}))
+	check(t, err)
+	_, err = sc.SetGeometry("right", rightT)
+	check(t, err)
+
+	cam := DefaultCamera()
+	cam.Origin = [3]float64{0, -0.6, 3.8}
+	cam.Pose = nt3dmath.Mat4{1, 0, 0, 0, 0, 0.985, 0.174, 0, 0, -0.174, 0.985, 0, 0, 0, 0, 1}
+
+	f, err := sc.Frame(cam, 128, 96)
+	check(t, err)
+	f.Linear = true
+	f.Background = color.RGBA{8, 12, 20, 255}
+
+	gpuImg, err := sess.RenderToImage(f)
+	check(t, err)
+	swImg := softwareRender(f)
+	if mad := meanAbsDiff(gpuImg, swImg); mad > 2.0 {
+		t.Fatalf("MaterialShader.WithTexture GPU vs Software mean abs diff %.2f > 2.0", mad)
+	}
+
+	// Releasing a replaced hook texture on the next frame must neither leak nor
+	// fault bind-group teardown order.
+	hookCleared, err := hookA.WithTexture(nil, false)
+	check(t, err)
+	check(t, sc.ApplyMaterialShader(leftID, hookCleared))
+	f2, err := sc.Frame(cam, 128, 96)
+	check(t, err)
+	f2.Linear = true
+	f2.Background = color.RGBA{8, 12, 20, 255}
+	gpuImg2, err := sess.RenderToImage(f2)
+	check(t, err)
+	swImg2 := softwareRender(f2)
+	if mad := meanAbsDiff(gpuImg2, swImg2); mad > 2.0 {
+		t.Fatalf("MaterialShader cleared texture GPU vs Software mean abs diff %.2f > 2.0", mad)
+	}
+}

@@ -23,7 +23,7 @@ func (g *gpuRenderer) prepareReflectionProbes(dev *wgpu.Device, probes []Reflect
 		if i < len(probes) {
 			source = probes[i].Environment
 		}
-		if old[i] != nil && old[i].key == source {
+		if old[i] != nil && old[i].key.env == source && old[i].key.specular {
 			continue
 		}
 		if source == nil && old[i] == nil {
@@ -32,7 +32,7 @@ func (g *gpuRenderer) prepareReflectionProbes(dev *wgpu.Device, probes []Reflect
 		changed = true
 		next[i] = nil
 		if source != nil {
-			t, err := g.acquireEnvironmentTexture(dev, source)
+			t, err := g.acquireEnvironmentTexture(dev, source, true)
 			if err != nil {
 				releaseNew()
 				return err

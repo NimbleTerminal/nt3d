@@ -81,7 +81,12 @@ type Frame struct {
 	Revision, TextureRevision uint64
 	// Draws is what the frame shows. The caller owns the slice, and may hide,
 	// show, move, or drop its entries before the frame is rendered.
-	Draws            []Draw
+	Draws []Draw
+	// DrawOrder optionally specifies the order in which Draws are rendered and
+	// picked, as indices into Draws. Nil draws them in slice order (0..len(Draws)-1).
+	// When non-nil, DrawOrder must be a permutation of 0..len(Draws)-1, allowing
+	// callers to reorder draws without moving Draw values.
+	DrawOrder        []int32
 	DynamicLines     []Vertex // World-space pairs, depth-tested with a small positive bias.
 	DynamicLineWidth float32  // Render pixels for DynamicLines; zero defaults to 1.
 	Overlays         []OverlayRect
@@ -157,7 +162,9 @@ type Frame struct {
 	// that are not clustered count against the budget first. A cluster in
 	// view always draws at least one splat, so a frame can run over by up
 	// to one splat per visible cluster. Scene.Frame sets it.
-	SplatBudget int
+	SplatBudget  int
+	sceneLive    *sceneLiveSet
+	extraUploads []lodUploadItem
 }
 
 // DefaultSplatBudget is the splat budget a frame gets when it names none.
@@ -185,6 +192,30 @@ func (f Frame) viewAt(p nt3dmath.Vec3) nt3dmath.Vec3 {
 // MaxFramePixels is the maximum width*height pixel area of a rendered Frame.
 const MaxFramePixels = 4096 * 2160
 
+// FrameOptions selects which draws Scene.FrameInto and Scene.StillFrameInto
+// omit when building Frame.Draws. The zero value keeps every geometry node in
+// Frame.Draws, matching Scene.Frame while reusing the caller's slice.
+type FrameOptions struct {
+	// SkipHidden stops scene traversal at any node hidden with
+	// Scene.SetVisible(id, false) and omits draws hidden by LOD distance or
+	// billboard depth. Hidden subtrees cost one visibility check and produce no
+	// Draw in Frame.Draws to inspect or un-hide after the frame is built.
+	SkipHidden bool
+	// SkipCulled omits visible draws whose world bounds lie wholly outside
+	// camera's view frustum at (width, height). Omitted off-screen nodes have no
+	// Draw in Frame.Draws; leave SkipCulled false when counting off-screen draws
+	// or encoding a second view with a different frustum from the same Frame.
+	SkipCulled bool
+}
+
+// drawIndex returns the index into f.Draws at draw-order position pos.
+func (f *Frame) drawIndex(pos int) int {
+	if f.DrawOrder != nil {
+		return int(f.DrawOrder[pos])
+	}
+	return pos
+}
+
 // Frame creates a scene snapshot for interactive drawing. The caller owns its
 // header and decoration slices; its geometry and materials must not be
 // mutated. Scene edits preserve it.
@@ -194,7 +225,22 @@ const MaxFramePixels = 4096 * 2160
 // enough, which Frame remembers in the scene. For a picture that depends on
 // the scene and camera alone, use StillFrame.
 func (s *Scene) Frame(camera Camera, width, height int) (Frame, error) {
-	return s.frame(camera, width, height, false)
+	return s.frameInto(nil, camera, width, height, FrameOptions{}, false, false)
+}
+
+// FrameInto is Frame writing into dst[:0] so steady-state frame construction
+// reuses the caller's Draw slice capacity without allocating Draws each frame.
+//
+// Pruning is opt-in through opts:
+//   - With zero FrameOptions, every geometry node appears in Frame.Draws, as
+//     in Scene.Frame.
+//   - With opts.SkipHidden, nodes hidden with Scene.SetVisible(id, false) (and
+//     their subtrees) or hidden by LOD/billboard range are omitted; they have
+//     no Draw in Frame.Draws to flip Draw.Hidden on.
+//   - With opts.SkipCulled, visible nodes outside camera's view frustum at
+//     (width, height) are also omitted and have no Draw in Frame.Draws.
+func (s *Scene) FrameInto(dst []Draw, camera Camera, width, height int, opts FrameOptions) (Frame, error) {
+	return s.frameInto(dst, camera, width, height, opts, false, true)
 }
 
 // StillFrame creates a scene snapshot for a picture of its own: a screenshot,
@@ -204,12 +250,20 @@ func (s *Scene) Frame(camera Camera, width, height int) (Frame, error) {
 // and camera always give the same frame, and the interactive frames after it
 // draw as if it had never been made. Complete is set, for full sampling.
 func (s *Scene) StillFrame(camera Camera, width, height int) (Frame, error) {
-	f, err := s.frame(camera, width, height, true)
+	f, err := s.frameInto(nil, camera, width, height, FrameOptions{}, true, false)
 	f.Complete = true
 	return f, err
 }
 
-func (s *Scene) frame(camera Camera, width, height int, still bool) (Frame, error) {
+// StillFrameInto is StillFrame writing into dst[:0] and applying opts; see
+// FrameInto and FrameOptions.
+func (s *Scene) StillFrameInto(dst []Draw, camera Camera, width, height int, opts FrameOptions) (Frame, error) {
+	f, err := s.frameInto(dst, camera, width, height, opts, true, true)
+	f.Complete = true
+	return f, err
+}
+
+func (s *Scene) frameInto(dst []Draw, camera Camera, width, height int, opts FrameOptions, still, reuseDst bool) (Frame, error) {
 	if err := camera.Validate(); err != nil {
 		return Frame{}, err
 	}
@@ -228,6 +282,7 @@ func (s *Scene) frame(camera Camera, width, height int, still bool) (Frame, erro
 		Environment: look.Environment, EnvironmentStrength: look.EnvironmentStrength, EnvironmentBackgroundOnly: look.EnvironmentBackgroundOnly,
 		PostProcess: look.PostProcess,
 		Origin:      frameOrigin, Cull: true, Linear: true, SplatBudget: s.splatBudget,
+		sceneLive: s.liveAssets(),
 	}
 	f.ReflectionProbes = s.reflectionProbesRelative(frameOrigin)
 	// The scene's light nodes are its lights; without any, the look's are.
@@ -247,94 +302,215 @@ func (s *Scene) frame(camera Camera, width, height int, still bool) (Frame, erro
 		f.eyeRays = relCam.eyeToWorld().Mul(relCam.eyeRays)
 	}
 	lodBias, lodBand, lodEpoch := s.lodBiasValue(), s.lodHysteresis, s.lodEpochValue()
-	// The nodes that draw are counted first, so the frame's draws are
-	// allocated once at their final size instead of growing node by node.
-	drawn := make([]*sceneNode, 0, len(s.order))
-	for _, id := range s.sequence() {
-		if n := s.nodes[id]; n.geometry != nil {
-			drawn = append(drawn, n)
+	invW, invH := 2/float32(width), 2/float32(height)
+
+	if opts.SkipHidden {
+		nodes := s.visibleGeometryNodes()
+		var out []Draw
+		if reuseDst {
+			out = dst[:0]
+		}
+		if !opts.SkipCulled && cap(out) < len(nodes) {
+			out = make([]Draw, 0, len(nodes))
+		}
+		for _, n := range nodes {
+			out = s.appendNodeDraw(out, &f, &relCam, frameOrigin, opts, lodBias, lodBand, lodEpoch, invW, invH, n, true, still)
+		}
+		if reuseDst && len(out) < len(dst) && len(out) <= cap(dst) && (len(out) == 0 || &out[:1][0] == &dst[:1][0]) {
+			clear(dst[len(out):len(dst)])
+		}
+		f.Draws = out
+		return f, nil
+	}
+
+	seq := s.sequence()
+	nGeom := 0
+	for _, id := range seq {
+		if s.nodes[id].geometry != nil {
+			nGeom++
 		}
 	}
-	f.Draws = make([]Draw, len(drawn))
-	for i, n := range drawn {
-		id := n.ID
-		geom, rev, sg := n.geometry, n.geometryRevision, n.shared
-		world, visible := s.worldRelative(id, frameOrigin), s.visible(id)
-		if len(n.lod) > 0 {
-			lodWorld := world
-			if n.lodRefBounds.IsValid() && n.lodRefNode != 0 && s.nodes[n.lodRefNode] != nil {
-				lodWorld = s.worldRelative(n.lodRefNode, frameOrigin)
-			}
-			lvl, inRange := n.selectLOD(lodWorld, f.Eye, lodBias, lodBand, lodEpoch, visible, still)
-			geom, rev, sg = lvl.geometry, lvl.geometryRevision, lvl.shared
-			visible = visible && inRange
-		}
-		if b := geom.Billboard; b != nil {
-			var inDepth bool
-			world, inDepth = billboardWorld(f, relCam, world, b)
-			visible = visible && inDepth
-		}
-		d := &f.Draws[i]
-		d.Geometry, d.state, d.Revision = geom.Geometry, geom.geometryState, rev
-		if sg != nil {
-			d.Shared = sg.id
-		}
-		d.Node, d.Name, d.Data, d.World, d.Hidden = id, n.Name, n.Data, world, !visible
+	var out []Draw
+	reusedSame := false
+	if reuseDst && cap(dst) >= nGeom {
+		out = dst[:0]
+		reusedSame = true
+	} else {
+		out = make([]Draw, 0, nGeom)
 	}
+	for _, id := range seq {
+		n := s.nodes[id]
+		if n.geometry == nil {
+			continue
+		}
+		out = s.appendNodeDraw(out, &f, &relCam, frameOrigin, opts, lodBias, lodBand, lodEpoch, invW, invH, n, s.visible(id), still)
+	}
+	if reusedSame && len(out) < len(dst) {
+		clear(dst[len(out):len(dst)])
+	}
+	f.Draws = out
 	return f, nil
 }
 
+func (s *Scene) appendNodeDraw(out []Draw, f *Frame, relCam *Camera, frameOrigin [3]float64, opts FrameOptions, lodBias, lodBand float32, lodEpoch uint64, invW, invH float32, n *sceneNode, visible, still bool) []Draw {
+	id := n.ID
+	geom, rev, sg := n.geometry, n.geometryRevision, n.shared
+	world := s.worldRelative(id, frameOrigin)
+	if len(n.lod) > 0 {
+		lodWorld := world
+		if n.lodRefBounds.IsValid() && n.lodRefNode != 0 && s.nodes[n.lodRefNode] != nil {
+			lodWorld = s.worldRelative(n.lodRefNode, frameOrigin)
+		}
+		lvl, inRange := n.selectLOD(lodWorld, f.Eye, lodBias, lodBand, lodEpoch, visible, still)
+		geom, rev, sg = lvl.geometry, lvl.geometryRevision, lvl.shared
+		visible = visible && inRange
+	}
+	if b := geom.Billboard; b != nil {
+		var inDepth bool
+		world, inDepth = billboardWorld(*f, *relCam, world, b)
+		visible = visible && inDepth
+	}
+	if opts.SkipHidden && !visible {
+		return out
+	}
+	if opts.SkipCulled && visible && geom.Bounds.IsValid() {
+		pad := overhang(&geom.Geometry, &geom.geometryState)
+		clip := f.Matrix.Mul(world)
+		if clip.Outside(geom.Bounds.Min, geom.Bounds.Max, pad*invW, pad*invH) {
+			return out
+		}
+	}
+	var sharedID uint64
+	if sg != nil {
+		sharedID = sg.id
+	}
+	st := geom.geometryState
+	st.certifiedWorld = world
+	st.hasCertifiedWorld = true
+	return append(out, Draw{
+		Geometry: geom.Geometry,
+		World:    world,
+		Hidden:   !visible,
+		Node:     id,
+		Name:     n.Name,
+		Data:     n.Data,
+		Revision: rev,
+		Shared:   sharedID,
+		state:    st,
+	})
+}
+
+func validateDrawOrder(order []int32, n int) error {
+	if order == nil {
+		return nil
+	}
+	if len(order) != n {
+		return fmt.Errorf("nt3d: DrawOrder has %d indices for %d draws", len(order), n)
+	}
+	var stackBits [128]uint64 // Covers up to 8,192 draws without heap allocation.
+	bits := stackBits[:]
+	if words := (n + 63) / 64; words > len(stackBits) {
+		bits = make([]uint64, words)
+	}
+	for _, raw := range order {
+		idx := int(raw)
+		if idx < 0 || idx >= n {
+			return fmt.Errorf("nt3d: DrawOrder index %d out of range 0..%d", idx, n-1)
+		}
+		word, mask := idx>>6, uint64(1)<<(uint(idx)&63)
+		if bits[word]&mask != 0 {
+			return fmt.Errorf("nt3d: duplicate DrawOrder index %d", idx)
+		}
+		bits[word] |= mask
+	}
+	return nil
+}
+
 func validateFrame(f Frame) error {
+	_, err := validateFrameDrawn(f, nil)
+	return err
+}
+
+func validateFrameDrawn(f Frame, drawnBuf []bool) ([]bool, error) {
 	if f.Supersample < 0 || f.Supersample > MaxSupersample {
-		return fmt.Errorf("nt3d: supersample must be 0..%d", MaxSupersample)
+		return nil, fmt.Errorf("nt3d: supersample must be 0..%d", MaxSupersample)
 	}
 	if f.Width < 1 || f.Height < 1 || f.Width > MaxFramePixels || f.Height > MaxFramePixels/f.Width {
-		return fmt.Errorf("nt3d: invalid frame dimensions")
+		return nil, fmt.Errorf("nt3d: invalid frame dimensions")
 	}
 	if f.Anisotropy < 0 || f.Anisotropy > MaxAnisotropy {
-		return fmt.Errorf("nt3d: anisotropy must be 0..%d", MaxAnisotropy)
+		return nil, fmt.Errorf("nt3d: anisotropy must be 0..%d", MaxAnisotropy)
 	}
 	if !validFog(f.Fog) {
-		return fmt.Errorf("nt3d: non-finite fog")
+		return nil, fmt.Errorf("nt3d: non-finite fog")
 	}
 	if err := f.PostProcess.validate(); err != nil {
-		return err
+		return nil, err
 	}
-	var seen map[NodeID]bool
-	for i := range f.Draws {
-		d := &f.Draws[i]
-		if d.Revision == 0 {
-			continue
+	if err := validateDrawOrder(f.DrawOrder, len(f.Draws)); err != nil {
+		return nil, err
+	}
+	if len(f.Draws) <= 4096 {
+		// Open-addressed stack table avoids allocating a map per frame up to 4,096 draws.
+		var table [8192]NodeID
+		for i := range f.Draws {
+			d := &f.Draws[i]
+			if d.Revision == 0 {
+				continue
+			}
+			if d.Node == Root {
+				return nil, fmt.Errorf("nt3d: per-node caching requires unique nonzero node IDs")
+			}
+			slot := int((uint64(d.Node) * 0x9e3779b97f4a7c15) >> 51)
+			for {
+				cur := table[slot]
+				if cur == 0 {
+					table[slot] = d.Node
+					break
+				}
+				if cur == d.Node {
+					return nil, fmt.Errorf("nt3d: per-node caching requires unique nonzero node IDs")
+				}
+				slot = (slot + 1) & 8191
+			}
 		}
-		if seen == nil {
-			seen = make(map[NodeID]bool, len(f.Draws))
+	} else {
+		var seen map[NodeID]bool
+		for i := range f.Draws {
+			d := &f.Draws[i]
+			if d.Revision == 0 {
+				continue
+			}
+			if seen == nil {
+				seen = make(map[NodeID]bool, len(f.Draws))
+			}
+			if d.Node == Root || seen[d.Node] {
+				return nil, fmt.Errorf("nt3d: per-node caching requires unique nonzero node IDs")
+			}
+			seen[d.Node] = true
 		}
-		if d.Node == Root || seen[d.Node] {
-			return fmt.Errorf("nt3d: per-node caching requires unique nonzero node IDs")
-		}
-		seen[d.Node] = true
 	}
 	if !validFloat(f.Matrix[:]...) || !nt3dmath.IsFinite(f.Origin[0]) || !nt3dmath.IsFinite(f.Origin[1]) || !nt3dmath.IsFinite(f.Origin[2]) {
-		return fmt.Errorf("nt3d: non-finite frame")
+		return nil, fmt.Errorf("nt3d: non-finite frame")
 	}
 	if !validFloat(f.EnvironmentStrength) || f.EnvironmentStrength < 0 || (f.Environment != nil && (!f.Environment.valid() || !finiteVec(f.Forward))) {
-		return fmt.Errorf("nt3d: invalid environment")
+		return nil, fmt.Errorf("nt3d: invalid environment")
 	}
 	if err := validReflectionProbes(f.ReflectionProbes); err != nil {
-		return err
+		return nil, err
 	}
 	if !validLighting(f.Lighting) {
-		return fmt.Errorf("nt3d: lighting needs at most %d lights of known kinds, finite, with nonnegative intensity and range, directional and spot lights a direction, and spot lights valid cone angles", MaxLights)
+		return nil, fmt.Errorf("nt3d: lighting needs at most %d lights of known kinds, finite, with nonnegative intensity and range, directional and spot lights a direction, and spot lights valid cone angles", MaxLights)
 	}
 	if len(f.DynamicLines)%2 != 0 {
-		return fmt.Errorf("nt3d: incomplete dynamic line")
+		return nil, fmt.Errorf("nt3d: incomplete dynamic line")
 	}
 	if !validWidth(f.DynamicLineWidth) {
-		return fmt.Errorf("nt3d: invalid dynamic line width")
+		return nil, fmt.Errorf("nt3d: invalid dynamic line width")
 	}
 	for _, v := range f.DynamicLines {
 		if !finiteVec(v.Position) {
-			return fmt.Errorf("nt3d: invalid dynamic line")
+			return nil, fmt.Errorf("nt3d: invalid dynamic line")
 		}
 	}
 	// Each geometry has buffers and bindings of its own, so the 128 MiB binding
@@ -343,19 +519,23 @@ func validateFrame(f Frame) error {
 	// render, without ErrGPUUnavailable. Decorations and overlays
 	// share frame-wide buffers and keep frame limits.
 	if len(f.Draws)+1 > (128<<20)/128 || len(f.DynamicLines) > (128<<20)/48 || len(f.Overlays) > (128<<20)/48/6 {
-		return fmt.Errorf("nt3d: frame exceeds GPU binding limit")
+		return nil, fmt.Errorf("nt3d: frame exceeds GPU binding limit")
 	}
 	for i := range f.Draws {
-		g, st := f.Draws[i].Geometry, &f.Draws[i].state
+		d := &f.Draws[i]
+		g, st := d.Geometry, &d.state
 		if err := validateFrameGeometry(g, st); err != nil {
-			return err
+			return nil, err
 		}
-		m := f.Draws[i].world()
-		if _, ok := m.InverseAffine(); !ok || m.Determinant3() <= 0 {
-			return fmt.Errorf("nt3d: invalid instance transform")
+		if !st.hasCertifiedWorld || d.World != st.certifiedWorld {
+			m := d.world()
+			if _, ok := m.InverseAffine(); !ok || m.Determinant3() <= 0 {
+				return nil, fmt.Errorf("nt3d: invalid instance transform")
+			}
 		}
 	}
 	// Alpha points order across geometries, one slot each.
-	_, err := f.planBlend(f.drawn(1))
-	return err
+	drawn := f.drawnInto(drawnBuf, 1)
+	_, err := f.planBlend(drawn)
+	return drawn, err
 }

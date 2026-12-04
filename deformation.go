@@ -61,6 +61,9 @@ func (s *Scene) SetDeformation(id NodeID, d Deformation) error {
 	if n == nil || n.geometry == nil || len(n.lod) > 0 {
 		return fmt.Errorf("nt3d: deformation requires single-mesh geometry")
 	}
+	if n.geometry.cpuReleased() {
+		return cpuReleasedNodeError(id, n.Name)
+	}
 	count := len(n.geometry.Vertices)
 	if len(d.Weights) != 0 && len(d.Weights) != len(d.Morphs) {
 		return fmt.Errorf("nt3d: morph weights mismatch")
@@ -135,9 +138,15 @@ func (s *Scene) SetDeformation(id NodeID, d Deformation) error {
 	}
 	base := sceneGeometry{Geometry: n.geometry.Geometry.Clone()}
 	old := n.deformation
+	if old == nil {
+		s.deformationCount++
+	}
 	n.deformation = &deformationState{base: base, definition: d, revision: nextRevision.Add(1)}
 	if err := s.UpdateDeformations(); err != nil {
 		n.deformation = old
+		if old == nil {
+			s.deformationCount--
+		}
 		return err
 	}
 	return nil
@@ -173,6 +182,9 @@ func (s *Scene) SetMorphWeights(id NodeID, w []float32) error {
 // UpdateDeformations evaluates changed palettes/weights only. Frame calls it
 // automatically; call it explicitly before querying Bounds after procedural edits.
 func (s *Scene) UpdateDeformations() error {
+	if s.deformationCount == 0 {
+		return nil
+	}
 	for _, id := range s.order {
 		n := s.nodes[id]
 		d := n.deformation
@@ -279,7 +291,13 @@ func (s *Scene) UpdateDeformations() error {
 		if err := posed.Validate(); err != nil {
 			return err
 		}
-		s.changed(true, false)
+		if len(palette) > 0 && !weightsDirty {
+			// Joint-only skeletal pose updates keep the same GPU identity and retire nothing.
+			s.stateRevision = nextRevision.Add(1)
+			s.revision = s.stateRevision
+		} else {
+			s.changed(true, false)
+		}
 		d.morphed, d.morphedTangents = source.Vertices, source.Tangents
 		if weightsDirty {
 			d.sourceRevision = s.revision

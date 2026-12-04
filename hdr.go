@@ -351,6 +351,7 @@ func (e *Environment) hdrSpecularLevels() []hdrImage {
 		levels[0] = e.hdrBase
 		if n <= 1 {
 			e.hdrSpec = levels
+			e.specReady.Store(true)
 			return
 		}
 		const taps = 24
@@ -431,6 +432,7 @@ func (e *Environment) hdrSpecularLevels() []hdrImage {
 			levels[m] = dst
 		}
 		e.hdrSpec = levels
+		e.specReady.Store(true)
 	})
 	return e.hdrSpec
 }

@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
@@ -185,7 +187,10 @@ type gpuShared struct {
 	oit                    gpuOITShared
 	geometries             map[geometryKey]*sharedGeometry
 	textures               map[textureKey]*gpuTexture
-	environments           map[*Environment]*gpuEnvironmentTexture
+	texData                map[sharedTexDataKey]*sharedTexData
+	environments           map[envTextureKey]*gpuEnvironmentTexture
+	releaseCPU             atomic.Bool
+	releasedCPUBytes       atomic.Int64
 }
 
 func (s *gpuShared) syncFrom(g *gpuRenderer) {
@@ -424,7 +429,8 @@ type gpuRenderer struct {
 	textureLayout          *wgpu.PipelineLayout
 	hookBindLayout         *wgpu.BindGroupLayout
 	hookLayout             *wgpu.PipelineLayout
-	hookBinds              map[hookUniformKey]*gpuHookBind
+	hookUniforms           map[hookUniformKey]*wgpu.Buffer
+	hookBinds              map[hookBindKey]*wgpu.BindGroup
 	texturePipeline        *wgpu.RenderPipeline
 	cutoutPipeline         *wgpu.RenderPipeline
 	procDownGroup          *wgpu.BindGroupLayout
@@ -439,42 +445,60 @@ type gpuRenderer struct {
 	// order from their run of it (binding 6, at a dynamic offset). zeros
 	// stands in for unsorted points' order and fills binding 1 (see setup);
 	// zeroRun stands in for the run table, an empty run at offset 0.
-	pointBindLayout *wgpu.BindGroupLayout
-	pointLayout     *wgpu.PipelineLayout
-	spriteLayout    *wgpu.PipelineLayout
-	spritePipelines [3]*wgpu.RenderPipeline
-	pointBlends     [2][4]*wgpu.RenderPipeline
-	zeros, zeroRun  *wgpu.Buffer
-	textures        map[textureKey]*gpuTexture // Image textures, by addressing.
-	procedural      map[proceduralKey]*proceduralTexture
-	materialBinds   map[materialBindKey]*wgpu.BindGroup
-	geometries      map[geometryKey]*gpuGeometry
-	nodes           []*gpuGeometry // By frame geometry index.
-	draws           []gpuDraw      // The frame's draws of geometry.
-	blendDraw       map[int]int    // A transparent frame geometry's draw.
-	sortedRuns      []sortedRun    // The frame's alpha point slots, resolved once, in plan order.
-	runOffsets      []uint32       // Each slice's run offset for each slot, one dynamic offset apiece.
-	meshScratch     []byte         // Reusable encoding scratch for in-place mesh updates.
-	flowScratch     []UV           // Reusable vertex flow scratch for in-place mesh updates.
-	textureUploads  uint64
-	mu              sync.Mutex
-	closed          bool
-	initErr         error
-	r               *gpuimage.Renderer
-	shader          *wgpu.ShaderModule
-	dev             *wgpu.Device // The device of the frame being encoded, for pipelines made as they are first drawn with.
-	pipelineErr     error        // The first such pipeline that could not be made this frame.
-	bindLayout      *wgpu.BindGroupLayout
-	layout          *wgpu.PipelineLayout
-	uniform         *wgpu.Buffer
-	transforms      *wgpu.Buffer
-	pipelines       [slotPipelines]*wgpu.RenderPipeline
-	batches         [7]gpuBatch // points, triangles, boxes, lines, overlays, dynamic lines, arrows
-	uploads         uint64
-	target          sceneTarget
-	post            gpuPost
-	oit             gpuOITTarget
-	depthPick       gpuDepthPicker
+	pointBindLayout  *wgpu.BindGroupLayout
+	pointLayout      *wgpu.PipelineLayout
+	spriteLayout     *wgpu.PipelineLayout
+	spritePipelines  [3]*wgpu.RenderPipeline
+	pointBlends      [2][4]*wgpu.RenderPipeline
+	zeros, zeroRun   *wgpu.Buffer
+	textures         map[textureKey]*gpuTexture // Image textures, by addressing.
+	procedural       map[proceduralKey]*proceduralTexture
+	materialBinds    map[materialBindKey]*wgpu.BindGroup
+	geometries       map[geometryKey]*gpuGeometry
+	texRetireSeq     map[uint64]uint64
+	geomRetireSeq    map[uint64]uint64
+	nodes            []*gpuGeometry // By frame geometry index.
+	activeGeomNodes  []*gpuGeometry
+	prevGeomNodes    []*gpuGeometry
+	drawnScratch     []bool
+	activeDraws      []int
+	uniformScratch   []byte
+	groupPool        []geomGroup
+	groupsScratch    []*geomGroup
+	byGroupKey       map[geomGroupKey]*geomGroup
+	groupOfScratch   []*geomGroup
+	groupBounds      []nt3dmath.AABB
+	groupBounded     []int8
+	transformScratch []transformState
+	transformBytes   []byte
+	draws            []gpuDraw   // The frame's draws of geometry.
+	blendDraw        map[int]int // A transparent frame geometry's draw.
+	sortedRuns       []sortedRun // The frame's alpha point slots, resolved once, in plan order.
+	runOffsets       []uint32    // Each slice's run offset for each slot, one dynamic offset apiece.
+	meshScratch      []byte      // Reusable encoding scratch for in-place mesh updates.
+	flowScratch      []UV        // Reusable vertex flow scratch for in-place mesh updates.
+	textureUploads   uint64
+	mu               sync.Mutex
+	closed           bool
+	warming          bool // True during GPUSession.Warm so warmed hook programs stay pinned.
+	measureTimings   bool // Set by GPU benchmarks to time Encode sub-stages without per-frame overhead in production.
+	lastTimings      gpuEncodeTimings
+	initErr          error
+	r                *gpuimage.Renderer
+	shader           *wgpu.ShaderModule
+	dev              *wgpu.Device // The device of the frame being encoded, for pipelines made as they are first drawn with.
+	pipelineErr      error        // The first such pipeline that could not be made this frame.
+	bindLayout       *wgpu.BindGroupLayout
+	layout           *wgpu.PipelineLayout
+	uniform          *wgpu.Buffer
+	transforms       *wgpu.Buffer
+	pipelines        [slotPipelines]*wgpu.RenderPipeline
+	batches          [7]gpuBatch // points, triangles, boxes, lines, overlays, dynamic lines, arrows
+	uploads          uint64
+	target           sceneTarget
+	post             gpuPost
+	oit              gpuOITTarget
+	depthPick        gpuDepthPicker
 	// deviceLimit is the most bytes one storage binding on the device holds,
 	// the smaller of its binding and buffer limits, read at setup; a geometry
 	// past it is refused at upload. Zero before setup. Tests lower it.
@@ -541,7 +565,8 @@ func (g *gpuRenderer) setupDevice(dev *wgpu.Device) (err error) {
 		refs:         1,
 		geometries:   make(map[geometryKey]*sharedGeometry),
 		textures:     make(map[textureKey]*gpuTexture),
-		environments: make(map[*Environment]*gpuEnvironmentTexture),
+		texData:      make(map[sharedTexDataKey]*sharedTexData),
+		environments: make(map[envTextureKey]*gpuEnvironmentTexture),
 	}
 	defer func() {
 		g.shared.syncFrom(g)
@@ -722,9 +747,11 @@ func (g *gpuRenderer) BindingLimit() (int, error) {
 func (g *gpuRenderer) Render(f Frame) (image.Image, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if err := validateFrame(f); err != nil {
+	drawn, err := validateFrameDrawn(f, g.drawnScratch[:0])
+	if err != nil {
 		return nil, err
 	}
+	g.drawnScratch = drawn
 	if g.closed {
 		return nil, fmt.Errorf("%w: renderer closed", ErrGPUUnavailable)
 	}
@@ -743,17 +770,34 @@ func (g *gpuRenderer) Render(f Frame) (image.Image, error) {
 		}
 	}
 	img, _, err := g.r.Render(context.Background(), func(frame *gpuimage.Frame) error {
-		return g.encode(frame.Device, frame.Encoder, f, GPUTarget{
+		return g.encodeWithDrawn(frame.Device, frame.Encoder, f, GPUTarget{
 			Color:  frame.Color,
 			Format: gputypes.TextureFormatRGBA8Unorm,
 			Width:  f.Width,
 			Height: f.Height,
-		})
+		}, drawn)
 	})
 	return img, err
 }
 
-func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f Frame, target GPUTarget) (err error) {
+type gpuEncodeTimings struct {
+	textures time.Duration
+	plan     time.Duration
+	geometry time.Duration
+	passes   time.Duration
+}
+
+func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f Frame, target GPUTarget) error {
+	g.drawnScratch = f.drawnInto(g.drawnScratch[:0], 1)
+	return g.encodeWithDrawn(dev, encoder, f, target, g.drawnScratch)
+}
+
+func (g *gpuRenderer) encodeWithDrawn(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f Frame, target GPUTarget, drawn []bool) (err error) {
+	var stageStart time.Time
+	if g.measureTimings {
+		g.lastTimings = gpuEncodeTimings{}
+		stageStart = time.Now()
+	}
 	g.releaseAOPrepassBinds()
 	g.dev = dev
 	defer func() {
@@ -763,23 +807,50 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 		}
 		g.pipelineErr = nil
 		if err != nil {
-			for _, node := range g.geometries {
+			for _, node := range g.activeGeomNodes {
 				if node.skin != nil {
 					node.skin.revision = 0
 				}
 			}
 		}
 	}()
+
+	// Determine active draws up front (in DrawOrder order) so texture, hook,
+	// outline, skin, and geometry preparation touch only active draws. During
+	// GPUSession.Warm, hidden and off-screen draws are included so preloaded
+	// nodes upload and compile pipelines ahead of time.
+	if g.warming {
+		blendCount := 0
+		for i := range drawn {
+			fd := &f.Draws[i]
+			if fd.blendedPoints() && fd.Geometry.PointStyle.Blend == AlphaBlend {
+				if blendCount >= maxBlendSlots {
+					drawn[i] = false
+					continue
+				}
+				blendCount++
+			}
+			drawn[i] = true
+		}
+	}
+	g.activeDraws = g.activeDraws[:0]
+	for pos := range f.Draws {
+		i := f.drawIndex(pos)
+		if drawn[i] {
+			g.activeDraws = append(g.activeDraws, i)
+		}
+	}
+
 	if err = g.activateSampleCount(dev, f.MSAA); err != nil {
 		return err
 	}
-	if err = g.prepareProcedural(dev, f); err != nil {
+	if err = g.prepareProcedural(dev, f, g.activeDraws); err != nil {
 		return err
 	}
-	if err = g.prepareTextures(dev, f); err != nil {
+	if err = g.prepareTextures(dev, f, g.activeDraws); err != nil {
 		return err
 	}
-	if err = g.prepareEnvironment(dev, f); err != nil {
+	if err = g.prepareEnvironment(dev, f, g.activeDraws); err != nil {
 		return err
 	}
 	if err = g.prepareReflectionProbes(dev, f.ReflectionProbes); err != nil {
@@ -788,6 +859,10 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 	if err = g.prepareTarget(dev, f); err != nil {
 		return err
 	}
+	if g.measureTimings {
+		g.lastTimings.textures = time.Since(stageStart)
+		stageStart = time.Now()
+	}
 	perspective, linear := float32(0), float32(0)
 	if f.Perspective {
 		perspective = 1
@@ -795,22 +870,21 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 	if f.Linear {
 		linear = 1
 	}
-	// The viewport's third component says whether to work in linear light,
-	// and the lighting is in that space: the sky's ambient color, carrying
-	// the number of lights, here; the ground's and the lights after fog.
 	rig := newRig(&f)
 	environmentActive := float32(0)
 	if rig.environmentActive {
 		environmentActive = 1
 	}
 	maxEnvMip := float32(0)
-	if f.Environment != nil {
-		maxEnvMip = float32(max(0, f.Environment.specMipCount()-1))
+	if g.environmentTexture != nil {
+		maxEnvMip = float32(max(0, g.environmentTexture.mips-1))
 	}
-	ub := append(floats(f.Matrix[:]...), floats(float32(f.Width), float32(f.Height), linear, environmentActive, rig.sky[0], rig.sky[1], rig.sky[2], float32(len(rig.lights)),
-		f.Eye.X, f.Eye.Y, f.Eye.Z, perspective, f.Forward.X, f.Forward.Y, f.Forward.Z, maxEnvMip)...)
-	// Fog's near and far distances (equal when there is none) and color, in
-	// the frame's color space.
+	if cap(g.uniformScratch) < uniformSize {
+		g.uniformScratch = make([]byte, 0, uniformSize)
+	}
+	ub := appendFloats(g.uniformScratch[:0], f.Matrix[:]...)
+	ub = appendFloats(ub, float32(f.Width), float32(f.Height), linear, environmentActive, rig.sky[0], rig.sky[1], rig.sky[2], float32(len(rig.lights)),
+		f.Eye.X, f.Eye.Y, f.Eye.Z, perspective, f.Forward.X, f.Forward.Y, f.Forward.Z, maxEnvMip)
 	var fog [8]float32
 	if f.Fog.on() {
 		c := f.Fog.color(&f)
@@ -821,29 +895,24 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 			}
 		}
 	}
-	ub = append(ub, floats(fog[:]...)...)
-	// Each light: its direction toward it or its position, and its kind
-	// encoding (0 directional, 1 point, -invSpan spot); its color times
-	// intensity and its range; and for spotlights, beam direction and cosOuter.
+	ub = appendFloats(ub, fog[:]...)
 	var lights [MaxLights * 12]float32
 	for i, l := range rig.lights {
 		kind := float32(l.kind)
 		if l.kind == SpotLight {
 			kind = -l.invSpan
 		}
-		copy(lights[i*12:], []float32{
-			l.v.X, l.v.Y, l.v.Z, kind,
-			l.color[0], l.color[1], l.color[2], l.rng,
-			l.spotDir.X, l.spotDir.Y, l.spotDir.Z, l.cosOuter,
-		})
+		off := i * 12
+		lights[off+0], lights[off+1], lights[off+2], lights[off+3] = l.v.X, l.v.Y, l.v.Z, kind
+		lights[off+4], lights[off+5], lights[off+6], lights[off+7] = l.color[0], l.color[1], l.color[2], l.rng
+		lights[off+8], lights[off+9], lights[off+10], lights[off+11] = l.spotDir.X, l.spotDir.Y, l.spotDir.Z, l.cosOuter
 	}
 	environmentStrength := f.EnvironmentStrength
 	if environmentStrength == 0 {
 		environmentStrength = 1
 	}
-	ub = append(ub, floats(rig.ground[0], rig.ground[1], rig.ground[2], environmentStrength)...)
-	ub = append(ub, floats(lights[:]...)...)
-	drawn := f.drawn(1)
+	ub = appendFloats(ub, rig.ground[0], rig.ground[1], rig.ground[2], environmentStrength)
+	ub = appendFloats(ub, lights[:]...)
 	snapshot := needsSceneSnapshot(f, drawn)
 	plan, err := f.planBlend(drawn)
 	if err != nil {
@@ -863,13 +932,13 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 		view = views[0]
 		params = [4]float32{float32(view.light), 1 / float32(size), view.texel, float32(size)}
 	}
-	ub = append(ub, floats(view.matrix[:]...)...)
-	ub = append(ub, floats(params[:]...)...)
+	ub = appendFloats(ub, view.matrix[:]...)
+	ub = appendFloats(ub, params[:]...)
 	for _, c := range rig.environment {
-		ub = append(ub, floats(c[0], c[1], c[2], 0)...)
+		ub = appendFloats(ub, c[0], c[1], c[2], 0)
 	}
 	right, up, forward := f.skyBasis()
-	for i, v := range []nt3dmath.Vec3{right, up, forward} {
+	for i, v := range [3]nt3dmath.Vec3{right, up, forward} {
 		extra := float32(0)
 		if i == 0 && f.PostProcess.SSAO.on() {
 			extra = 1
@@ -877,21 +946,19 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 		if i == 1 {
 			extra = float32(len(f.ReflectionProbes))
 		}
-		ub = append(ub, floats(v.X, v.Y, v.Z, extra)...)
+		ub = appendFloats(ub, v.X, v.Y, v.Z, extra)
 	}
 	for i := 0; i < 6; i++ {
 		var matrix nt3dmath.Mat4
 		if i < len(views) {
 			matrix = views[i].matrix
 		}
-		ub = append(ub, floats(matrix[:]...)...)
+		ub = appendFloats(ub, matrix[:]...)
 	}
 	inverse, _ := f.Matrix.Inverse()
-	ub = append(ub, floats(inverse[:]...)...)
+	ub = appendFloats(ub, inverse[:]...)
 	for i := 0; i < MaxReflectionProbes; i++ {
 		var record [12]float32
-		// A probe that is off leaves its record zero: the shader passes over
-		// a probe of no strength.
 		if i < len(f.ReflectionProbes) && !f.ReflectionProbes[i].Off {
 			p := f.ReflectionProbes[i]
 			strength := p.Strength
@@ -900,10 +967,11 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 			}
 			record = [12]float32{p.Position.X, p.Position.Y, p.Position.Z, strength, p.Bounds.Min.X, p.Bounds.Min.Y, p.Bounds.Min.Z, float32(p.Environment.specMipCount() - 1), p.Bounds.Max.X, p.Bounds.Max.Y, p.Bounds.Max.Z, 0}
 		}
-		ub = append(ub, floats(record[:]...)...)
+		ub = appendFloats(ub, record[:]...)
 	}
-	// The pick pixels are a session's to write (encodePicks), after this.
-	ub = append(ub, make([]byte, pickParamsBytes)...)
+	var zeroPick [pickParamsBytes]byte
+	ub = append(ub, zeroPick[:]...)
+	g.uniformScratch = ub
 	if err = g.drawProcedural(dev, encoder); err != nil {
 		return err
 	}
@@ -915,7 +983,7 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 			return err
 		}
 	}
-	if err = g.prepareOutlines(dev, f); err != nil {
+	if err = g.prepareOutlines(dev, f, g.activeDraws); err != nil {
 		return err
 	}
 	oitActive := hasOITWork(f, drawn)
@@ -932,8 +1000,6 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 	if err = g.uploadIdentity(dev); err != nil {
 		return err
 	}
-	// The sort's buffers grow before the point bind groups that hold
-	// them are made, and it sorts once the points are on the device.
 	if g.plan.points > 0 {
 		if err = g.initSort(dev); err != nil {
 			return err
@@ -942,18 +1008,23 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 			return err
 		}
 	}
-	if err = g.prepareGeometry(dev, f, drawn); err != nil {
+	if g.measureTimings {
+		g.lastTimings.plan = time.Since(stageStart)
+		stageStart = time.Now()
+	}
+	if err = g.prepareGeometry(dev, f, g.activeDraws); err != nil {
 		return err
 	}
-	if err = g.prepareHooks(dev, f, drawn); err != nil {
+	if err = g.prepareHooks(dev, f, g.activeDraws); err != nil {
 		return err
 	}
 	if err = g.prepareCreases(dev, f); err != nil {
 		return err
 	}
-	if err = g.skinGeometry(dev, encoder, f); err != nil {
+	if err = g.skinGeometry(dev, encoder, f, g.activeDraws); err != nil {
 		return err
 	}
+	g.releaseUploadedCPU(f, g.activeDraws)
 	if err = g.clampGPUBoxes(encoder); err != nil {
 		return err
 	}
@@ -975,11 +1046,15 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 	if err = dev.Queue().WriteBuffer(g.uniform, 0, ub); err != nil {
 		return err
 	}
+	if g.measureTimings {
+		g.lastTimings.geometry = time.Since(stageStart)
+		stageStart = time.Now()
+	}
 	// The scene draws into the scene target, which a resolve pass
 	// averages down and encodes. Pixel sizes stay the frame's, through
 	// the uniform viewport, so points and lines keep their size when
 	// supersampled.
-	return g.renderScene(dev, encoder, f, target, func(color, depth *wgpu.TextureView) error {
+	err = g.renderScene(dev, encoder, f, target, func(color, depth *wgpu.TextureView) error {
 		var ps *gpuPostShared
 		var ao *wgpu.TextureView
 		if f.PostProcess.SSAO.on() {
@@ -1019,6 +1094,10 @@ func (g *gpuRenderer) encode(dev *wgpu.Device, encoder *wgpu.CommandEncoder, f F
 		}
 		return g.drawScene(f, snapshot, oitActive, target.Load, false, encoder, color, depth)
 	})
+	if g.measureTimings {
+		g.lastTimings.passes = time.Since(stageStart)
+	}
+	return err
 }
 
 // background is the frame's background in the scene target's color space.
@@ -1078,14 +1157,14 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 			}
 			if i == slotUI {
 				for _, d := range g.draws {
-					geom := &f.Draws[d.index].Geometry
-					if !transparent(geom) && !holdout(geom) {
+					fd := &f.Draws[d.index]
+					if !fd.transparent() && !fd.holdout() {
 						g.drawOutline(pass, f, d)
 					}
 				}
 				for _, d := range g.draws {
-					geom := &f.Draws[d.index].Geometry
-					if !transparent(geom) && !transmitting(geom) && !holdout(geom) {
+					fd := &f.Draws[d.index]
+					if !fd.transparent() && !fd.transmitting() && !fd.holdout() {
 						g.drawCrease(pass, f, d)
 					}
 				}
@@ -1110,14 +1189,15 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 					}
 					transmitted := false
 					for _, d := range g.draws {
-						geom := &f.Draws[d.index].Geometry
-						if !transmitting(geom) {
+						fd := &f.Draws[d.index]
+						geom := &fd.Geometry
+						if !fd.transmitting() {
 							continue
 						}
 						transmitted = true
 						if mapped(*geom) {
 							if d.geom.batches[slotTextured].count > 0 {
-								g.setHookOrScenePipeline(pass, geom, g.texturePipeline, hookPipeOpaque)
+								g.setHookOrTexturedPipeline(pass, geom, pipeTexture, hookPipeOpaque)
 								g.drawTextured(pass, f, d)
 							}
 						} else if b := d.geom.batches[slotMesh]; b.count > 0 {
@@ -1128,7 +1208,7 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 					}
 					if transmitted {
 						for _, d := range g.draws {
-							if transmitting(&f.Draws[d.index].Geometry) {
+							if f.Draws[d.index].transmitting() {
 								g.drawCrease(pass, f, d)
 							}
 						}
@@ -1177,12 +1257,12 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 					}
 				}
 				for _, d := range g.draws {
-					if holdout(&f.Draws[d.index].Geometry) {
+					if f.Draws[d.index].holdout() {
 						g.drawOutline(pass, f, d)
 					}
 				}
 				for _, d := range g.draws {
-					if holdout(&f.Draws[d.index].Geometry) {
+					if f.Draws[d.index].holdout() {
 						g.drawCrease(pass, f, d)
 					}
 				}
@@ -1196,38 +1276,60 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 			}
 			// Each geometry's opaque primitives, geometry by geometry in the
 			// frame's order; see geometrySlots.
+			var curPipe *wgpu.RenderPipeline
+			setPipe := func(p *wgpu.RenderPipeline) {
+				if p != curPipe {
+					g.setScenePipeline(pass, p)
+					curPipe = p
+				}
+			}
 			for _, d := range g.draws {
-				geom := &f.Draws[d.index].Geometry
+				fd := &f.Draws[d.index]
+				geom := &fd.Geometry
 				for _, i := range geometrySlots {
 					if i == slotBox && d.set.gpuBoxes != nil {
 						g.drawGPUBoxes(pass, d)
+						curPipe = nil
 						continue
 					}
-					if i == slotBox && mapped(*geom) && !transparent(geom) && !transmitting(geom) && d.geom.batches[slotTextured].count > 0 {
-						if geom.Material != nil && geom.Material.cutout() {
-							g.setHookOrScenePipeline(pass, geom, g.cutoutPipeline, hookPipeCutout)
-						} else {
-							g.setHookOrScenePipeline(pass, geom, g.texturePipeline, hookPipeOpaque)
+					if i == slotBox && mapped(*geom) && !fd.transparent() && !fd.transmitting() && d.geom.batches[slotTextured].count > 0 {
+						var pipe *wgpu.RenderPipeline
+						if hasShaderHook(*geom) {
+							kind := hookPipeOpaque
+							if geom.Material != nil && geom.Material.cutout() {
+								kind = hookPipeCutout
+							}
+							pipe = g.hookPipelineFor(geom, kind)
 						}
+						if pipe == nil {
+							if geom.Material != nil && geom.Material.cutout() {
+								pipe = g.scenePipeline(pipeCutout)
+							} else {
+								pipe = g.scenePipeline(pipeTexture)
+							}
+						}
+						setPipe(pipe)
 						g.drawTextured(pass, f, d)
 					}
 					b := d.geom.batches[i]
 					switch {
-					case b.count == 0 || i == slotMesh && (mapped(*geom) || transparent(geom) || transmitting(geom)) || i == slotPoint && blendedPoints(geom):
+					case b.count == 0 || i == slotMesh && (mapped(*geom) || fd.transparent() || fd.transmitting()) || i == slotPoint && fd.blendedPoints():
 					case i == slotPoint && geom.PointStyle.Texture != nil:
 						g.drawSprite(pass, f, d)
+						curPipe = nil
 					case i == slotMesh:
 						var pipe *wgpu.RenderPipeline
-						if holdout(geom) {
+						if fd.holdout() {
 							pipe = g.holdoutScenePipeline()
 						} else {
 							pipe = g.slotPipeline(slotMesh)
 						}
-						g.setScenePipeline(pass, pipe)
+						setPipe(pipe)
 						pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 						pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count})
 					default:
 						g.drawBatch(pass, i, b, d.set.binds[i])
+						curPipe = nil
 					}
 				}
 			}
@@ -1239,8 +1341,9 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 // drawBlended draws a transparent mesh, its outline then back faces then
 // front faces, or additive points, unsorted.
 func (g *gpuRenderer) drawBlended(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) {
-	geom := &f.Draws[d.index].Geometry
-	if transparent(geom) {
+	fd := &f.Draws[d.index]
+	geom := &fd.Geometry
+	if fd.transparent() {
 		g.drawOutline(pass, f, d)
 		for side := range 2 {
 			if mapped(*geom) {
@@ -1249,7 +1352,7 @@ func (g *gpuRenderer) drawBlended(pass *wgpu.RenderPassEncoder, f Frame, d gpuDr
 					if side == 1 {
 						kind = hookPipeBlendFront
 					}
-					g.setHookOrScenePipeline(pass, geom, g.textureBlends[side], kind)
+					g.setHookOrTexturedPipeline(pass, geom, pipeTextureBlend+scenePipe(side), kind)
 					g.drawTextured(pass, f, d)
 				}
 			} else if b := d.geom.batches[slotMesh]; b.count > 0 {
@@ -1262,7 +1365,7 @@ func (g *gpuRenderer) drawBlended(pass *wgpu.RenderPassEncoder, f Frame, d gpuDr
 			g.drawCrease(pass, f, d)
 		}
 	}
-	if blendedPoints(geom) && geom.PointStyle.Blend == AdditiveBlend && d.geom.batches[slotPoint].count > 0 {
+	if fd.blendedPoints() && geom.PointStyle.Blend == AdditiveBlend && d.geom.batches[slotPoint].count > 0 {
 		if geom.PointStyle.Texture != nil {
 			g.drawSprite(pass, f, d)
 			return
@@ -1301,7 +1404,7 @@ func (g *gpuRenderer) resolveSortedRuns(f Frame) {
 		} else if d.geom.batches[slotPoint].count > 0 {
 			style := f.Draws[d.index].Geometry.PointStyle
 			if style.Texture != nil {
-				run.pipeline = g.spritePipelines[style.Blend]
+				run.pipeline = g.spriteScenePipeline(int(style.Blend))
 				run.texture = g.spriteBind(textureKey{src: style.Texture, aniso: f.anisotropy()})
 			} else {
 				run.pipeline = g.pointBlendPipeline(0, int(style.Shape))
@@ -1426,6 +1529,35 @@ func pointPipelineMS(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wgpu
 	return dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{Label: fragment, Layout: layout, Vertex: wgpu.VertexState{Module: shader, EntryPoint: vertex}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: false, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: ms, Fragment: &wgpu.FragmentState{Module: shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: sceneFormat, Blend: &blend, WriteMask: gputypes.ColorWriteMaskAll}}}})
 }
 
+func (g *gpuRenderer) releaseUploadedCPU(f Frame, activeDraws []int) {
+	if g.shared == nil || !g.shared.releaseCPU.Load() {
+		return
+	}
+	aniso := f.anisotropy()
+	var keyBuf [7]textureKey
+	releaseItem := func(geom *Geometry, st *geometryState) {
+		keys, _, _, _ := drawTextureKeys(&keyBuf, geom, st, aniso)
+		for _, tk := range keys {
+			if tk.src != nil {
+				tk.src.releaseCPU(g.shared)
+			}
+		}
+		if st.posed == nil && st.cpu != nil {
+			st.cpu.release(g.shared)
+		}
+	}
+	for _, di := range activeDraws {
+		d := &f.Draws[di]
+		releaseItem(&d.Geometry, &d.state)
+	}
+	if g.warming {
+		for idx := range f.extraUploads {
+			ex := &f.extraUploads[idx]
+			releaseItem(&ex.geom, &ex.state)
+		}
+	}
+}
+
 func (g *gpuRenderer) releaseResources() {
 	for i, t := range g.probeTextures {
 		if t != nil {
@@ -1439,9 +1571,13 @@ func (g *gpuRenderer) releaseResources() {
 		g.environmentTexture = nil
 	}
 	g.environmentSource = nil
-	for uk, hb := range g.hookBinds {
-		hb.release()
-		delete(g.hookBinds, uk)
+	for bk, b := range g.hookBinds {
+		b.Release()
+		delete(g.hookBinds, bk)
+	}
+	for uk, ubuf := range g.hookUniforms {
+		ubuf.Release()
+		delete(g.hookUniforms, uk)
 	}
 	for mk, b := range g.materialBinds {
 		b.Release()
@@ -1465,7 +1601,8 @@ func (g *gpuRenderer) releaseResources() {
 		node.release(g.shared)
 		delete(g.geometries, key)
 	}
-	g.nodes = nil
+	g.nodes, g.activeGeomNodes, g.prevGeomNodes = nil, nil, nil
+	g.texRetireSeq, g.geomRetireSeq = nil, nil
 	// The last frame's draws and runs point at the sets just released.
 	g.draws, g.blendDraw, g.sortedRuns = nil, nil, nil
 	for i, b := range g.batches {
@@ -1568,10 +1705,15 @@ func (g *gpuRenderer) drawTextured(pass *wgpu.RenderPassEncoder, f Frame, d gpuD
 func (g *gpuRenderer) drawTexturedOffset(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw, first uint32) {
 	geom := &f.Draws[d.index].Geometry
 	pass.SetBindGroup(0, d.set.binds[slotTextured], nil)
-	mk := g.materialKey(geom.Material, f.anisotropy())
-	pass.SetBindGroup(2, g.materialBinds[mk], nil)
-	if bind := g.hookBindFor(geom); bind != nil {
-		pass.SetBindGroup(3, bind, nil)
+	matBind := d.matBind
+	if matBind == nil {
+		matBind = g.materialBinds[g.materialKey(geom.Material, f.anisotropy())]
+	}
+	pass.SetBindGroup(2, matBind, nil)
+	if hasShaderHook(*geom) {
+		if bind := g.hookBindFor(geom, f.anisotropy()); bind != nil {
+			pass.SetBindGroup(3, bind, nil)
+		}
 	}
 	pass.Draw(gputypes.DrawArgs{VertexCount: d.geom.batches[slotTextured].count, InstanceCount: d.count, FirstVertex: first})
 }

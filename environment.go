@@ -11,6 +11,7 @@ import (
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 	"nimbleterminal.dev/nt3d/sh"
 	"sync"
+	"sync/atomic"
 )
 
 const maxEnvironmentSpecMips = 6
@@ -27,10 +28,31 @@ type Environment struct {
 	hdrMipOnce sync.Once
 	hdrMips    []hdrImage
 	// Degree-two diffuse SH, cosine-convolved and divided by pi.
-	diffuse  [9]nt3dsh.RGB
-	specOnce sync.Once
-	spec     []*image.NRGBA
-	hdrSpec  []hdrImage
+	diffuse   [9]nt3dsh.RGB
+	specOnce  sync.Once
+	specReady atomic.Bool
+	spec      []*image.NRGBA
+	hdrSpec   []hdrImage
+}
+
+func (e *Environment) isPrefiltered() bool {
+	return e != nil && e.specReady.Load()
+}
+
+// Prefilter builds and caches the environment's GGX roughness-filtered specular
+// mip chain ahead of time. By default, specular mips are built lazily on the
+// first frame that reflects the environment on a ShadePBR surface (or via a
+// ReflectionProbe), so EnvironmentBackgroundOnly skies and non-PBR scenes skip
+// prefiltering completely. Prefilter is safe for concurrent use.
+func (e *Environment) Prefilter() {
+	if !e.valid() {
+		return
+	}
+	if e.hdr {
+		_ = e.hdrSpecularLevels()
+		return
+	}
+	_ = e.specularLevels()
 }
 
 func (e *Environment) valid() bool {
@@ -244,6 +266,7 @@ func (e *Environment) specularLevels() []*image.NRGBA {
 		levels[0] = e.panorama
 		if n <= 1 {
 			e.spec = levels
+			e.specReady.Store(true)
 			return
 		}
 		const taps = 24
@@ -324,6 +347,7 @@ func (e *Environment) specularLevels() []*image.NRGBA {
 			levels[m] = dst
 		}
 		e.spec = levels
+		e.specReady.Store(true)
 	})
 	return e.spec
 }

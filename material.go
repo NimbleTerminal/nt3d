@@ -475,6 +475,78 @@ func checkMaterial(m *Material, hasUV bool) error {
 	return nil
 }
 
+func validateMaterialForStoredMesh(sg *sceneGeometry, m *Material) error {
+	if sg == nil || m == nil || sg.indexCount(&sg.Geometry) == 0 {
+		return nil
+	}
+	if !sg.cpuReleased() || len(sg.Indices) > 0 {
+		return validateMaterialForMesh(sg.Geometry, m)
+	}
+	hasUV := sg.cpu.hasUV
+	if m.Texture != nil && !hasUV {
+		return fmt.Errorf("nt3d: invalid texture or missing UVs")
+	}
+	if m.Normal.Map != nil && !hasUV {
+		return fmt.Errorf("nt3d: normal map requires NewNormalMap and vertex UVs")
+	}
+	if m.PBR.ORMMap != nil && !hasUV {
+		return fmt.Errorf("nt3d: ORM map requires NewORMMap and vertex UVs")
+	}
+	if m.Emission.Map != nil && !hasUV {
+		return fmt.Errorf("nt3d: emissive map requires a color texture and vertex UVs")
+	}
+	if m.LightMap != nil && (!m.LightMap.valid() || !sg.cpu.hasLightMapUV) {
+		return fmt.Errorf("nt3d: lightmap requires NewLightMap or NewHDRLightMap and independent vertex UVs")
+	}
+	next := sg.Geometry
+	next.Material = m
+	if sg.isExtended(&next) && sg.indexCount(&next) > MeshIndexLimit()/2 {
+		return fmt.Errorf("nt3d: mesh with extended UV or tangent data exceeds GPU binding limit")
+	}
+	return nil
+}
+
+func storedVertexMaterialEqual(old, next *sceneGeometry) bool {
+	if !old.cpuReleased() || len(old.Indices) > 0 {
+		return vertexMaterialEqual(old.Geometry, next.Geometry)
+	}
+	oldBlended := old.Material != nil && old.Material.blended()
+	nextBlended := next.Material != nil && next.Material.blended()
+	oldHoldout := old.Material != nil && old.Material.holdout()
+	nextHoldout := next.Material != nil && next.Material.holdout()
+	if mapped(old.Geometry) != mapped(next.Geometry) || oldBlended != nextBlended || oldHoldout != nextHoldout {
+		return false
+	}
+	if !mapped(next.Geometry) {
+		return true
+	}
+	if old.isExtended(&old.Geometry) != next.isExtended(&next.Geometry) {
+		return false
+	}
+	om, nm := materialOrZero(old.Material), materialOrZero(next.Material)
+	if om.Normal.Repeat != nm.Normal.Repeat || om.Repeat != nm.Repeat {
+		return false
+	}
+	if (om.edgeOn() && om.Texture != nil) != (nm.edgeOn() && nm.Texture != nil) {
+		return false
+	}
+	if (om.Tint || om.Texture == nil) != (nm.Tint || nm.Texture == nil) {
+		return false
+	}
+	if !nextBlended && old.Material.threshold() != next.Material.threshold() {
+		return false
+	}
+	if om.normalStrength() != nm.normalStrength() {
+		return false
+	}
+	if next.isExtended(&next.Geometry) {
+		if om.Normal.Flow.Map != nm.Normal.Flow.Map || (nm.Normal.Flow.Map != nil && om.Normal.Flow.Repeat != nm.Normal.Flow.Repeat) {
+			return false
+		}
+	}
+	return true
+}
+
 func validateMaterialForMesh(g Geometry, m *Material) error {
 	if m == nil || len(g.Indices) == 0 {
 		return nil
@@ -532,7 +604,9 @@ func textureBindingsEqual(a, b *Material) bool {
 		za.PBR.ORMMap == zb.PBR.ORMMap &&
 		za.PBR.ORMRepeat == zb.PBR.ORMRepeat &&
 		za.Emission.Map == zb.Emission.Map &&
-		za.Emission.Repeat == zb.Emission.Repeat
+		za.Emission.Repeat == zb.Emission.Repeat &&
+		hookMap(&za) == hookMap(&zb) &&
+		hookRepeat(&za) == hookRepeat(&zb)
 }
 
 // vertexMaterialEqual reports whether old and next encode identical GPU mesh
@@ -611,11 +685,11 @@ func (s *Scene) ApplyMaterial(root NodeID, m *Material) error {
 			hasMesh := false
 			for i := range n.lod {
 				lg := n.lod[i].geometry
-				if len(lg.Indices) == 0 {
+				if lg.indexCount(&lg.Geometry) == 0 {
 					continue
 				}
 				hasMesh = true
-				if err := validateMaterialForMesh(lg.Geometry, m); err != nil {
+				if err := validateMaterialForStoredMesh(lg, m); err != nil {
 					return err
 				}
 			}
@@ -624,17 +698,45 @@ func (s *Scene) ApplyMaterial(root NodeID, m *Material) error {
 			}
 			continue
 		}
-		if n.geometry == nil || len(n.geometry.Indices) == 0 {
+		if n.geometry == nil || n.geometry.indexCount(&n.geometry.Geometry) == 0 {
 			continue
 		}
 		checkGeom := *n.geometry
 		if n.deformation != nil {
 			checkGeom = n.deformation.base
 		}
-		if err := validateMaterialForMesh(checkGeom.Geometry, m); err != nil {
+		if err := validateMaterialForStoredMesh(&checkGeom, m); err != nil {
 			return err
 		}
 		visit = append(visit, id)
+	}
+
+	// Pre-check that no CPU-released node would require re-encoding GPU mesh vertices.
+	for _, id := range visit {
+		n := s.nodes[id]
+		if len(n.lod) > 0 {
+			for i := range n.lod {
+				lg := n.lod[i].geometry
+				if lg.indexCount(&lg.Geometry) == 0 || materialsEqual(lg.Material, m) || !lg.cpuReleased() {
+					continue
+				}
+				cand := *lg
+				cand.Material = cloneMaterial(m)
+				if (m != nil && m.Normal.Map != nil && !lg.cpu.hasTangents) || !storedVertexMaterialEqual(lg, &cand) {
+					return cpuReleasedNodeError(id, n.Name)
+				}
+			}
+			continue
+		}
+		old := n.geometry
+		if materialsEqual(old.Material, m) || n.deformation != nil || !old.cpuReleased() {
+			continue
+		}
+		cand := *old
+		cand.Material = cloneMaterial(m)
+		if (m != nil && m.Normal.Map != nil && !old.cpu.hasTangents) || !storedVertexMaterialEqual(old, &cand) {
+			return cpuReleasedNodeError(id, n.Name)
+		}
 	}
 
 	anyChanged, anyVertexChanged, anyTexChanged := false, false, false
@@ -644,27 +746,28 @@ func (s *Scene) ApplyMaterial(root NodeID, m *Material) error {
 			lodRebuilt := false
 			for i := range n.lod {
 				lg := n.lod[i].geometry
-				if len(lg.Indices) == 0 || materialsEqual(lg.Material, m) {
+				if lg.indexCount(&lg.Geometry) == 0 || materialsEqual(lg.Material, m) {
 					continue
 				}
 				if !textureBindingsEqual(lg.Material, m) {
 					anyTexChanged = true
 				}
-				g := *lg
+				g := cloneSceneGeometry(lg)
 				g.Material = cloneMaterial(m)
-				if m != nil && m.Normal.Map != nil && len(g.Tangents) == 0 {
+				if !lg.cpuReleased() && m != nil && m.Normal.Map != nil && len(g.Tangents) == 0 {
 					generateTangentsOnUpload(&g.Geometry)
 				}
-				if !vertexMaterialEqual(lg.Geometry, g.Geometry) {
+				if !storedVertexMaterialEqual(lg, g) {
 					g.meshUpdate = nil
 					g.meshCert = newMeshCertificate(&g.Geometry, lg.splitOutlines(&lg.Geometry))
+					newCPUGeometryStore(g)
 					n.lod[i].shared = nil
 					n.lod[i].geometryRevision = nextRevision.Add(1)
 					n.lod[i].pickIndex = nil
 					lodRebuilt = true
 					anyVertexChanged = true
 				}
-				n.lod[i].geometry = &g
+				n.lod[i].geometry = g
 				anyChanged = true
 			}
 			if lodRebuilt {
@@ -677,9 +780,9 @@ func (s *Scene) ApplyMaterial(root NodeID, m *Material) error {
 					}
 				}
 				for i := range n.lod {
-					g := *n.lod[i].geometry
+					g := cloneSceneGeometry(n.lod[i].geometry)
 					g.retainKeys = retainKeys
-					n.lod[i].geometry = &g
+					n.lod[i].geometry = g
 				}
 			}
 			n.geometry, n.shared, n.geometryRevision = n.lod[0].geometry, n.lod[0].shared, n.lod[0].geometryRevision
@@ -707,38 +810,39 @@ func (s *Scene) ApplyMaterial(root NodeID, m *Material) error {
 			if !vertexMaterialEqual(oldBase.Geometry, nextBase.Geometry) {
 				d.weights = nil
 				d.revision = nextRevision.Add(1)
-				g := *old
+				g := cloneSceneGeometry(old)
 				g.Material = cloneMaterial(m)
-				n.geometry = &g
+				n.geometry = g
 				anyVertexChanged = true
 			} else {
-				g := *old
+				g := cloneSceneGeometry(old)
 				g.Material = cloneMaterial(m)
 				if g.posed != nil {
 					p := *g.posed
 					p.source.Material = g.Material
 					g.posed = &p
 				}
-				n.geometry = &g
+				n.geometry = g
 			}
 			anyChanged = true
 			continue
 		}
 
-		g := *old
+		g := cloneSceneGeometry(old)
 		g.Material = cloneMaterial(m)
-		if m != nil && m.Normal.Map != nil && len(g.Tangents) == 0 {
+		if !old.cpuReleased() && m != nil && m.Normal.Map != nil && len(g.Tangents) == 0 {
 			generateTangentsOnUpload(&g.Geometry)
 		}
-		if !vertexMaterialEqual(old.Geometry, g.Geometry) {
+		if !storedVertexMaterialEqual(old, g) {
 			g.meshUpdate = nil
 			g.meshCert = newMeshCertificate(&g.Geometry, old.splitOutlines(&old.Geometry))
+			newCPUGeometryStore(g)
 			n.shared = nil
 			n.geometryRevision = nextRevision.Add(1)
 			n.pickIndex = nil
 			anyVertexChanged = true
 		}
-		n.geometry = &g
+		n.geometry = g
 		anyChanged = true
 	}
 

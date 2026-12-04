@@ -68,9 +68,9 @@ func ExampleMeter() {
 		}
 	}
 	f := meter.Figures()
-	fmt.Println("median", f.Median, "worst", f.Worst, "missed", f.Missed)
+	fmt.Println("median", f.Median, "worst", f.Worst, "missed slots", f.MissedSlots)
 	// Output:
-	// median 16.667ms worst 50ms missed 2
+	// median 16.667ms worst 50ms missed slots 2
 }
 
 // An app is a few functions handed to Run, which calls them in a page and
@@ -101,5 +101,40 @@ func ExampleRun() {
 	}, nt3dhost.Options{Title: "an app"})
 	if err != nil {
 		fmt.Println(err) // Also written over the page, where a phone's user can read it.
+	}
+}
+
+// ShowFailure puts a startup error where the user can read it — in the banner
+// on iOS/iPadOS and in a page, and to the standard logger in a window — when a
+// program cannot start before or instead of Run.
+func ExampleShowFailure() {
+	nt3dhost.ShowFailure("missing scene archive")
+}
+
+// ResourceDir points to the app bundle's resource folder on iOS/iPadOS and "."
+// elsewhere, so filepath.Join locates bundled assets without platform branches.
+func ExampleResourceDir() {
+	_ = nt3dhost.ResourceDir()
+}
+
+// HostMeter keeps separate running medians of waiting for a drawable,
+// finishing/submitting commands, and presenting.
+func ExampleHostMeter() {
+	var hm nt3dhost.HostMeter
+	for range 60 {
+		hm.Record(1500*time.Microsecond, 400*time.Microsecond, 200*time.Microsecond)
+	}
+	ht := hm.Figures()
+	fmt.Println("acquire", ht.Acquire, "submit", ht.Submit, "present", ht.Present)
+	// Output:
+	// acquire 1.5ms submit 400µs present 200µs
+}
+
+// AvailableMemory reports bytes remaining before iOS's per-process dirty
+// memory limit on a physical device, and 0 in the simulator, a desktop window,
+// or a browser.
+func ExampleAvailableMemory() {
+	if avail := nt3dhost.AvailableMemory(); avail > 0 {
+		_ = avail
 	}
 }

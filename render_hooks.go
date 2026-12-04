@@ -22,7 +22,7 @@ const nt3dHasMaterial: bool = false;
 fn nt3d_displace(pos: vec3<f32>, norm: vec3<f32>, world: vec3<f32>, uv: vec2<f32>) -> NT3DVertexOutput {
  return NT3DVertexOutput(pos, norm);
 }
-fn nt3d_material(world: vec3<f32>, normal: vec3<f32>, view: vec3<f32>, uv: vec2<f32>, color: vec4<f32>) -> vec4<f32> {
+fn nt3d_material(world: vec3<f32>, normal: vec3<f32>, view: vec3<f32>, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, color: vec4<f32>) -> vec4<f32> {
  return color;
 }
 `
@@ -37,6 +37,8 @@ struct NT3DHookUniforms {
  material: NT3DHookBlock,
 };
 @group(3) @binding(0) var<uniform> nt3dHooks: NT3DHookUniforms;
+@group(3) @binding(1) var nt3dHookTexture: texture_2d<f32>;
+@group(3) @binding(2) var nt3dHookSampler: sampler;
 struct NT3DVertexInput {
  position: vec3<f32>,
  normal: vec3<f32>,
@@ -53,9 +55,28 @@ struct NT3DMaterialInput {
  normal: vec3<f32>,
  view: vec3<f32>,
  uv: vec2<f32>,
+ uvDX: vec2<f32>,
+ uvDY: vec2<f32>,
  color: vec4<f32>,
  time: f32,
 };
+fn nt3dSampleTexture(uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
+ if nt3dHooks.material.time.y < 0.5 {
+  return textureSampleGrad(nt3dHookTexture, nt3dHookSampler, uv, gx, gy);
+ }
+ let size = vec2<i32>(textureDimensions(nt3dHookTexture, 0));
+ let p = uv * vec2<f32>(size) - 0.5;
+ let f = floor(p);
+ let t = p - f;
+ let i = vec2<i32>(f);
+ let i0 = ((i % size) + size) % size;
+ let i1 = (((i + 1) % size) + size) % size;
+ let a = textureLoad(nt3dHookTexture, i0, 0);
+ let b = textureLoad(nt3dHookTexture, vec2<i32>(i1.x, i0.y), 0);
+ let c = textureLoad(nt3dHookTexture, vec2<i32>(i0.x, i1.y), 0);
+ let d = textureLoad(nt3dHookTexture, i1, 0);
+ return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
 fn nt3dDisplaceParam(i: u32) -> vec4<f32> {
  switch i {
   case 0u: { return nt3dHooks.displace.params[0]; }
@@ -180,6 +201,7 @@ var hookProgramIdleFrames uint64 = 600
 
 type gpuHookProgram struct {
 	used    uint64 // gpuShared.hookClock when a frame last asked for it.
+	pinned  bool   // Explicit GPUSession.Warm keeps the program compiled across idle stretches.
 	shader  *wgpu.ShaderModule
 	samples [2]gpuHookSampleSet
 	shadows [2]*wgpu.RenderPipeline
@@ -208,26 +230,14 @@ type hookUniformKey struct {
 	displaceTime   float32
 	displaceParams [MaxShaderParameters][4]float32
 	materialTime   float32
+	manualRepeat   float32
 	materialParams [MaxShaderParameters][4]float32
 }
 
-type gpuHookBind struct {
-	buffer *wgpu.Buffer
-	bind   *wgpu.BindGroup
-}
-
-func (b *gpuHookBind) release() {
-	if b == nil {
-		return
-	}
-	if b.bind != nil {
-		b.bind.Release()
-		b.bind = nil
-	}
-	if b.buffer != nil {
-		b.buffer.Release()
-		b.buffer = nil
-	}
+type hookBindKey struct {
+	uniform hookUniformKey
+	view    *wgpu.TextureView
+	sampler *wgpu.Sampler
 }
 
 func hookProgramKeyFor(geom *Geometry) (hookProgramKey, bool) {
@@ -256,6 +266,9 @@ func hookUniformKeyFor(geom *Geometry) (hookUniformKey, bool) {
 	if geom.Material != nil && geom.Material.Shader != nil {
 		key.materialTime = geom.Material.Shader.time
 		key.materialParams = geom.Material.Shader.params
+		if geom.Material.Shader.texture != nil && geom.Material.Shader.texture.shader != "" && geom.Material.Shader.repeat {
+			key.manualRepeat = 1
+		}
 	}
 	return key, true
 }
@@ -265,7 +278,7 @@ func encodeHookUniforms(dst []byte, k hookUniformKey) []byte {
 	for _, p := range k.displaceParams {
 		dst = appendFloats(dst, p[0], p[1], p[2], p[3])
 	}
-	dst = appendFloats(dst, k.materialTime, 0, 0, 0)
+	dst = appendFloats(dst, k.materialTime, k.manualRepeat, 0, 0)
 	for _, p := range k.materialParams {
 		dst = appendFloats(dst, p[0], p[1], p[2], p[3])
 	}
@@ -321,15 +334,15 @@ fn nt3d_displace(pos: vec3<f32>, norm: vec3<f32>, world: vec3<f32>, uv: vec2<f32
 		b.WriteString("const nt3dHasMaterial: bool = true;\n")
 		b.WriteString(materialSrc)
 		b.WriteString(`
-fn nt3d_material(world: vec3<f32>, normal: vec3<f32>, view: vec3<f32>, uv: vec2<f32>, color: vec4<f32>) -> vec4<f32> {
- let out = nt3dMaterial(NT3DMaterialInput(world, normal, view, uv, color, nt3dHooks.material.time.x));
+fn nt3d_material(world: vec3<f32>, normal: vec3<f32>, view: vec3<f32>, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, color: vec4<f32>) -> vec4<f32> {
+ let out = nt3dMaterial(NT3DMaterialInput(world, normal, view, uv, gx, gy, color, nt3dHooks.material.time.x));
  return vec4<f32>(max(out.rgb, vec3<f32>(0.0)), clamp(out.a, 0.0, 1.0));
 }
 `)
 	} else {
 		b.WriteString(`
 const nt3dHasMaterial: bool = false;
-fn nt3d_material(world: vec3<f32>, normal: vec3<f32>, view: vec3<f32>, uv: vec2<f32>, color: vec4<f32>) -> vec4<f32> {
+fn nt3d_material(world: vec3<f32>, normal: vec3<f32>, view: vec3<f32>, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, color: vec4<f32>) -> vec4<f32> {
  let _unused = nt3dHooks.material.time.x;
  return color;
 }
@@ -351,14 +364,26 @@ func (g *gpuRenderer) ensureHookLayouts(dev *wgpu.Device) error {
 	if g.shared.hookBindLayout == nil {
 		bl, err := dev.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{
 			Label: "nt3d shader hooks",
-			Entries: []gputypes.BindGroupLayoutEntry{{
-				Binding:    0,
-				Visibility: wgpu.ShaderStageVertex | wgpu.ShaderStageFragment,
-				Buffer: &gputypes.BufferBindingLayout{
-					Type:           gputypes.BufferBindingTypeUniform,
-					MinBindingSize: hookUniformSize,
+			Entries: []gputypes.BindGroupLayoutEntry{
+				{
+					Binding:    0,
+					Visibility: wgpu.ShaderStageVertex | wgpu.ShaderStageFragment,
+					Buffer: &gputypes.BufferBindingLayout{
+						Type:           gputypes.BufferBindingTypeUniform,
+						MinBindingSize: hookUniformSize,
+					},
 				},
-			}},
+				{
+					Binding:    1,
+					Visibility: wgpu.ShaderStageFragment,
+					Texture:    &gputypes.TextureBindingLayout{SampleType: gputypes.TextureSampleTypeFloat, ViewDimension: gputypes.TextureViewDimension2D},
+				},
+				{
+					Binding:    2,
+					Visibility: wgpu.ShaderStageFragment,
+					Sampler:    &gputypes.SamplerBindingLayout{Type: gputypes.SamplerBindingTypeFiltering},
+				},
+			},
 		})
 		if err != nil {
 			return err
@@ -388,6 +413,9 @@ func (g *gpuRenderer) ensureHookProgram(dev *wgpu.Device, key hookProgramKey) (*
 	}
 	if prog := g.shared.hookPrograms[key]; prog != nil {
 		prog.used = g.shared.hookClock
+		if g.warming {
+			prog.pinned = true
+		}
 		return prog, nil
 	}
 	if err := checkHookPair(key.displace, key.material); err != nil {
@@ -400,7 +428,7 @@ func (g *gpuRenderer) ensureHookProgram(dev *wgpu.Device, key hookProgramKey) (*
 	if err != nil {
 		return nil, err
 	}
-	prog := &gpuHookProgram{shader: mod, used: g.shared.hookClock}
+	prog := &gpuHookProgram{shader: mod, used: g.shared.hookClock, pinned: g.warming}
 	g.shared.hookPrograms[key] = prog
 	return prog, nil
 }
@@ -555,37 +583,64 @@ func (g *gpuRenderer) releaseIdleHookPrograms() {
 	defer g.shared.mu.Unlock()
 	g.shared.hookClock++
 	for key, prog := range g.shared.hookPrograms {
-		if g.shared.hookClock-prog.used > hookProgramIdleFrames {
+		if !prog.pinned && g.shared.hookClock-prog.used > hookProgramIdleFrames {
 			prog.release()
 			delete(g.shared.hookPrograms, key)
 		}
 	}
 }
 
-func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) error {
+func (g *gpuRenderer) hookBindKeyFor(geom *Geometry, aniso int) (hookBindKey, bool) {
+	uk, ok := hookUniformKeyFor(geom)
+	if !ok {
+		return hookBindKey{}, false
+	}
+	hv, hs := g.slotBinding(textureKey{src: hookMap(geom.Material), repeat: hookRepeat(geom.Material), aniso: aniso})
+	return hookBindKey{uniform: uk, view: hv, sampler: hs}, true
+}
+
+func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, activeDraws []int) error {
 	g.releaseIdleHookPrograms()
-	usedUniforms := make(map[hookUniformKey]bool)
+	var usedUniforms map[hookUniformKey]bool
+	var usedBinds map[hookBindKey]bool
 	needHooks := false
-	for i := range f.Draws {
-		geom := &f.Draws[i].Geometry
-		if !drawn[i] || len(geom.Indices) == 0 || !hasShaderHook(*geom) {
+	aniso := f.anisotropy()
+	for _, i := range activeDraws {
+		d := &f.Draws[i]
+		geom := &d.Geometry
+		if d.indexCount() == 0 || !hasShaderHook(*geom) {
 			continue
 		}
-		needHooks = true
-		uk, _ := hookUniformKeyFor(geom)
-		usedUniforms[uk] = true
+		if !needHooks {
+			needHooks = true
+			usedUniforms = make(map[hookUniformKey]bool, 4)
+			usedBinds = make(map[hookBindKey]bool, 4)
+		}
+		bk, _ := g.hookBindKeyFor(geom, aniso)
+		usedUniforms[bk.uniform] = true
+		usedBinds[bk] = true
+	}
+	if !needHooks && len(g.hookBinds) == 0 && len(g.hookUniforms) == 0 {
+		return nil
 	}
 
-	var spare []*gpuHookBind
-	for uk, hb := range g.hookBinds {
+	for bk, bind := range g.hookBinds {
+		if !usedBinds[bk] {
+			bind.Release()
+			delete(g.hookBinds, bk)
+		}
+	}
+
+	var spare []*wgpu.Buffer
+	for uk, ubuf := range g.hookUniforms {
 		if !usedUniforms[uk] {
-			spare = append(spare, hb)
-			delete(g.hookBinds, uk)
+			spare = append(spare, ubuf)
+			delete(g.hookUniforms, uk)
 		}
 	}
 	defer func() {
-		for _, hb := range spare {
-			hb.release()
+		for _, ubuf := range spare {
+			ubuf.Release()
 		}
 	}()
 
@@ -595,13 +650,17 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) erro
 	if err := g.ensureHookLayouts(dev); err != nil {
 		return err
 	}
+	if g.hookUniforms == nil {
+		g.hookUniforms = make(map[hookUniformKey]*wgpu.Buffer)
+	}
 	if g.hookBinds == nil {
-		g.hookBinds = make(map[hookUniformKey]*gpuHookBind)
+		g.hookBinds = make(map[hookBindKey]*wgpu.BindGroup)
 	}
 
-	for i := range f.Draws {
-		geom := &f.Draws[i].Geometry
-		if !drawn[i] || len(geom.Indices) == 0 {
+	for _, i := range activeDraws {
+		d := &f.Draws[i]
+		geom := &d.Geometry
+		if d.indexCount() == 0 {
 			continue
 		}
 		pk, ok := hookProgramKeyFor(geom)
@@ -612,7 +671,7 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) erro
 		if err != nil {
 			return err
 		}
-		if transparent(geom) {
+		if d.transparent() {
 			if f.OIT {
 				if err := g.ensureHookPipeline(dev, prog, hookPipeOIT); err != nil {
 					return err
@@ -621,7 +680,7 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) erro
 					if err := g.ensureHookPipeline(dev, prog, hookPipeOITOutline); err != nil {
 						return err
 					}
-					if creased(geom) {
+					if d.creased() {
 						if err := g.ensureHookPipeline(dev, prog, hookPipeOITCrease); err != nil {
 							return err
 						}
@@ -638,7 +697,7 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) erro
 					if err := g.ensureHookPipeline(dev, prog, hookPipeOutlineBlend); err != nil {
 						return err
 					}
-					if creased(geom) {
+					if d.creased() {
 						if err := g.ensureHookPipeline(dev, prog, hookPipeCreaseBlend); err != nil {
 							return err
 						}
@@ -656,17 +715,17 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) erro
 					return err
 				}
 			}
-			if g.shadowActive && !transmitting(geom) {
+			if g.shadowActive && !d.transmitting() {
 				if err := g.ensureHookShadowPipeline(dev, prog, cutout); err != nil {
 					return err
 				}
 			}
 			if geom.Outline.Width != 0 {
-				if err := g.ensureHookPipeline(dev, prog, hookOutlinePipeKind(outlinePipelineKind(geom))); err != nil {
+				if err := g.ensureHookPipeline(dev, prog, hookOutlinePipeKind(outlinePipelineKindDraw(d))); err != nil {
 					return err
 				}
-				if creased(geom) {
-					if err := g.ensureHookPipeline(dev, prog, hookCreasePipeKind(creasePipelineKind(geom))); err != nil {
+				if d.creased() {
+					if err := g.ensureHookPipeline(dev, prog, hookCreasePipeKind(creasePipelineKindDraw(d))); err != nil {
 						return err
 					}
 				}
@@ -677,18 +736,18 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) erro
 	var buf [hookUniformSize]byte
 	raw := buf[:0]
 	for uk := range usedUniforms {
-		if g.hookBinds[uk] != nil {
+		if g.hookUniforms[uk] != nil {
 			continue
 		}
 		raw = encodeHookUniforms(raw, uk)
 		if n := len(spare); n > 0 {
-			hb := spare[n-1]
+			ubuf := spare[n-1]
 			spare = spare[:n-1]
-			if err := dev.Queue().WriteBuffer(hb.buffer, 0, raw); err != nil {
-				hb.release()
+			if err := dev.Queue().WriteBuffer(ubuf, 0, raw); err != nil {
+				ubuf.Release()
 				return err
 			}
-			g.hookBinds[uk] = hb
+			g.hookUniforms[uk] = ubuf
 			continue
 		}
 		ubuf, err := dev.CreateBuffer(&wgpu.BufferDescriptor{
@@ -703,16 +762,25 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, drawn []bool) erro
 			ubuf.Release()
 			return err
 		}
+		g.hookUniforms[uk] = ubuf
+	}
+	for bk := range usedBinds {
+		if g.hookBinds[bk] != nil {
+			continue
+		}
 		bind, err := dev.CreateBindGroup(&wgpu.BindGroupDescriptor{
-			Label:   "nt3d hook bind",
-			Layout:  g.hookBindLayout,
-			Entries: []wgpu.BindGroupEntry{{Binding: 0, Buffer: ubuf, Size: hookUniformSize}},
+			Label:  "nt3d hook bind",
+			Layout: g.hookBindLayout,
+			Entries: []wgpu.BindGroupEntry{
+				{Binding: 0, Buffer: g.hookUniforms[bk.uniform], Size: hookUniformSize},
+				{Binding: 1, TextureView: bk.view},
+				{Binding: 2, Sampler: bk.sampler},
+			},
 		})
 		if err != nil {
-			ubuf.Release()
 			return err
 		}
-		g.hookBinds[uk] = &gpuHookBind{buffer: ubuf, bind: bind}
+		g.hookBinds[bk] = bind
 	}
 	return nil
 }
@@ -776,30 +844,32 @@ func (g *gpuRenderer) setHookOrScenePipeline(pass *wgpu.RenderPassEncoder, geom 
 	g.setScenePipeline(pass, fallback)
 }
 
-func (g *gpuRenderer) hookOrShadowPipeline(geom *Geometry, fallback *wgpu.RenderPipeline, slot int) *wgpu.RenderPipeline {
-	pk, ok := hookProgramKeyFor(geom)
-	if !ok {
-		return fallback
+func (g *gpuRenderer) setHookOrTexturedPipeline(pass *wgpu.RenderPassEncoder, geom *Geometry, fallback scenePipe, kind hookPipelineKind) {
+	if hp := g.hookPipelineFor(geom, kind); hp != nil {
+		g.setScenePipeline(pass, hp)
+		return
 	}
-	prog := g.lookupHookProgram(pk)
-	if prog == nil {
-		return fallback
-	}
-	g.shared.mu.Lock()
-	defer g.shared.mu.Unlock()
-	if prog.shadows[slot] != nil {
-		return prog.shadows[slot]
-	}
-	return fallback
+	g.setScenePipeline(pass, g.scenePipeline(fallback))
 }
 
-func (g *gpuRenderer) hookBindFor(geom *Geometry) *wgpu.BindGroup {
-	uk, ok := hookUniformKeyFor(geom)
+func (g *gpuRenderer) hookOrShadowPipeline(geom *Geometry, fallbackSlot int, slot int) *wgpu.RenderPipeline {
+	if pk, ok := hookProgramKeyFor(geom); ok {
+		if prog := g.lookupHookProgram(pk); prog != nil {
+			g.shared.mu.Lock()
+			hp := prog.shadows[slot]
+			g.shared.mu.Unlock()
+			if hp != nil {
+				return hp
+			}
+		}
+	}
+	return g.shadowScenePipeline(fallbackSlot)
+}
+
+func (g *gpuRenderer) hookBindFor(geom *Geometry, aniso int) *wgpu.BindGroup {
+	bk, ok := g.hookBindKeyFor(geom, aniso)
 	if !ok {
 		return nil
 	}
-	if hb := g.hookBinds[uk]; hb != nil {
-		return hb.bind
-	}
-	return nil
+	return g.hookBinds[bk]
 }

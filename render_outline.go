@@ -17,8 +17,9 @@ const (
 	creaseBlendMapPipeline = 8
 )
 
-func creasePipelineKind(g *Geometry) int {
-	if transparent(g) {
+func creasePipelineKindDraw(d *Draw) int {
+	g := &d.Geometry
+	if d.transparent() {
 		if mapped(*g) {
 			return creaseBlendMapPipeline
 		}
@@ -30,34 +31,35 @@ func creasePipelineKind(g *Geometry) int {
 	return creasePipeline
 }
 
-func creaseNeedsMaterialBind(g *Geometry) bool {
+func creaseNeedsMaterialBindDraw(d *Draw) bool {
+	g := &d.Geometry
 	if hasShaderHook(*g) {
 		return true
 	}
 	if !mapped(*g) {
 		return false
 	}
-	return transparent(g) || (g.Material != nil && g.Material.cutout())
+	return d.transparent() || (g.Material != nil && g.Material.cutout())
 }
 
 // Lazily create only the hull and crease pipelines needed by this frame. All
 // reuse the surface buffers, instance transforms, texture bindings, and skin
 // compute pass.
-func (g *gpuRenderer) prepareOutlines(dev *wgpu.Device, f Frame) error {
-	for i := range f.Draws {
-		geom := &f.Draws[i].Geometry
-		if geom.Outline.Width == 0 || len(geom.Indices) == 0 {
+func (g *gpuRenderer) prepareOutlines(dev *wgpu.Device, f Frame, activeDraws []int) error {
+	for _, i := range activeDraws {
+		d := &f.Draws[i]
+		geom := &d.Geometry
+		if geom.Outline.Width == 0 || d.indexCount() == 0 {
 			continue
 		}
-		if (f.OIT && transparent(geom)) || hasShaderHook(*geom) {
+		if (f.OIT && d.transparent()) || hasShaderHook(*geom) {
 			continue
 		}
-		kinds := []int{outlinePipelineKind(geom)}
-		if creased(geom) {
-			kinds = append(kinds, creasePipelineKind(geom))
+		if err := g.prepareOutline(dev, geom, outlinePipelineKindDraw(d)); err != nil {
+			return err
 		}
-		for _, kind := range kinds {
-			if err := g.prepareOutline(dev, geom, kind); err != nil {
+		if d.creased() {
+			if err := g.prepareOutline(dev, geom, creasePipelineKindDraw(d)); err != nil {
 				return err
 			}
 		}
@@ -133,7 +135,8 @@ func (g *gpuRenderer) prepareOutline(dev *wgpu.Device, geom *Geometry, kind int)
 const maxCreaseAngles = 4
 
 func creaseKeyForDraw(f Frame, d gpuDraw) (creaseUploadKey, uint64, creaseDisplaceState) {
-	geom := &f.Draws[d.index].Geometry
+	fd := &f.Draws[d.index]
+	geom := &fd.Geometry
 	var flags uint32
 	if geom.Material != nil && geom.Material.Repeat {
 		flags |= 1
@@ -143,13 +146,13 @@ func creaseKeyForDraw(f Frame, d gpuDraw) (creaseUploadKey, uint64, creaseDispla
 		flags |= 2
 	}
 	var cutBits uint32
-	if transparent(geom) {
+	if fd.transparent() {
 		cutBits = 0xFFFFFFFF
 	} else if geom.Material != nil && geom.Material.cutout() {
 		cutBits = math.Float32bits(geom.Material.threshold())
 	}
 	var poseRev uint64
-	if posed := f.Draws[d.index].state.posed; posed != nil {
+	if posed := fd.state.posed; posed != nil {
 		poseRev = posed.revision
 	}
 	var disp creaseDisplaceState
@@ -157,7 +160,7 @@ func creaseKeyForDraw(f Frame, d gpuDraw) (creaseUploadKey, uint64, creaseDispla
 		disp = creaseDisplaceState{
 			active: true,
 			ptr:    geom.Displacement,
-			world:  f.Draws[d.index].world(),
+			world:  fd.world(),
 		}
 	}
 	return creaseUploadKey{
@@ -173,19 +176,23 @@ func creaseKeyForDraw(f Frame, d gpuDraw) (creaseUploadKey, uint64, creaseDispla
 func (g *gpuRenderer) prepareCreases(dev *wgpu.Device, f Frame) error {
 	g.creaseFrame++
 	for _, d := range g.draws {
-		geom := &f.Draws[d.index].Geometry
-		if !creased(geom) {
+		fd := &f.Draws[d.index]
+		geom := &fd.Geometry
+		if !fd.creased() {
 			continue
 		}
 		key, poseRev, disp := creaseKeyForDraw(f, d)
 		c := d.geom.creases[key]
 		if c == nil || c.poseRevision != poseRev || c.displace != disp {
+			if len(geom.Indices) == 0 && fd.state.cpuReleased() {
+				return cpuReleasedDrawError(fd)
+			}
 			verts := geom.Vertices
 			if disp.active {
 				verts = displacedVertices(geom, disp.world)
 			}
 			segments := creaseSegments(verts, geom.Indices, geom.UV, geom.Outline.Crease)
-			isTrans := transparent(geom)
+			isTrans := fd.transparent()
 			cutVal := float32(1)
 			if !isTrans && geom.Material != nil && geom.Material.cutout() {
 				cutVal = geom.Material.threshold()
@@ -270,8 +277,9 @@ func (g *gpuRenderer) prepareCreases(dev *wgpu.Device, f Frame) error {
 // drawCrease draws a creased mesh's crease lines for a draw's instances, six
 // vertices a segment.
 func (g *gpuRenderer) drawCrease(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) {
-	geom := &f.Draws[d.index].Geometry
-	if !creased(geom) {
+	fd := &f.Draws[d.index]
+	geom := &fd.Geometry
+	if !fd.creased() {
 		return
 	}
 	key, _, _ := creaseKeyForDraw(f, d)
@@ -279,13 +287,13 @@ func (g *gpuRenderer) drawCrease(pass *wgpu.RenderPassEncoder, f Frame, d gpuDra
 	if c == nil || c.batch.count < 2 || d.set.creaseBinds[c] == nil {
 		return
 	}
-	kind := creasePipelineKind(geom)
-	if creaseNeedsMaterialBind(geom) {
+	kind := creasePipelineKindDraw(fd)
+	if creaseNeedsMaterialBindDraw(fd) {
 		g.setHookOrScenePipeline(pass, geom, g.outlinePipelines[kind], hookCreasePipeKind(kind))
 		pass.SetBindGroup(0, d.set.creaseBinds[c], nil)
 		mk := g.materialKey(geom.Material, f.anisotropy())
 		pass.SetBindGroup(2, g.materialBinds[mk], nil)
-		if bind := g.hookBindFor(geom); bind != nil {
+		if bind := g.hookBindFor(geom, f.anisotropy()); bind != nil {
 			pass.SetBindGroup(3, bind, nil)
 		}
 	} else {
@@ -296,8 +304,9 @@ func (g *gpuRenderer) drawCrease(pass *wgpu.RenderPassEncoder, f Frame, d gpuDra
 }
 
 func (g *gpuRenderer) drawCreaseOIT(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw, creasePipes [2]*wgpu.RenderPipeline) {
-	geom := &f.Draws[d.index].Geometry
-	if !creased(geom) {
+	fd := &f.Draws[d.index]
+	geom := &fd.Geometry
+	if !fd.creased() {
 		return
 	}
 	key, _, _ := creaseKeyForDraw(f, d)
@@ -310,7 +319,7 @@ func (g *gpuRenderer) drawCreaseOIT(pass *wgpu.RenderPassEncoder, f Frame, d gpu
 		pass.SetBindGroup(0, d.set.creaseBinds[c], nil)
 		mk := g.materialKey(geom.Material, f.anisotropy())
 		pass.SetBindGroup(2, g.materialBinds[mk], nil)
-		if bind := g.hookBindFor(geom); bind != nil {
+		if bind := g.hookBindFor(geom, f.anisotropy()); bind != nil {
 			pass.SetBindGroup(3, bind, nil)
 		}
 	} else {
@@ -320,9 +329,10 @@ func (g *gpuRenderer) drawCreaseOIT(pass *wgpu.RenderPassEncoder, f Frame, d gpu
 	pass.Draw(gputypes.DrawArgs{VertexCount: c.batch.count / 2 * 6, InstanceCount: d.count})
 }
 
-func outlinePipelineKind(g *Geometry) int {
+func outlinePipelineKindDraw(d *Draw) int {
+	g := &d.Geometry
 	if mapped(*g) {
-		if transparent(g) {
+		if d.transparent() {
 			return 4
 		}
 		if g.Material != nil && g.Material.cutout() {
@@ -330,18 +340,19 @@ func outlinePipelineKind(g *Geometry) int {
 		}
 		return 2
 	}
-	if transparent(g) {
+	if d.transparent() {
 		return 1
 	}
 	return 0
 }
 
 func (g *gpuRenderer) drawOutline(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) {
-	geom := &f.Draws[d.index].Geometry
-	if geom.Outline.Width == 0 || len(geom.Indices) == 0 {
+	fd := &f.Draws[d.index]
+	geom := &fd.Geometry
+	if geom.Outline.Width == 0 || fd.indexCount() == 0 {
 		return
 	}
-	kind := outlinePipelineKind(geom)
+	kind := outlinePipelineKindDraw(fd)
 	if mapped(*geom) {
 		if d.geom.batches[slotTextured].count == 0 {
 			return

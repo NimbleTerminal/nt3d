@@ -256,8 +256,26 @@
           "minItems": 1,
           "items": { "$ref": "#/$defs/scalarKeyframe" }
         },
-        "near": { "type": "number", "minimum": 0 },
-        "far": { "type": "number", "minimum": 0 }
+        "near": {
+          "oneOf": [
+            { "type": "number", "minimum": 0 },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/scalarKeyframe" }
+            }
+          ]
+        },
+        "far": {
+          "oneOf": [
+            { "type": "number", "minimum": 0 },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/scalarKeyframe" }
+            }
+          ]
+        }
       },
       "not": {
         "required": ["fov", "focal_length"]

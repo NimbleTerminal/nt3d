@@ -120,26 +120,6 @@ func (g *gpuRenderer) clearNoShadow(dev *wgpu.Device) error {
 	dev.FreeCommandBuffer(cmd)
 	return nil
 }
-func (g *gpuRenderer) setupTexturedShadowPipelines(dev *wgpu.Device) (err error) {
-	defer func() {
-		if err != nil {
-			for i := 2; i < 4; i++ {
-				if g.shadowPipelines[i] != nil {
-					g.shadowPipelines[i].Release()
-					g.shadowPipelines[i] = nil
-				}
-			}
-		}
-	}()
-	for i, fragment := range []string{"", "fs_shadow_cutout"} {
-		p, e := g.shadowPipeline(dev, g.textureLayout, "vs_shadow_texture", fragment)
-		if e != nil {
-			return e
-		}
-		g.shadowPipelines[i+2] = p
-	}
-	return nil
-}
 
 // drawShadow records opaque front faces and alpha-tested cutouts from the light.
 // Opaque pipelines have no color targets. Cutouts need a separate pass with
@@ -160,14 +140,15 @@ func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face
 	// Never bind the map being written; this group is required by the layouts.
 	hasCutout := false
 	for _, d := range g.draws {
-		geom := &f.Draws[d.index].Geometry
-		if !transparent(geom) && !transmitting(geom) {
+		fd := &f.Draws[d.index]
+		geom := &fd.Geometry
+		if !fd.transparent() && !fd.transmitting() {
 			if mapped(*geom) {
 				if d.geom.batches[slotTextured].count > 0 {
 					if geom.Material != nil && geom.Material.cutout() {
 						hasCutout = true
 					} else {
-						pass.SetPipeline(g.hookOrShadowPipeline(geom, g.shadowPipelines[2], 0))
+						pass.SetPipeline(g.hookOrShadowPipeline(geom, 2, 0))
 						pass.SetBindGroup(1, g.noShadow.bind, nil)
 						g.drawTexturedOffset(pass, f, d, uint32(face)<<28)
 					}
@@ -198,9 +179,10 @@ func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face
 		return err
 	}
 	for _, d := range g.draws {
-		geom := &f.Draws[d.index].Geometry
-		if !transparent(geom) && !transmitting(geom) && mapped(*geom) && d.geom.batches[slotTextured].count > 0 && geom.Material != nil && geom.Material.cutout() {
-			pass.SetPipeline(g.hookOrShadowPipeline(geom, g.shadowPipelines[3], 1))
+		fd := &f.Draws[d.index]
+		geom := &fd.Geometry
+		if !fd.transparent() && !fd.transmitting() && mapped(*geom) && d.geom.batches[slotTextured].count > 0 && geom.Material != nil && geom.Material.cutout() {
+			pass.SetPipeline(g.hookOrShadowPipeline(geom, 3, 1))
 			pass.SetBindGroup(1, g.noShadow.bind, nil)
 			g.drawTexturedOffset(pass, f, d, uint32(face)<<28)
 		}

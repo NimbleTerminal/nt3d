@@ -397,3 +397,28 @@ func TestGenerateTangentsWindingNeighbors(t *testing.T) {
 		t.Fatalf("second face's own frame %v", out.Tangents[3])
 	}
 }
+
+// GenerateTangents produces valid unit frames across split UV seams without
+// per-vertex or per-edge heap allocations.
+func TestGenerateTangentsLowAllocAcrossUVSeams(t *testing.T) {
+	g, err := BuildSphere(Sphere{Radius: 1, Segments: 48, Rings: 24})
+	check(t, err)
+	g.Tangents = nil
+
+	var out Geometry
+	allocs := testing.AllocsPerRun(5, func() {
+		var genErr error
+		out, genErr = GenerateTangents(g)
+		if genErr != nil {
+			t.Fatal(genErr)
+		}
+	})
+	check(t, out.Validate())
+	if len(out.Tangents) != len(g.Vertices) {
+		t.Fatalf("Tangents = %d, want %d", len(out.Tangents), len(g.Vertices))
+	}
+	// Clone + flat working tables must stay bounded by a small constant number of slices, independent of triangle count.
+	if allocs > 30 {
+		t.Fatalf("GenerateTangents allocs = %v, want <= 30 (no per-corner or per-edge allocations)", allocs)
+	}
+}

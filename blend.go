@@ -28,9 +28,11 @@ func (f Frame) blendOrder(drawn []bool) []int {
 		depth float32
 	}
 	var entries []entry
-	for i := range f.Draws {
-		g := &f.Draws[i].Geometry
-		if !drawn[i] || !transparent(g) && !blendedPoints(g) {
+	for pos := range f.Draws {
+		i := f.drawIndex(pos)
+		d := &f.Draws[i]
+		g := &d.Geometry
+		if !drawn[i] || !d.transparent() && !d.blendedPoints() {
 			continue
 		}
 		b := blendBounds(g)
@@ -136,7 +138,8 @@ func (f Frame) planBlend(drawn []bool) (blendPlan, error) {
 	}
 	for o, gi := range order {
 		g := &f.Draws[gi].Geometry
-		if blendedPoints(g) && g.PointStyle.Blend == AlphaBlend {
+		d := &f.Draws[gi]
+		if d.blendedPoints() && g.PointStyle.Blend == AlphaBlend {
 			plan.slots = append(plan.slots, gi)
 			// Clip depth is affine in position, so points in the bounds fall
 			// in the slices its corners span, padded by a slice each way:
@@ -158,9 +161,9 @@ func (f Frame) planBlend(drawn []bool) (blendPlan, error) {
 				plan.keySlots[slot] = plan.shared
 				plan.sharedSlices = [2]int{min(plan.sharedSlices[0], span[0]), max(plan.sharedSlices[1], span[1])}
 			}
-			plan.points += len(g.Points)
+			plan.points += d.pointCount()
 		}
-		if (!f.OIT && transparent(g)) || blendedPoints(g) && g.PointStyle.Blend == AdditiveBlend {
+		if (!f.OIT && d.transparent()) || d.blendedPoints() && g.PointStyle.Blend == AdditiveBlend {
 			b := blendBounds(g)
 			_, _, z, _ := f.Matrix.Mul(f.Draws[gi].world()).Transform(b.Min.Add(b.Max).Scale(.5))
 			s := plan.sliceOf(z)
@@ -180,7 +183,7 @@ func hasOITWork(f Frame, drawn []bool) bool {
 		return false
 	}
 	for i := range f.Draws {
-		if drawn[i] && transparent(&f.Draws[i].Geometry) {
+		if drawn[i] && f.Draws[i].transparent() {
 			return true
 		}
 	}

@@ -596,8 +596,8 @@ func TestGPUSharedGeometry(t *testing.T) {
 	defer separate.Close()
 	img, err = separate.Render(frame(t, copies))
 	check(t, err)
-	if separate.uploads != 100 || len(separate.draws) != visible || !bytes.Equal(instanced, img.(*image.NRGBA).Pix) {
-		t.Fatalf("copies: %d uploads, %d draws; pictures equal %v", separate.uploads, len(separate.draws), bytes.Equal(instanced, img.(*image.NRGBA).Pix))
+	if separate.uploads != uint64(visible) || len(separate.draws) != visible || !bytes.Equal(instanced, img.(*image.NRGBA).Pix) {
+		t.Fatalf("copies: %d uploads (want %d visible), %d draws; pictures equal %v", separate.uploads, visible, len(separate.draws), bytes.Equal(instanced, img.(*image.NRGBA).Pix))
 	}
 	// Moving and hiding nodes rewrites transforms, uploading nothing.
 	check(t, shared.SetTransform(ids[0], nt3dmath.Translation(nt3dmath.Vec3{Z: .5})))

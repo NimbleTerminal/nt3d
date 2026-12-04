@@ -145,6 +145,98 @@ func (t *TimingSpec) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+func decodeClipField(name string, raw json.RawMessage) (float64, []ScalarKey, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0, nil, nil
+	}
+	if trimmed[0] == '[' {
+		var keys []ScalarKey
+		if err := strictJSONUnmarshal(trimmed, &keys); err != nil {
+			return 0, nil, fmt.Errorf("nt3dcamspec: lens.%s: %w", name, err)
+		}
+		if len(keys) == 0 {
+			return 0, nil, fmt.Errorf("nt3dcamspec: lens.%s keyframe list must not be empty", name)
+		}
+		return 0, keys, nil
+	}
+	var v float64
+	if err := strictJSONUnmarshal(trimmed, &v); err != nil {
+		return 0, nil, fmt.Errorf("nt3dcamspec: lens.%s must be a number or keyframe list: %w", name, err)
+	}
+	return v, nil, nil
+}
+
+// MarshalJSON encodes LensSpec with near and far emitted as numbers when static
+// or keyframe arrays when NearKeys / FarKeys are populated.
+func (ls LensSpec) MarshalJSON() ([]byte, error) {
+	type rawLens struct {
+		Fov          []ScalarKey `json:"fov,omitempty"`
+		FocalLength  []ScalarKey `json:"focal_length,omitempty"`
+		SensorHeight float64     `json:"sensor_height,omitempty"`
+		FocusDist    []ScalarKey `json:"focus_dist,omitempty"`
+		Aperture     []ScalarKey `json:"aperture,omitempty"`
+		Near         any         `json:"near,omitempty"`
+		Far          any         `json:"far,omitempty"`
+	}
+	out := rawLens{
+		Fov:          ls.Fov,
+		FocalLength:  ls.FocalLength,
+		SensorHeight: ls.SensorHeight,
+		FocusDist:    ls.FocusDist,
+		Aperture:     ls.Aperture,
+	}
+	if len(ls.NearKeys) > 0 {
+		out.Near = ls.NearKeys
+	} else if ls.Near != 0 {
+		out.Near = ls.Near
+	}
+	if len(ls.FarKeys) > 0 {
+		out.Far = ls.FarKeys
+	} else if ls.Far != 0 {
+		out.Far = ls.Far
+	}
+	return json.Marshal(out)
+}
+
+// UnmarshalJSON decodes LensSpec with near and far accepted as either numbers
+// or keyframe arrays.
+func (ls *LensSpec) UnmarshalJSON(b []byte) error {
+	type rawLens struct {
+		Fov          []ScalarKey     `json:"fov"`
+		FocalLength  []ScalarKey     `json:"focal_length"`
+		SensorHeight float64         `json:"sensor_height"`
+		FocusDist    []ScalarKey     `json:"focus_dist"`
+		Aperture     []ScalarKey     `json:"aperture"`
+		Near         json.RawMessage `json:"near"`
+		Far          json.RawMessage `json:"far"`
+	}
+	var rl rawLens
+	if err := strictJSONUnmarshal(b, &rl); err != nil {
+		return err
+	}
+	nearVal, nearKeys, err := decodeClipField("near", rl.Near)
+	if err != nil {
+		return err
+	}
+	farVal, farKeys, err := decodeClipField("far", rl.Far)
+	if err != nil {
+		return err
+	}
+	*ls = LensSpec{
+		Fov:          rl.Fov,
+		FocalLength:  rl.FocalLength,
+		SensorHeight: rl.SensorHeight,
+		FocusDist:    rl.FocusDist,
+		Aperture:     rl.Aperture,
+		Near:         nearVal,
+		Far:          farVal,
+		NearKeys:     nearKeys,
+		FarKeys:      farKeys,
+	}
+	return nil
+}
+
 // Parse decodes and validates a YAML or JSON camera_path v1 document.
 func Parse(data []byte) (Document, error) {
 	if len(data) > MaxSpecBytes {
@@ -447,13 +539,15 @@ func FromConfig(cfg nt3dcam.PathConfig) Document {
 		cp.Roll = scalarKeysFromCam(cfg.Roll, radToDeg)
 	}
 
-	if len(cfg.Lens.FovY) > 0 || len(cfg.Lens.FocusDist) > 0 || len(cfg.Lens.Aperture) > 0 || cfg.Lens.Near > 0 || cfg.Lens.Far > 0 {
+	if len(cfg.Lens.FovY) > 0 || len(cfg.Lens.FocusDist) > 0 || len(cfg.Lens.Aperture) > 0 || cfg.Lens.Near > 0 || cfg.Lens.Far > 0 || len(cfg.Lens.NearKeys) > 0 || len(cfg.Lens.FarKeys) > 0 {
 		cp.Lens = &LensSpec{
 			Fov:       scalarKeysFromCam(cfg.Lens.FovY, radToDeg),
 			FocusDist: scalarKeysFromCam(cfg.Lens.FocusDist, 1.0),
 			Aperture:  scalarKeysFromCam(cfg.Lens.Aperture, 1.0),
 			Near:      cfg.Lens.Near,
 			Far:       cfg.Lens.Far,
+			NearKeys:  scalarKeysFromCam(cfg.Lens.NearKeys, 1.0),
+			FarKeys:   scalarKeysFromCam(cfg.Lens.FarKeys, 1.0),
 		}
 	}
 
@@ -600,10 +694,20 @@ func MarshalYAML(doc Document) ([]byte, error) {
 				fmt.Fprintf(&b, "      - %s\n", fmtScalarKey(fk))
 			}
 		}
-		if cp.Lens.Near > 0 {
+		if len(cp.Lens.NearKeys) > 0 {
+			b.WriteString("    near:\n")
+			for _, nk := range cp.Lens.NearKeys {
+				fmt.Fprintf(&b, "      - %s\n", fmtScalarKey(nk))
+			}
+		} else if cp.Lens.Near > 0 {
 			fmt.Fprintf(&b, "    near: %s\n", fmtFloat(cp.Lens.Near))
 		}
-		if cp.Lens.Far > 0 {
+		if len(cp.Lens.FarKeys) > 0 {
+			b.WriteString("    far:\n")
+			for _, fk := range cp.Lens.FarKeys {
+				fmt.Fprintf(&b, "      - %s\n", fmtScalarKey(fk))
+			}
+		} else if cp.Lens.Far > 0 {
 			fmt.Fprintf(&b, "    far: %s\n", fmtFloat(cp.Lens.Far))
 		}
 	}
@@ -770,10 +874,28 @@ func convertLensSpec(ls LensSpec) (nt3dcam.LensTrack, error) {
 	if len(ls.Fov) > 0 && len(ls.FocalLength) > 0 {
 		return nt3dcam.LensTrack{}, fmt.Errorf("nt3dcamspec: lens cannot set both fov and focal_length")
 	}
+	if ls.Near != 0 && len(ls.NearKeys) > 0 {
+		return nt3dcam.LensTrack{}, fmt.Errorf("nt3dcamspec: lens cannot set both Near and NearKeys")
+	}
+	if ls.Far != 0 && len(ls.FarKeys) > 0 {
+		return nt3dcam.LensTrack{}, fmt.Errorf("nt3dcamspec: lens cannot set both Far and FarKeys")
+	}
 	var out nt3dcam.LensTrack
 	out.Near = ls.Near
 	out.Far = ls.Far
 	var err error
+	if len(ls.NearKeys) > 0 {
+		out.NearKeys, err = convertScalarKeys(ls.NearKeys, 1.0)
+		if err != nil {
+			return nt3dcam.LensTrack{}, fmt.Errorf("nt3dcamspec: lens.near: %w", err)
+		}
+	}
+	if len(ls.FarKeys) > 0 {
+		out.FarKeys, err = convertScalarKeys(ls.FarKeys, 1.0)
+		if err != nil {
+			return nt3dcam.LensTrack{}, fmt.Errorf("nt3dcamspec: lens.far: %w", err)
+		}
+	}
 	if len(ls.Fov) > 0 {
 		out.FovY, err = convertScalarKeys(ls.Fov, degToRad)
 		if err != nil {

@@ -56,14 +56,23 @@ func (p *Path) EvalOverrides(t time.Duration, ov EvalOverrides) CameraState {
 		baseRot = baseRot.Mul(localRoll).Normalize()
 	}
 
+	near := p.cfg.Lens.Near
+	if len(p.nearKeys) > 0 {
+		near = nt3dease.Sample(p.nearKeys, tEff, 0)
+	}
+	far := p.cfg.Lens.Far
+	if len(p.farKeys) > 0 {
+		far = nt3dease.Sample(p.farKeys, tEff, 0)
+	}
+
 	return CameraState{
 		Pos:       pos,
 		Rot:       baseRot,
 		FovY:      nt3dease.Sample(p.fovKeys, tEff, DefaultFovY),
 		FocusDist: nt3dease.Sample(p.focusKeys, tEff, 0),
 		Aperture:  nt3dease.Sample(p.apertKeys, tEff, 0),
-		Near:      p.cfg.Lens.Near,
-		Far:       p.cfg.Lens.Far,
+		Near:      near,
+		Far:       far,
 	}
 }
 

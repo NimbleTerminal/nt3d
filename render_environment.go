@@ -3,16 +3,24 @@
 package nt3d
 
 import (
+	"image"
+
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
 )
+
+type envTextureKey struct {
+	env      *Environment
+	specular bool
+}
 
 type gpuEnvironmentTexture struct {
 	texture *wgpu.Texture
 	view    *wgpu.TextureView
 	sampler *wgpu.Sampler
 	shared  *gpuShared
-	key     *Environment
+	key     envTextureKey
+	mips    int
 	refs    int
 }
 
@@ -42,13 +50,24 @@ func (t *gpuEnvironmentTexture) release() {
 	*t = gpuEnvironmentTexture{}
 }
 
-func createEnvironmentTexture(dev *wgpu.Device, e *Environment, label string) (*wgpu.Texture, *wgpu.TextureView, *wgpu.Sampler, error) {
+func createEnvironmentTexture(dev *wgpu.Device, e *Environment, specular bool, label string) (*wgpu.Texture, *wgpu.TextureView, *wgpu.Sampler, int, error) {
 	if e.hdr {
-		levels := e.hdrSpecularLevels()
-		return uploadHDRLevels(dev, levels, label, gputypes.AddressModeRepeat, 1)
+		var levels []hdrImage
+		if specular {
+			levels = e.hdrSpecularLevels()
+		} else {
+			levels = []hdrImage{e.hdrBase}
+		}
+		tex, view, sampler, err := uploadHDRLevels(dev, levels, label, gputypes.AddressModeRepeat, 1)
+		return tex, view, sampler, len(levels), err
 	}
 
-	levels := e.specularLevels()
+	var levels []*image.NRGBA
+	if specular {
+		levels = e.specularLevels()
+	} else {
+		levels = []*image.NRGBA{e.panorama}
+	}
 	w, h := e.texture.width, e.texture.height
 	size := wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1}
 	tex, err := dev.CreateTexture(&wgpu.TextureDescriptor{
@@ -61,12 +80,12 @@ func createEnvironmentTexture(dev *wgpu.Device, e *Environment, label string) (*
 		Usage:         gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
 	})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, 0, err
 	}
 	view, err := dev.CreateTextureView(tex, nil)
 	if err != nil {
 		tex.Release()
-		return nil, nil, nil, err
+		return nil, nil, nil, 0, err
 	}
 	sampler, err := dev.CreateSampler(&wgpu.SamplerDescriptor{
 		AddressModeU: gputypes.AddressModeRepeat,
@@ -79,7 +98,7 @@ func createEnvironmentTexture(dev *wgpu.Device, e *Environment, label string) (*
 	if err != nil {
 		view.Release()
 		tex.Release()
-		return nil, nil, nil, err
+		return nil, nil, nil, 0, err
 	}
 	for m, level := range levels {
 		lw, lh := level.Rect.Dx(), level.Rect.Dy()
@@ -93,40 +112,65 @@ func createEnvironmentTexture(dev *wgpu.Device, e *Environment, label string) (*
 			sampler.Release()
 			view.Release()
 			tex.Release()
-			return nil, nil, nil, err
+			return nil, nil, nil, 0, err
 		}
 	}
-	return tex, view, sampler, nil
+	return tex, view, sampler, len(levels), nil
 }
 
-func (g *gpuRenderer) acquireEnvironmentTexture(dev *wgpu.Device, e *Environment) (*gpuEnvironmentTexture, error) {
+func (g *gpuRenderer) acquireEnvironmentTexture(dev *wgpu.Device, e *Environment, specular bool) (*gpuEnvironmentTexture, error) {
+	if e.isPrefiltered() {
+		specular = true
+	}
+	key := envTextureKey{env: e, specular: specular}
 	g.shared.mu.Lock()
-	if t := g.shared.environments[e]; t != nil {
+	if t := g.shared.environments[key]; t != nil {
 		t.refs++
 		g.shared.mu.Unlock()
 		return t, nil
 	}
 	g.shared.mu.Unlock()
-	tex, view, sampler, err := createEnvironmentTexture(dev, e, "environment panorama")
+	tex, view, sampler, mips, err := createEnvironmentTexture(dev, e, specular, "environment panorama")
 	if err != nil {
 		return nil, err
 	}
-	t := &gpuEnvironmentTexture{texture: tex, view: view, sampler: sampler, key: e}
+	t := &gpuEnvironmentTexture{texture: tex, view: view, sampler: sampler, key: key, mips: mips}
 	g.shared.mu.Lock()
 	t.shared = g.shared
-	t.key = e
+	t.key = key
 	t.refs = 1
-	g.shared.environments[e] = t
+	g.shared.environments[key] = t
 	g.shared.mu.Unlock()
 	return t, nil
 }
 
-func (g *gpuRenderer) prepareEnvironment(dev *wgpu.Device, f Frame) error {
-	if g.environmentSource != f.Environment {
+func frameNeedsEnvironmentSpecular(f Frame, activeDraws []int) bool {
+	if f.Environment == nil {
+		return false
+	}
+	if f.Environment.isPrefiltered() {
+		return true
+	}
+	if f.EnvironmentBackgroundOnly {
+		return false
+	}
+	for _, di := range activeDraws {
+		m := f.Draws[di].Geometry.Material
+		if m != nil && m.Shading == ShadePBR {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *gpuRenderer) prepareEnvironment(dev *wgpu.Device, f Frame, activeDraws []int) error {
+	wantSpec := frameNeedsEnvironmentSpecular(f, activeDraws)
+	upgradeSpec := f.Environment != nil && wantSpec && g.environmentTexture != nil && !g.environmentTexture.key.specular
+	if g.environmentSource != f.Environment || upgradeSpec {
 		var next *gpuEnvironmentTexture
 		if f.Environment != nil {
 			var err error
-			next, err = g.acquireEnvironmentTexture(dev, f.Environment)
+			next, err = g.acquireEnvironmentTexture(dev, f.Environment, wantSpec)
 			if err != nil {
 				return err
 			}

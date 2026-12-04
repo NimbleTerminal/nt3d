@@ -24,11 +24,11 @@ func opticalParams(m *Material, p PointStyle) (o [8]float32) {
 // hidden and culled transmitters cost no capture passes.
 func needsSceneSnapshot(f Frame, drawn []bool) bool {
 	for i := range f.Draws {
-		g := &f.Draws[i].Geometry
+		d := &f.Draws[i]
 		if !drawn[i] {
 			continue
 		}
-		if transmitting(g) || blendedPoints(g) && g.PointStyle.SoftDistance > 0 {
+		if d.transmitting() || d.blendedPoints() && d.Geometry.PointStyle.SoftDistance > 0 {
 			return true
 		}
 	}

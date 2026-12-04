@@ -83,8 +83,8 @@ func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 func TestTap(t *testing.T) {
 	gs := play(down(1, 100, 200, 0), move(1, 103, 202, 40*ms), up(1, 104, 203, 90*ms))
 	wantTypes(t, gs, Tap)
-	if g := gs[0]; g.X != 100 || g.Y != 200 || g.Kind != Touch || g.Time != 90*ms {
-		t.Fatalf("tap %+v, want it at the down position, when the finger lifted", g)
+	if g := gs[0]; g.X != 100 || g.Y != 200 || g.Kind != Touch || g.Fingers != 1 || g.Time != 90*ms {
+		t.Fatalf("tap %+v, want 1-finger tap at the down position, when the finger lifted", g)
 	}
 }
 
@@ -153,6 +153,29 @@ func TestPinch(t *testing.T) {
 	}
 }
 
+// A pinch says which way its fingers lie: the line from the first to the
+// second, at its start and at each step. A wheel step has none.
+func TestPinchLine(t *testing.T) {
+	gs := play(
+		down(1, 100, 100, 0), down(2, 110, 300, 10*ms), // nearly upright
+		move(2, 300, 300, 20*ms),
+		up(1, 100, 100, 30*ms), up(2, 300, 300, 40*ms),
+	)
+	wantTypes(t, gs, PinchStart, Pinch, PinchEnd)
+	if g := gs[0]; g.AX != 10 || g.AY != 200 {
+		t.Fatalf("pinch starts with line %v,%v, want 10,200", g.AX, g.AY)
+	}
+	if g := gs[1]; g.AX != 200 || g.AY != 200 {
+		t.Fatalf("pinch step has line %v,%v, want 200,200", g.AX, g.AY)
+	}
+	if g := gs[2]; g.AX != 0 || g.AY != 0 {
+		t.Fatalf("pinch end has line %v,%v, want none", g.AX, g.AY)
+	}
+	if g := New(Config{}).Wheel(5, 5, -100, 0, nil)[0]; g.AX != 0 || g.AY != 0 {
+		t.Fatalf("a wheel step has line %v,%v, want none", g.AX, g.AY)
+	}
+}
+
 // A second finger arriving in the middle of a drag ends the drag and
 // starts a pinch; neither finger's lift is a tap.
 func TestSecondFingerMidDrag(t *testing.T) {
@@ -167,24 +190,134 @@ func TestSecondFingerMidDrag(t *testing.T) {
 	}
 }
 
-// A second finger arriving before the first has moved is a pinch and never
-// a tap.
-func TestSecondFingerBeforeMoving(t *testing.T) {
-	gs := play(down(1, 100, 100, 0), down(2, 200, 100, 30*ms), up(1, 100, 100, 60*ms), up(2, 200, 100, 90*ms))
-	wantTypes(t, gs, PinchStart, PinchEnd)
+// Two, three, or four fingers touching down and lifting within the slop and
+// hold time produce a single Tap carrying the finger count and the centroid of
+// where the fingers came down, regardless of the order in which they lift.
+func TestMultiFingerTapEveryLiftOrder(t *testing.T) {
+	var perms func(ids []int, fn func([]int))
+	perms = func(ids []int, fn func([]int)) {
+		var gen func(k int)
+		gen = func(k int) {
+			if k == len(ids) {
+				cp := make([]int, len(ids))
+				copy(cp, ids)
+				fn(cp)
+				return
+			}
+			for i := k; i < len(ids); i++ {
+				ids[k], ids[i] = ids[i], ids[k]
+				gen(k + 1)
+				ids[k], ids[i] = ids[i], ids[k]
+			}
+		}
+		gen(0)
+	}
+
+	for _, n := range []int{2, 3, 4} {
+		ids := make([]int, n)
+		var wantX, wantY float64
+		for i := range n {
+			ids[i] = i + 1
+			wantX += float64(100 + i*100)
+			wantY += float64(100 + (i%2)*60)
+		}
+		wantX /= float64(n)
+		wantY /= float64(n)
+
+		orders := 0
+		perms(ids, func(liftOrder []int) {
+			orders++
+			var steps []step
+			now := time.Duration(0)
+			for i := range n {
+				x := float64(100 + i*100)
+				y := float64(100 + (i%2)*60)
+				steps = append(steps, down(i+1, x, y, now))
+				now += 6 * ms
+			}
+			// Small skin roll within TapSlop on every finger.
+			for i := range n {
+				x := float64(100+i*100) + 3
+				y := float64(100+(i%2)*60) - 2
+				steps = append(steps, move(i+1, x, y, now))
+				now += 4 * ms
+			}
+			for _, id := range liftOrder {
+				idx := id - 1
+				x := float64(100+idx*100) + 3
+				y := float64(100+(idx%2)*60) - 2
+				steps = append(steps, up(id, x, y, now))
+				now += 8 * ms
+			}
+
+			gs := play(steps...)
+			if len(gs) != 1 || gs[0].Type != Tap || gs[0].Fingers != n {
+				t.Fatalf("%d-finger tap lift order %v recognized %+v, want one Tap with Fingers=%d", n, liftOrder, gs, n)
+			}
+			if !near(gs[0].X, wantX) || !near(gs[0].Y, wantY) {
+				t.Fatalf("%d-finger tap lift order %v position = %v,%v, want centroid %v,%v", n, liftOrder, gs[0].X, gs[0].Y, wantX, wantY)
+			}
+		})
+		wantOrders := 1
+		for k := 2; k <= n; k++ {
+			wantOrders *= k
+		}
+		if orders != wantOrders {
+			t.Fatalf("tested %d lift orders for %d fingers, want %d", orders, n, wantOrders)
+		}
+	}
+
+	// Moving past TapSlop turns a 2-finger chord into a pinch, never a tap.
+	wantTypes(t, play(
+		down(1, 100, 100, 0), down(2, 200, 100, 10*ms),
+		move(2, 230, 100, 20*ms),
+		up(1, 100, 100, 30*ms), up(2, 230, 100, 40*ms),
+	), PinchStart, Pinch, PinchEnd)
+
+	// Holding a multi-finger chord past LongPress suppresses the tap; moving
+	// afterward still starts a pinch.
+	wantTypes(t, play(
+		down(1, 100, 100, 0), down(2, 200, 100, 10*ms), down(3, 300, 100, 15*ms),
+		tick(600*ms),
+		up(3, 300, 100, 620*ms), up(2, 200, 100, 630*ms), up(1, 100, 100, 640*ms),
+	))
+
+	// If one finger of a 2-finger chord lifts and the remaining finger drags
+	// past TapSlop, it becomes a drag and not a tap.
+	wantTypes(t, play(
+		down(1, 100, 100, 0), down(2, 200, 100, 10*ms),
+		up(2, 200, 100, 20*ms),
+		move(1, 160, 100, 35*ms), up(1, 160, 100, 50*ms),
+	), DragStart, Drag, DragEnd)
+
+	// Canceling any finger in a multi-finger chord cancels the tap.
+	wantTypes(t, play(
+		down(1, 100, 100, 0), down(2, 200, 100, 10*ms), down(3, 300, 100, 15*ms),
+		cancel(2, 25*ms),
+		up(1, 100, 100, 35*ms), up(3, 300, 100, 45*ms),
+	))
+
+	// Tapping a second finger repeatedly while holding the first does not
+	// invent a multi-finger tap.
+	wantTypes(t, play(
+		down(1, 100, 100, 0),
+		down(2, 200, 100, 10*ms), up(2, 200, 100, 20*ms),
+		down(2, 200, 100, 30*ms), up(2, 200, 100, 40*ms),
+		up(1, 100, 100, 50*ms),
+	))
 }
 
 // After a pinch, the finger left on the screen can drag but its lift is
 // not a tap.
 func TestFingerLeftAfterPinch(t *testing.T) {
 	gs := play(
-		down(1, 100, 100, 0), down(2, 200, 100, 10*ms), up(2, 200, 100, 20*ms),
+		down(1, 100, 100, 0), down(2, 200, 100, 10*ms), move(2, 250, 100, 15*ms), up(2, 250, 100, 20*ms),
 		move(1, 160, 100, 40*ms), up(1, 160, 100, 60*ms),
 	)
-	wantTypes(t, gs, PinchStart, PinchEnd, DragStart, Drag, DragEnd)
+	wantTypes(t, gs, PinchStart, Pinch, PinchEnd, DragStart, Drag, DragEnd)
 
-	gs = play(down(1, 100, 100, 0), down(2, 200, 100, 10*ms), up(2, 200, 100, 20*ms), up(1, 100, 100, 30*ms))
-	wantTypes(t, gs, PinchStart, PinchEnd)
+	gs = play(down(1, 100, 100, 0), down(2, 200, 100, 10*ms), move(2, 250, 100, 15*ms), up(2, 250, 100, 20*ms), up(1, 100, 100, 30*ms))
+	wantTypes(t, gs, PinchStart, Pinch, PinchEnd)
 }
 
 // A canceled touch ends what it was part of, marked canceled, and is never
@@ -212,13 +345,21 @@ func TestCancelAtEachStage(t *testing.T) {
 	})
 	t.Run("everything at once", func(t *testing.T) {
 		r := New(Config{})
-		out := playWith(r, down(1, 100, 100, 0), down(2, 200, 100, 10*ms))
+		out := playWith(r, down(1, 100, 100, 0), down(2, 200, 100, 10*ms), move(2, 250, 100, 15*ms))
 		out = r.Reset(20*ms, out) // The page was hidden.
-		out = append(out, playWith(r, up(1, 100, 100, 30*ms), up(2, 200, 100, 40*ms))...)
-		wantTypes(t, out, PinchStart, PinchEnd)
-		if !out[1].Canceled {
+		out = append(out, playWith(r, up(1, 100, 100, 30*ms), up(2, 250, 100, 40*ms))...)
+		wantTypes(t, out, PinchStart, Pinch, PinchEnd)
+		if !out[2].Canceled {
 			t.Fatal("a reset pinch's end is not marked canceled")
 		}
+
+		// Reset while two fingers are still within TapSlop emits nothing and
+		// forgets both fingers cleanly.
+		r2 := New(Config{})
+		out2 := playWith(r2, down(1, 100, 100, 0), down(2, 200, 100, 10*ms))
+		out2 = r2.Reset(20*ms, out2)
+		out2 = append(out2, playWith(r2, up(1, 100, 100, 30*ms), up(2, 200, 100, 40*ms))...)
+		wantTypes(t, out2)
 	})
 }
 

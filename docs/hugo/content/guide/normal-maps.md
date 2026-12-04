@@ -77,7 +77,9 @@ Both renderers choose the frame the same way, in this order:
    `NewSharedGeometry` fill `Tangents` with `GenerateTangents` when a
    geometry has a normal map, vertex UVs, no tangents of its own, and at
    most half the triangles the binding limit holds (`MaxMeshTriangles/2` at
-   the default). A frame's `Geometry.Tangents` being
+   the default). Supplying precomputed `Geometry.Tangents` (from glTF `TANGENT`
+   attributes or an offline `GenerateTangents` pass) skips this upload step
+   entirely. A frame's `Geometry.Tangents` being
    non-empty tells you a scene geometry took this path or the first.
 3. **Per-triangle basis**, derived from the triangle's (deformed) positions
    and normal-map UVs: frames built by hand without a scene, meshes past the

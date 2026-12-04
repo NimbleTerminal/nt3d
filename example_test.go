@@ -551,3 +551,70 @@ func ExampleCamera_WebXREye() {
 	fmt.Printf("eye at %.3f m, near plane %.2f m\n", left.Eye().X, left.Near)
 	// Output: eye at -0.032 m, near plane 0.10 m
 }
+
+// FrameInto reuses a caller-owned Draw slice across frames and optionally omits
+// hidden subtrees and frustum-culled nodes so large streaming scenes build only
+// the draws that remain in view.
+func ExampleScene_FrameInto() {
+	scene := nt3d.NewScene()
+	near, _ := scene.SetGeometry("near", ball(color.RGBA{R: 220, G: 90, B: 50, A: 255}))
+	far, _ := scene.SetGeometry("offscreen", ball(color.RGBA{R: 90, G: 140, B: 220, A: 255}))
+	_ = scene.SetTransform(far, nt3dmath.Translation(nt3dmath.Vec3{X: 500}))
+	hidden, _ := scene.Add(nt3d.Root, "district-hidden")
+	_ = scene.SetVisible(hidden, false)
+	hidMesh, _ := scene.Add(hidden, "preloaded")
+	_ = scene.SetNodeGeometry(hidMesh, ball(color.RGBA{R: 80, G: 200, B: 100, A: 255}))
+	_ = near
+
+	var draws []nt3d.Draw
+	opts := nt3d.FrameOptions{SkipHidden: true, SkipCulled: true}
+	frame, err := scene.FrameInto(draws, nt3d.DefaultCamera(), 64, 64, opts)
+	if err != nil {
+		log.Fatal(err)
+	}
+	draws = frame.Draws
+	fmt.Println("drawn:", len(draws), draws[0].Name)
+	// Output: drawn: 1 near
+}
+
+// Frame.DrawOrder reorders draws by index without copying 912-byte Draw values.
+func ExampleFrame_drawOrder() {
+	scene := nt3d.NewScene()
+	back, _ := scene.SetGeometry("red-back", ball(color.RGBA{R: 220, G: 40, B: 40, A: 255}))
+	_ = scene.SetTransform(back, nt3dmath.Translation(nt3dmath.Vec3{X: -0.2}))
+	front, _ := scene.SetGeometry("blue-front", ball(color.RGBA{R: 40, G: 90, B: 220, A: 255}))
+	_ = scene.SetTransform(front, nt3dmath.Translation(nt3dmath.Vec3{X: 0.2}))
+
+	frame, err := scene.StillFrame(nt3d.DefaultCamera(), 32, 32)
+	if err != nil {
+		log.Fatal(err)
+	}
+	frame.DrawOrder = []int32{1, 0}
+	sw := nt3d.NewSoftwareRenderer()
+	defer sw.Close()
+	img, err := sw.Render(frame)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("draws:", len(frame.Draws), "ordered:", frame.Draws[frame.DrawOrder[0]].Name, "then", frame.Draws[frame.DrawOrder[1]].Name, "width:", img.Bounds().Dx())
+	// Output: draws: 2 ordered: blue-front then red-back width: 32
+}
+
+// UploadFrame snapshots hidden or off-screen subtrees so GPUSession.Upload can
+// stage their GPU buffers and textures ahead of time without a first-shown hitch.
+func ExampleScene_UploadFrame() {
+	scene := nt3d.NewScene()
+	district, _ := scene.Add(nt3d.Root, "district-next")
+	_ = scene.SetVisible(district, false)
+	for _, name := range []string{"block-a", "block-b"} {
+		id, _ := scene.Add(district, name)
+		_ = scene.SetNodeGeometry(id, ball(color.RGBA{R: 180, G: 180, B: 190, A: 255}))
+	}
+
+	upload, err := scene.UploadFrame(nil, district)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("upload items:", len(upload.Draws), upload.Draws[0].Name, upload.Draws[1].Name)
+	// Output: upload items: 2 block-a block-b
+}

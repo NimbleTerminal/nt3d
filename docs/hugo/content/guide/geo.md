@@ -80,6 +80,14 @@ far := box.Distance(eyeECEF)                // 0 inside the box
 
 `nt3dmath.OBBd` is the oriented box: `Distance` and `Nearest` measure to it, exactly even when a transform has left its axes askew, `Transformed` carries it through a `Mat4d`, and `Corners` and `Radius` describe it.
 
+## Camera paths across altitudes
+
+`nt3d/cam/scene` joins `nt3d/cam` paths (`float64` positions and orientations) to an `ENU` scene when a camera moves between high-altitude `Geodetic`/`ECEF` waypoints and street-level `ENU` waypoints:
+
+- `GeodeticPoint(enu, g)` and `ECEFPoint(enu, ecef)` place `Geodetic` or `ECEF` waypoints in `enu` without `float32` rounding.
+- `ENUHeightFunc(enu)` returns exact WGS84 ellipsoidal height along an `enu` path for `nt3dcam.HeightTiming` (`ds/dt ∝ max(h(s), MinHeight)`, so descents cover equal altitude ratios in equal times).
+- `ScheduleENUClipPlanes(path, enu)` populates `LensTrack.NearKeys` and `LensTrack.FarKeys` (`lens.nearKeys` and `lens.farKeys` in `nt3d/cam/spec`) via `nt3dcam.ClipPlanesForHeight` so a standard `[0, 1]` `Depth32Float` buffer stays crisp from thousands of kilometers up down to street level.
+
 ## Reference values
 
 The conversions are tested against values computed by PROJ 9.9.0, in `geo/testdata/geo-vectors.json`: geodetic to ECEF at the equator, the poles, the antimeridian and Stamford; ENU at 1 m, 1 km and 10 km; and points on the surfaces of four regions. The same file holds one Gaussian splat as `KHR_gaussian_splatting` stores it, with its axes and color worked by hand, which the glTF decoder is tested against and a writer of splat tiles can be too. Another implementation of these frames can read the same file.

@@ -65,7 +65,10 @@ frame.EnvironmentStrength = 0.6
 
 `EnvironmentStrength` scales only the lighting; zero means 1, as with the
 other lighting intensity fields. `EnvironmentBackgroundOnly = true` keeps the
-sky while disabling its diffuse light and its reflections. `Frame.Environment` can also override the scene's
+sky while disabling its diffuse light and its reflections (and skips the
+six-level GGX specular prefiltering pass at upload; if reflections or a
+`ReflectionProbe` are enabled later, the session prefilters on demand, or you
+can call `environment.Prefilter()` on a loading goroutine ahead of time). `Frame.Environment` can also override the scene's
 choice for one frame. In a widget, set these fields in a frame decorator; use
 `SetLighting(nt3d.Lighting{})` to remove its default lights.
 

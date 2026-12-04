@@ -175,6 +175,8 @@ func (w *world) clear() error {
 		w.held = false
 	}
 	w.batchNodes = nil
+	w.cityMode = false
+	w.cityPreload = 0
 	w.batches = 0
 	w.triangles = 0
 	w.loaded = 0

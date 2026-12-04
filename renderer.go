@@ -101,6 +101,9 @@ func (r *softwareRenderer) Render(f Frame) (image.Image, error) {
 	if err := validateFrame(f); err != nil {
 		return nil, err
 	}
+	if err := checkSoftwareFrameCPU(f); err != nil {
+		return nil, err
+	}
 	s := supersampleFactor(f)
 	n := f.Width * f.Height * s * s
 	var depth []float32
@@ -137,9 +140,16 @@ func Snapshot(f Frame, mode RenderMode, gpu Renderer) (image.Image, RenderMode, 
 		return nil, mode, fmt.Errorf("nt3d: mode has no snapshot image")
 	}
 	if mode == WebGPU && gpu != nil {
-		if img, err := gpu.Render(f); err == nil {
+		img, err := gpu.Render(f)
+		if err == nil {
 			return img, WebGPU, nil
 		}
+		if errors.Is(err, ErrCPUReleased) {
+			return nil, WebGPU, err
+		}
+	}
+	if err := checkSoftwareFrameCPU(f); err != nil {
+		return nil, Software, err
 	}
 	return softwareRender(f), Software, nil
 }
@@ -151,6 +161,9 @@ func RenderWireframe(f Frame, cols, rows int) (string, error) {
 	}
 	if cols < 1 || rows < 1 || cols > MaxFramePixels || rows > MaxFramePixels/cols {
 		return "", fmt.Errorf("nt3d: invalid wireframe dimensions")
+	}
+	if err := checkWireframeFrameCPU(f); err != nil {
+		return "", err
 	}
 	return wireRender(f, cols, rows), nil
 }

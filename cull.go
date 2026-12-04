@@ -9,20 +9,28 @@ func overhang(g *Geometry, st *geometryState) float32 {
 	if g.Outline.Units == WorldUnits && g.Outline.Width > 0 {
 		r = 32 // As far as a world-unit outline reaches on screen.
 	}
-	if len(g.Lines) > 0 {
+	if st.lineCount(g) > 0 {
 		r = max(r, lineWidth(g.LineWidth))
 	}
-	if g.PointStyle.Units == WorldUnits && len(g.Points) > 0 {
+	if g.PointStyle.Units == WorldUnits && st.pointCount(g) > 0 {
 		r = max(r, MaxPointPixels) // As far as a world radius reaches on screen.
-	} else if st.pointUpdate != nil {
-		r = max(r, 32) // Validated pixel points never exceed 32; avoid a frame scan.
+	} else if st.cpuReleased() && len(g.Points) == 0 {
+		r = max(r, st.maxPointRadius)
+	} else if st.stored != nil && certifies(g.Points, st.stored.points, g.PointStyle, st.stored.style) {
+		r = max(r, st.maxPointRadius)
+	} else if st.pointUpdate != nil && certifies(g.Points, st.pointUpdate.points, g.PointStyle, st.pointUpdate.style) {
+		r = max(r, st.maxPointRadius)
 	} else {
 		for _, p := range g.Points {
 			r = max(r, p.Radius)
 		}
 	}
-	for _, a := range g.Arrows {
-		r = max(r, lineWidth(a.Width), a.HeadSize)
+	if st.cpuReleased() && len(g.Arrows) == 0 {
+		r = max(r, st.cpu.maxArrowPad)
+	} else {
+		for _, a := range g.Arrows {
+			r = max(r, lineWidth(a.Width), a.HeadSize)
+		}
 	}
 	return r + 1
 }
@@ -32,15 +40,29 @@ func overhang(g *Geometry, st *geometryState) float32 {
 // bounds reach into the view. Pixel sizes are scaled by scale, as a
 // supersampled software frame's are.
 func (f Frame) drawn(scale float32) []bool {
-	out := make([]bool, len(f.Draws))
+	return f.drawnInto(nil, scale)
+}
+
+func (f Frame) drawnInto(dst []bool, scale float32) []bool {
+	var out []bool
+	if cap(dst) >= len(f.Draws) {
+		out = dst[:len(f.Draws)]
+	} else {
+		out = make([]bool, len(f.Draws))
+	}
+	invW, invH := 2*scale/float32(f.Width), 2*scale/float32(f.Height)
 	for i := range f.Draws {
 		inst := &f.Draws[i]
-		out[i] = !inst.Hidden
-		g := &f.Draws[i].Geometry
-		if out[i] && f.Cull && g.Bounds.IsValid() {
-			pad := overhang(g, &f.Draws[i].state) * scale
+		if inst.Hidden {
+			out[i] = false
+			continue
+		}
+		out[i] = true
+		g := &inst.Geometry
+		if f.Cull && g.Bounds.IsValid() {
+			pad := overhang(g, &inst.state)
 			clip := f.Matrix.Mul(inst.world())
-			out[i] = !clip.Outside(g.Bounds.Min, g.Bounds.Max, 2*pad/float32(f.Width), 2*pad/float32(f.Height))
+			out[i] = !clip.Outside(g.Bounds.Min, g.Bounds.Max, pad*invW, pad*invH)
 		}
 	}
 	return out

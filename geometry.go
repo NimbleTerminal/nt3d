@@ -76,13 +76,16 @@ type geometryState struct {
 	meshCert       meshCertificate
 	stored         *storedGeometry
 	posed          *posedGeometry
+	cpu            *cpuGeometryStore
 	retainKeys     []geometryKey
 	lodTierPlusOne int
 	restBounds     nt3dmath.AABB
 	// maxPointRadius is the largest Radius among the points, or more: what a
 	// pick bounds their reach on screen by without reading them all. Zero
 	// when no scene has measured it.
-	maxPointRadius float32
+	maxPointRadius    float32
+	certifiedWorld    nt3dmath.Mat4
+	hasCertifiedWorld bool
 }
 
 // noState is the state of geometry no scene vouches for.
@@ -111,8 +114,10 @@ type Geometry struct {
 	LightMapUV []UV // Independent baked irradiance coordinates, required by LightMap.
 	NormalUV   []UV // Optional independent normal-map UVs; nil uses UV.
 	// Tangents optionally gives each vertex its tangent frame for normal
-	// mapping. Nil generates them when the geometry is set on a scene, or
-	// falls back to a per-triangle basis: see GenerateTangents.
+	// mapping. Supplying precomputed Tangents (for example from glTF TANGENT
+	// attributes or an offline GenerateTangents pass) skips scene-upload tangent
+	// generation; nil generates them when a normal-mapped geometry is set on a
+	// scene, or falls back to a per-triangle basis: see GenerateTangents.
 	Tangents []Tangent
 	UV       []UV      // One per vertex when textured.
 	Material *Material // Applies to indexed triangles only.
@@ -161,6 +166,11 @@ type Geometry struct {
 	// a GPUSession only (see GPUBoxes). A geometry with them holds nothing
 	// else, and its bounds include GPUBoxes.Bounds.
 	GPUBoxes *GPUBoxes
+	// KeepCPU opts out of CPU slice release when a GPUSession has
+	// SetReleaseCPU(true), keeping CPU vertex, index, and primitive arrays for
+	// nodes that are picked with Scene.Pick / Scene.TryPick or rendered in
+	// software.
+	KeepCPU bool
 }
 
 // MaxMeshIndices is the most indices one geometry's mesh may have, three to a

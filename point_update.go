@@ -48,6 +48,9 @@ func (c shCertificate) certifies(g *Geometry) bool {
 // or rebuilt for the new ones (nt3dclod's Set.Refit or Set.Rebuild).
 func (s *Scene) SetNodePoints(id NodeID, points []Point, bounds nt3dmath.AABB) error {
 	n := s.nodes[id]
+	if n != nil && n.geometry != nil && n.geometry.cpuReleased() {
+		return cpuReleasedNodeError(id, n.Name)
+	}
 	if n == nil || n.geometry == nil || len(points) != len(n.geometry.Points) {
 		return fmt.Errorf("nt3d: SetNodePoints requires an existing geometry with the same point count")
 	}
@@ -64,6 +67,9 @@ func (s *Scene) UpdateNodePoints(id NodeID, first int, points []Point, bounds nt
 	n := s.nodes[id]
 	if id == Root || n == nil || n.geometry == nil || n.shared != nil || n.deformation != nil || len(n.lod) > 0 {
 		return fmt.Errorf("nt3d: invalid point update node %d", id)
+	}
+	if n.geometry.cpuReleased() {
+		return cpuReleasedNodeError(id, n.Name)
 	}
 	old := n.geometry
 	if first < 0 || first > len(old.Points) || len(points) > len(old.Points)-first {
@@ -100,6 +106,7 @@ func (s *Scene) UpdateNodePoints(id NodeID, first int, points []Point, bounds nt
 	}
 	g.pointUpdate = &pointUpdate{s.stateRevision, previous, first, first + len(points), g.Points, g.PointStyle, newSHCertificate(&g.Geometry)}
 	g.Bounds = bounds
+	newCPUGeometryStore(&g)
 	n.geometry, n.pickIndex = &g, nil
 	return nil
 }
@@ -121,6 +128,9 @@ func certifies(points, validated []Point, style, validatedStyle PointStyle) bool
 // validateFrameGeometry checks a draw's geometry, skipping what st certifies
 // the scene checked when it stored these same arrays.
 func validateFrameGeometry(g Geometry, st *geometryState) error {
+	if st.cpuReleased() && len(g.Vertices) == 0 && len(g.Points) == 0 && len(g.Boxes) == 0 && len(g.Lines) == 0 && len(g.Arrows) == 0 {
+		return validateReleasedFrameGeometry(g, st)
+	}
 	// Scene-owned arrays are immutable by contract. Public Geometry.Validate
 	// still checks every point; manually constructed frames have no certificate.
 	n := len(g.Points)

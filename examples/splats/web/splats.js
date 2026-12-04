@@ -253,7 +253,7 @@
       if (!state.statusText) lines.push(state.exited ? 'The app exited before drawing.' : 'Loading…');
     } else {
       lines.push(`${rates.app} frames/s drawn, ${rates.page} offered`);
-      if (a.window) lines.push(`frame ms: median ${a.medianMs.toFixed(1)}, p95 ${a.p95Ms.toFixed(1)}, worst ${a.worstMs.toFixed(1)} · ${a.missed} of ${a.window} missed`);
+      if (a.window) lines.push(`frame ms: median ${a.medianMs.toFixed(1)}, p95 ${a.p95Ms.toFixed(1)}, worst ${a.worstMs.toFixed(1)} · ${a.missedSlots ?? 0} missed slots (${a.window} frames)` + ((a.acquireMs || a.submitMs) ? ` · host ${(a.acquireMs || 0).toFixed(2)}/${(a.submitMs || 0).toFixed(2)} ms` : ''));
       lines.push(`canvas ${canvas.width}×${canvas.height} px · render scale ${a.renderScale ?? 1}` + (a.pixelsPerCSS ? ` · ${a.pixelsPerCSS.toFixed(2)} px per css px` : ''));
       if (a.loaded) lines.push(`splats: ${count(a.loaded)} loaded, ${count(a.drawn)} drawn · budget ${a.budget ? count(a.budget) : 'all'} · ${a.cloud}`);
       const mb = memoryBytes();

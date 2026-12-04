@@ -79,8 +79,12 @@ func main() {
 				note("frameCost", fmt.Sprintf("%.2f ms a frame in the app", float64(cost.Microseconds())/60/1000))
 				cost = 0
 				ft := host.FrameTimes()
+				ht := host.HostTimes()
 				note("gc", collections())
-				note("frameTimes", fmt.Sprintf("median %v, p95 %v, worst %v, period %v, missed %d of %d", ft.Median.Round(100*time.Microsecond), ft.P95.Round(100*time.Microsecond), ft.Worst.Round(100*time.Microsecond), ft.Period.Round(100*time.Microsecond), ft.Missed, ft.Frames))
+				note("frameTimes", fmt.Sprintf("median %v, p95 %v, worst %v, period %v, %d missed slots (%d frames)", ft.Median.Round(100*time.Microsecond), ft.P95.Round(100*time.Microsecond), ft.Worst.Round(100*time.Microsecond), ft.Period.Round(100*time.Microsecond), ft.MissedSlots, ft.Frames))
+				if ht.Frames > 0 {
+					note("hostTimes", fmt.Sprintf("host acquire %v, submit %v, present %v", ht.Acquire.Round(10*time.Microsecond), ht.Submit.Round(10*time.Microsecond), ht.Present.Round(10*time.Microsecond)))
+				}
 			}
 			return nil
 		},

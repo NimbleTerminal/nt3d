@@ -75,31 +75,32 @@ func (f Frame) Stats() FrameStats {
 	nonAlphaPoints := 0
 	hasAlphaPoints := false
 	for i := range f.Draws {
-		if !f.Draws[i].Hidden {
+		d := &f.Draws[i]
+		if !d.Hidden {
 			stats.VisibleInstances++
 		}
 		if !drawn[i] {
 			continue
 		}
-		geom := &f.Draws[i].Geometry
-		if !hasPrimitives(geom) {
+		geom := &d.Geometry
+		if !d.hasPrimitives() {
 			continue
 		}
 		stats.DrawnInstances++
-		if at := f.Draws[i].state.lodTierPlusOne; at > 0 {
+		if at := d.state.lodTierPlusOne; at > 0 {
 			tier := min(at-1, len(stats.LODTierInstances)-1)
 			stats.LODTierInstances[tier]++
 		}
-		stats.Triangles += geometryTriangles(geom)
-		stats.Lines += len(geom.Lines)/2 + len(geom.Arrows)
-		if len(geom.Points) > 0 {
-			if blendedPoints(geom) && geom.PointStyle.Blend == AlphaBlend {
+		stats.Triangles += d.triangles()
+		stats.Lines += d.lineCount()/2 + d.arrowCount()
+		if np := d.pointCount(); np > 0 {
+			if d.blendedPoints() && geom.PointStyle.Blend == AlphaBlend {
 				hasAlphaPoints = true
 			} else {
-				nonAlphaPoints += len(geom.Points)
+				nonAlphaPoints += np
 			}
 		}
-		if transparent(geom) || blendedPoints(geom) {
+		if d.transparent() || d.blendedPoints() {
 			stats.Batches++
 			continue
 		}

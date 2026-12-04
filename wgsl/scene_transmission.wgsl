@@ -77,14 +77,15 @@ fn oitPack(rgb:vec3<f32>,rawAlpha:f32,z:f32)->OITOut {
  let n=surfaceNormal(o,dpdx(o.normalUV.xy),dpdy(o.normalUV.xy),dpdx(o.world),dpdy(o.world));
  var base=mapColor(t.rgb)*o.color.rgb;
  var alpha=t.a*o.cut;
- if nt3dHasMaterial {let m=evalMaterialHook(o,n,base,alpha);base=m.rgb;alpha=m.a;}
+ if nt3dHasMaterial {let m=evalMaterialHook(o,n,base,alpha,gx,gy);base=m.rgb;alpha=m.a;}
  let orm=sampleORM(o.uv,gx,gy);
  let em=mapColor(sampleEmissive(o.uv,gx,gy));
  return oitPack(shadeSurface(o,base,n,orm,em,sampleLightMap(o.normalUV.zw)),alpha,o.clip.z);
 }
 @fragment fn fs_oit_outline_blend(o:Out)->OITOut {
- var alpha=sampleMap(o.uv,dpdx(o.uv),dpdy(o.uv),o.repeat).a*o.cut;
- if nt3dHasMaterial {alpha=evalMaterialHook(o,vec3<f32>(0.0),vec3<f32>(1.0),alpha).a;}
+ let gx=dpdx(o.uv);let gy=dpdy(o.uv);
+ var alpha=sampleMap(o.uv,gx,gy,o.repeat).a*o.cut;
+ if nt3dHasMaterial {alpha=evalMaterialHook(o,vec3<f32>(0.0),vec3<f32>(1.0),alpha,gx,gy).a;}
  return oitPack(finish(o,o.color.rgb),alpha,o.clip.z);
 }
 

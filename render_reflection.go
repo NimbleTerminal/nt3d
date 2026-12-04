@@ -35,7 +35,7 @@ func (r *reflectionTexture) release() {
 // even when no environment is selected. Both shadow targets are rebound when
 // the panorama changes, including replay of older frames.
 func (g *gpuRenderer) updateReflection(dev *wgpu.Device, e *Environment) (err error) {
-	if g.reflection.texture != nil && g.reflection.source == e {
+	if g.reflection.texture != nil && g.reflection.source == e && (!g.reflection.borrowed || g.environmentTexture == nil || g.reflection.texture == g.environmentTexture.texture) {
 		return nil
 	}
 	r := reflectionTexture{source: e}
@@ -50,7 +50,7 @@ func (g *gpuRenderer) updateReflection(dev *wgpu.Device, e *Environment) (err er
 		r.sampler = g.environmentTexture.sampler
 		r.borrowed = true
 	} else if e != nil {
-		r.texture, r.view, r.sampler, err = createEnvironmentTexture(dev, e, "environment reflection")
+		r.texture, r.view, r.sampler, _, err = createEnvironmentTexture(dev, e, false, "environment reflection")
 		if err != nil {
 			return err
 		}

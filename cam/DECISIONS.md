@@ -31,7 +31,7 @@ This file records design and convention choices made where requirements left roo
 8. **Lens vertical FOV vs. focal length + sensor height**
    - Following `nt3d.Camera.YFOV` and glTF `yfov`, `lens.fov` specifies **vertical** field of view in degrees `(0, 180)` (default `45°`, matching `nt3d.DefaultCamera()`).
    - Alternatively, `lens.focal_length` (mm) with optional `lens.sensor_height` (mm, default `24.0` mm for standard 36×24 mm full-frame 35 mm film/sensor, matching Blender's camera sensor) converts deterministically via $\text{fov}_y = 2 \arctan(\text{sensor\_height} / (2 \cdot f))$. `fov` and `focal_length` are mutually exclusive in a single spec.
-   - Static `near` and `far` clip planes (meters, `0` = host automatic clipping) travel on `CameraState` so camera switchers and `nt3d.Camera` need no side-channel state.
+   - `near` and `far` clip planes (meters, `0` = host automatic clipping) accept either static scalars or `[]Keyframe` tracks (`NearKeys`/`FarKeys`, serialized directly under `lens.near` and `lens.far` in YAML/JSON) and travel on `CameraState` so camera switchers and `nt3d.Camera` need no side-channel state. `ScheduleClipPlanes` and `HeightTiming` schedule clip planes and descent speed from altitude above a planet.
 
 9. **Future-proofing hook for captured trajectories (`samples`)**
    - `PositionSpec` reserves `samples` (timestamped poses for offline GNSS/IMU smoothing in v2) and rejects it with a clear `"unsupported in v1"` error during validation so v1 consumers fail cleanly without changing `Path.Eval`.

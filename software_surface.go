@@ -171,8 +171,10 @@ func (tri *softwareTriangle) materialHook(s *surfaceSample, alpha float32) bool 
 		}
 	}
 	a, b, c := tri.a, tri.b, tri.c
-	uv := s.q.uv(a.uv, b.uv, c.uv)
-	out := evalMaterialColor(tri.material.Shader, s.world, s.normal, f.viewAt(s.world), uv, base)
+	uv, dx, dy := tri.footprint(s, a.uv, b.uv, c.uv)
+	uvDX := UV{U: dx.U - uv.U, V: dx.V - uv.V}
+	uvDY := UV{U: dy.U - uv.U, V: dy.V - uv.V}
+	out := evalMaterialColor(tri.material.Shader, s.world, s.normal, f.viewAt(s.world), uv, uvDX, uvDY, base, tri.pass.aniso)
 	if tri.cutout && out[3] < s.q.mix(a.cut, b.cut, c.cut) {
 		return false
 	}

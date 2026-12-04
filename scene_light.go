@@ -24,6 +24,9 @@ func (s *Scene) SetNodeLight(id NodeID, light Light) error {
 		return fmt.Errorf("nt3d: invalid node light")
 	}
 	stored := check
+	if n.light == nil {
+		s.lightCount++
+	}
 	n.light = &stored
 	s.changed(false, false)
 	return nil
@@ -67,6 +70,9 @@ func (s *Scene) SceneLights(root NodeID) []Light {
 }
 
 func (s *Scene) sceneLightsRelative(root NodeID, ref [3]float64) []Light {
+	if s.lightCount == 0 {
+		return nil
+	}
 	var out []Light
 	var visit func(NodeID)
 	visit = func(id NodeID) {

@@ -473,3 +473,128 @@ fn h(a: f32) -> f32 { return a; }`)
 		}
 	}
 }
+
+// A MaterialShader may carry an optional color texture of its own (WithTexture)
+// and sample it at shader-computed coordinates and derivatives (SampleTexture),
+// refusing data maps and preserving its texture across WithParameters updates.
+func TestMaterialShaderWithTextureValidationAndSoftware(t *testing.T) {
+	base, err := NewMaterialShader(`
+fn nt3dMaterial(in: NT3DMaterialInput) -> vec4<f32> {
+	let sub = nt3dMaterialParam(0u);
+	let uv2 = sub.xy + sub.zw * in.uv;
+	let over = nt3dSampleTexture(uv2, in.uvDX * sub.zw, in.uvDY * sub.zw);
+	return vec4<f32>(mix(in.color.rgb, over.rgb, over.a), in.color.a);
+}
+`, func(in MaterialColorInput) [4]float32 {
+		sub := in.Params[0]
+		uv2 := UV{U: sub[0] + sub[2]*in.UV.U, V: sub[1] + sub[3]*in.UV.V}
+		gx := UV{U: in.UVDX.U * sub[2], V: in.UVDX.V * sub[3]}
+		gy := UV{U: in.UVDY.U * sub[2], V: in.UVDY.V * sub[3]}
+		over := in.SampleTexture(uv2, gx, gy)
+		a := over[3]
+		return [4]float32{
+			in.Color[0]*(1-a) + over[0]*a,
+			in.Color[1]*(1-a) + over[1]*a,
+			in.Color[2]*(1-a) + over[2]*a,
+			in.Color[3],
+		}
+	})
+	check(t, err)
+
+	var zeroShader MaterialShader
+	if _, err := zeroShader.WithTexture(nil, false); err == nil {
+		t.Fatal("expected error calling WithTexture on zero MaterialShader")
+	}
+
+	var zeroTex Texture
+	if _, err := base.WithTexture(&zeroTex, false); err == nil {
+		t.Fatal("expected error attaching invalid zero Texture")
+	}
+	nmapImg := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	nmap, err := NewNormalMap(nmapImg)
+	check(t, err)
+	if _, err := base.WithTexture(nmap, false); err == nil {
+		t.Fatal("expected error attaching linear normal map to MaterialShader")
+	}
+	orm, err := NewORMMap(nmapImg)
+	check(t, err)
+	if _, err := base.WithTexture(orm, false); err == nil {
+		t.Fatal("expected error attaching linear ORM map to MaterialShader")
+	}
+
+	// Overlay texture: top-left quadrant is opaque gold, bottom-right is transparent.
+	overImg := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+	for y := range 16 {
+		for x := range 16 {
+			if x < 8 && y < 8 {
+				overImg.SetNRGBA(x, y, color.NRGBA{R: 255, G: 215, B: 90, A: 255})
+			}
+		}
+	}
+	overTex, err := NewTexture(overImg)
+	check(t, err)
+
+	sTex, err := base.WithTexture(overTex, false)
+	check(t, err)
+	if gotTex, gotRep := sTex.Texture(); gotTex != overTex || gotRep {
+		t.Fatalf("Texture() = (%p, %v), want (%p, false)", gotTex, gotRep, overTex)
+	}
+	if same, err := sTex.WithTexture(overTex, false); err != nil || same != sTex {
+		t.Fatalf("WithTexture identical state should return receiver: got %p vs %p, err=%v", same, sTex, err)
+	}
+
+	// WithParameters preserves the attached texture.
+	sZoomTopLeft, err := sTex.WithParameters(0, [][4]float32{{0, 0, 0.4, 0.4}})
+	check(t, err)
+	if gotTex, _ := sZoomTopLeft.Texture(); gotTex != overTex {
+		t.Fatal("WithParameters dropped attached texture")
+	}
+	sZoomBottomRight, err := sTex.WithParameters(0, [][4]float32{{0.6, 0.6, 0.4, 0.4}})
+	check(t, err)
+
+	surfImg := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for y := range 8 {
+		for x := range 8 {
+			surfImg.SetNRGBA(x, y, color.NRGBA{R: 20, G: 45, B: 90, A: 255})
+		}
+	}
+	surfTex, err := NewTexture(surfImg)
+	check(t, err)
+
+	quad := Geometry{
+		Vertices: []Vertex{
+			{Position: nt3dmath.Vec3{X: -1, Y: -1, Z: 0}, Normal: nt3dmath.Vec3{Z: 1}, Color: color.RGBA{255, 255, 255, 255}},
+			{Position: nt3dmath.Vec3{X: 1, Y: -1, Z: 0}, Normal: nt3dmath.Vec3{Z: 1}, Color: color.RGBA{255, 255, 255, 255}},
+			{Position: nt3dmath.Vec3{X: 1, Y: 1, Z: 0}, Normal: nt3dmath.Vec3{Z: 1}, Color: color.RGBA{255, 255, 255, 255}},
+			{Position: nt3dmath.Vec3{X: -1, Y: 1, Z: 0}, Normal: nt3dmath.Vec3{Z: 1}, Color: color.RGBA{255, 255, 255, 255}},
+		},
+		UV:      []UV{{0, 1}, {1, 1}, {1, 0}, {0, 0}},
+		Indices: []uint32{0, 1, 2, 0, 2, 3},
+	}
+	quad.Bounds = GeometryBounds(quad)
+
+	cam := DefaultCamera()
+	cam.Origin = [3]float64{0, 0, 2.5}
+	cam.Pose = nt3dmath.Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+
+	sc := NewScene()
+	quad.Material = &Material{Shading: ShadeUnlit, Texture: surfTex, Shader: sZoomTopLeft}
+	id, err := sc.SetGeometry("quad", quad)
+	check(t, err)
+	fGold, err := sc.Frame(cam, 64, 64)
+	check(t, err)
+	imgGold := softwareRender(fGold)
+	gr, gg, gb, _ := imgGold.At(32, 32).RGBA()
+	if gr>>8 < 220 || gg>>8 < 180 || gb>>8 > 130 {
+		t.Fatalf("expected gold overlay in center when sampling top-left subrect, got (%d,%d,%d)", gr>>8, gg>>8, gb>>8)
+	}
+
+	check(t, sc.ApplyMaterialShader(id, sZoomBottomRight))
+	fBlue, err := sc.Frame(cam, 64, 64)
+	check(t, err)
+	imgBlue := softwareRender(fBlue)
+	br, _, bb, _ := imgBlue.At(32, 32).RGBA()
+	if br>>8 > 50 || bb>>8 < 70 {
+		t.Fatalf("expected blue surface in center when sampling transparent bottom-right subrect, got (%d,_,%d)", br>>8, bb>>8)
+	}
+}

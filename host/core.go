@@ -22,13 +22,15 @@ type Host struct {
 	format gputypes.TextureFormat
 	limits gputypes.Limits
 
-	size   Size
-	insets Insets
-	sized  bool // A Resized event has been sent.
-	clock  Clock
-	meter  Meter
-	last   time.Duration // When the frame before arrived; zero when there is none to measure from.
-	timed  bool
+	size      Size
+	insets    Insets
+	sized     bool // A Resized event has been sent.
+	clock     Clock
+	meter     Meter
+	hostMeter HostMeter
+	timers    []*PassTimer
+	last      time.Duration // When the frame before arrived; zero when there is none to measure from.
+	timed     bool
 
 	recognizer *nt3dgesture.Recognizer
 	gestures   []nt3dgesture.Gesture // Reused for each batch recognized.
@@ -67,6 +69,24 @@ func (h *Host) Insets() Insets { return h.insets }
 // FrameTimes are the running frame-time figures.
 func (h *Host) FrameTimes() FrameTimes { return h.meter.Figures() }
 
+// HostTimes are the running medians of the host's own per-frame work: waiting
+// for the drawable (Acquire), finishing and submitting the encoder (Submit),
+// and presenting the drawable (Present).
+func (h *Host) HostTimes() HostTimes { return h.hostMeter.Figures() }
+
+func (h *Host) markTimersSubmitted() {
+	for _, pt := range h.timers {
+		pt.MarkSubmitted()
+	}
+}
+
+func (h *Host) closeTimers() {
+	for _, pt := range h.timers {
+		pt.Close()
+	}
+	h.timers = nil
+}
+
 // SetRenderScale changes the fraction of the display's pixels drawn each
 // way, from the next frame: the lever for a scene too heavy for a display.
 // Zero means 1.
@@ -100,6 +120,34 @@ func (h *Host) Fail(err error) {
 	h.err, h.done = err, true
 	h.show(err.Error())
 }
+
+// ShowFailure puts text where the user can read it — in the banner at the
+// bottom of the view on iOS/iPadOS and in a page, and to the standard logger
+// in a native window — without needing a running Host. Call it when a program
+// cannot start before or instead of Run, or from inside a running frame; empty
+// text does nothing. To end a running Host with an error, call Host.Fail or
+// return the error from Setup or Frame.
+func ShowFailure(text string) {
+	if text == "" {
+		return
+	}
+	showFailure(text)
+}
+
+// ResourceDir returns the directory holding files bundled with the app: the
+// .app bundle's resource directory on iOS/iPadOS (populated by
+// host/ios/build.sh --resources), and "." elsewhere so filepath.Join reads
+// relative to the working directory during desktop development.
+func ResourceDir() string { return resourceDir() }
+
+// AvailableMemory returns the bytes of dirty memory remaining before the
+// operating system's per-process limit (os_proc_available_memory on a physical
+// iOS or iPadOS device), or 0 where no per-process budget is imposed or
+// reported (the iOS Simulator, a desktop window, or a browser). Because Metal
+// allocations on iOS unified memory count against the same dirty-memory limit
+// as the Go heap, an iOS app can read AvailableMemory to size
+// debug.SetMemoryLimit and asset caches proportionally on devices.
+func AvailableMemory() int64 { return availableMemory() }
 
 // begin starts the frame arriving at now over a display, sizing the target
 // to it within the render scale, the pixel budget and the device's largest
