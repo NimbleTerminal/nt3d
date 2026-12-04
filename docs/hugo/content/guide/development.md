@@ -102,9 +102,24 @@ python3 host/ios/sim.py --app bin/ios/canvas/iphonesimulator/NT3DCanvas.app
 
 # Paired physical iPad or iPhone (Developer Mode enabled on the device)
 # Put DEVELOPMENT_TEAM = <TEAM_ID> in git-ignored Signing.local.xcconfig
+# (in the app package directory, <pkg>/ios/, host/ios/, or the working directory)
 task build-canvas-ios -- device
 python3 host/ios/device.py --app bin/ios/canvas/device/NT3DCanvas.app --console
 ```
+
+`host/ios/build.sh` also accepts options for larger apps with bundled data, build tags, or native bridges — all applied before Xcode signs the `.app` so no second signing pass is needed:
+
+| Flag | Repeatable | Does |
+| --- | --- | --- |
+| `--tags LIST` | yes | passes Go build tags (`-tags`) into `prepare.sh` |
+| `--goflags FLAGS` | yes | passes extra `go build` flags into `prepare.sh` |
+| `--resources DIR` | yes | copies `DIR`'s contents into the `.app` bundle before signing; read them at runtime with `filepath.Join(nt3dhost.ResourceDir(), ...)` |
+| `--plist-key KEY=VALUE` | yes | sets or overrides an `Info.plist` key (e.g. `NSCameraUsageDescription=...`; `true`/`false` become plist booleans) |
+| `--link FILE` | yes | links an extra static archive (`.a`) into the executable |
+| `--framework NAME` | yes | links an extra Apple system framework (e.g. `AVFoundation`) |
+| `--xcconfig FILE` | yes | `#include`s an `.xcconfig` file after `App.xcconfig` and `Signing.local.xcconfig` |
+
+Simulator and unsigned `iphoneos` builds ignore `Signing.local.xcconfig`; `device` builds look for it in `<pkg>/`, `<pkg>/ios/`, `host/ios/`, or the working directory (or `--signing FILE`) and explain where to put it when missing.
 
 Passing flags after `--` (for instance `python3 host/ios/device.py --app bin/ios/splats/device/NT3DSplats.app --console -- -bench -exit`) forwards them into Go's `os.Args` after stripping UIKit's launch defaults. If an app cannot start before `nt3dhost.Run` (such as missing bundled data), calling `nt3dhost.ShowFailure(msg)` displays `msg` in the on-screen failure banner without opening a Metal device, and if `Run` returns `nt3dhost.ErrDeviceLost` mid-run, releasing GPU state and calling `Run` again opens a new Metal device on the same view. Where Xcode's `iphoneos` SDK is installed, `task ci` also vets `nt3d/host` for `ios/arm64`, builds `examples/canvas` as an iOS `c-archive`, and compiles and links `host/ios/HostApp.swift` against it. Side-by-side native and Safari numbers on an M5 iPad Pro are in `docs/performance/ipad-native.md`.
 

@@ -403,3 +403,5 @@ func showFailure(text string) {
 	}
 	el.Set("textContent", text)
 }
+
+func resourceDir() string { return "." }

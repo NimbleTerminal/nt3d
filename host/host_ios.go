@@ -9,6 +9,7 @@ package nt3dhost
 #cgo LDFLAGS: -framework Foundation -framework QuartzCore
 #include <stdint.h>
 #include <stdlib.h>
+#import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
 
 static void nt3d_ios_layer_set_resize_gravity(uintptr_t layer_ptr) {
@@ -17,6 +18,17 @@ static void nt3d_ios_layer_set_resize_gravity(uintptr_t layer_ptr) {
 	}
 	CALayer *layer = (__bridge CALayer *)(void *)layer_ptr;
 	layer.contentsGravity = kCAGravityResize;
+}
+
+static char *nt3d_ios_copy_resource_dir(void) {
+	@autoreleasepool {
+		NSString *path = [[NSBundle mainBundle] resourcePath];
+		if (path == nil || [path length] == 0) {
+			return NULL;
+		}
+		const char *utf8 = [path UTF8String];
+		return utf8 ? strdup(utf8) : NULL;
+	}
 }
 */
 import "C"
@@ -501,4 +513,16 @@ func (h *Host) show(text string) {
 func showFailure(text string) {
 	log.Print(text)
 	iosBridge.recordFailure(text, false)
+}
+
+func resourceDir() string {
+	cstr := C.nt3d_ios_copy_resource_dir()
+	if cstr == nil {
+		return "."
+	}
+	defer C.free(unsafe.Pointer(cstr))
+	if dir := C.GoString(cstr); dir != "" {
+		return dir
+	}
+	return "."
 }

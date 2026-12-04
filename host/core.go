@@ -114,6 +114,12 @@ func ShowFailure(text string) {
 	showFailure(text)
 }
 
+// ResourceDir returns the directory holding files bundled with the app: the
+// .app bundle's resource directory on iOS/iPadOS (populated by
+// host/ios/build.sh --resources), and "." elsewhere so filepath.Join reads
+// relative to the working directory during desktop development.
+func ResourceDir() string { return resourceDir() }
+
 // begin starts the frame arriving at now over a display, sizing the target
 // to it within the render scale, the pixel budget and the device's largest
 // texture: it reports the time to move by, and whether the target's size

@@ -110,3 +110,9 @@ func ExampleRun() {
 func ExampleShowFailure() {
 	nt3dhost.ShowFailure("missing scene archive")
 }
+
+// ResourceDir points to the app bundle's resource folder on iOS/iPadOS and "."
+// elsewhere, so filepath.Join locates bundled assets without platform branches.
+func ExampleResourceDir() {
+	_ = nt3dhost.ResourceDir()
+}

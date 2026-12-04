@@ -19,3 +19,5 @@ func (h *Host) SetTitle(string) {}
 func (h *Host) show(string) {}
 
 func showFailure(string) {}
+
+func resourceDir() string { return "." }

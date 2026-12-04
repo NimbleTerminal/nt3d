@@ -430,3 +430,193 @@ CODE_SIGN_STYLE = Automatic
 		t.Fatalf("XCUITest failed: %v\n%s", err, out)
 	}
 }
+
+// build.sh bundles --resources before Xcode signs (passing codesign --verify),
+// passes --tags and --goflags to Go, links --link static archives and
+// --framework names, sets --plist-key entries, and exposes the bundled files
+// through ResourceDir() at runtime in the simulator.
+func TestIOSSimulatorBuildResourcesTagsAndLinks(t *testing.T) {
+	required := os.Getenv("NT3D_IOS_SIM_TEST") == "required"
+	unavailable := func(format string, args ...any) {
+		t.Helper()
+		if required {
+			t.Fatalf(format, args...)
+		}
+		t.Skipf(format, args...)
+	}
+
+	udid, err := findIPadSimulator()
+	if err != nil || udid == "" {
+		unavailable("no iPad simulator available (err=%v); set NT3D_IOS_SIM_TEST=required outside sandbox", err)
+	}
+
+	hostDir, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+
+	// Build a tiny C static archive for arm64-apple-ios18.0-simulator to verify --link.
+	sdkBytes, err := exec.Command("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path").Output()
+	if err != nil {
+		t.Fatalf("show-sdk-path: %v", err)
+	}
+	simSDK := strings.TrimSpace(string(sdkBytes))
+	clangBytes, err := exec.Command("xcrun", "--sdk", "iphonesimulator", "--find", "clang").Output()
+	if err != nil {
+		t.Fatalf("find clang: %v", err)
+	}
+	clang := strings.TrimSpace(string(clangBytes))
+
+	cFile := filepath.Join(tmp, "bridge.c")
+	if err := os.WriteFile(cFile, []byte("int nt3d_test_bridge_answer(void) { return 42; }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oFile := filepath.Join(tmp, "bridge.o")
+	if out, err := exec.Command(clang, "-target", "arm64-apple-ios18.0-simulator", "-isysroot", simSDK, "-c", cFile, "-o", oFile).CombinedOutput(); err != nil {
+		t.Fatalf("compiling bridge.c: %v\n%s", err, out)
+	}
+	aFile := filepath.Join(tmp, "libbridge.a")
+	if out, err := exec.Command("xcrun", "ar", "rcs", aFile, oFile).CombinedOutput(); err != nil {
+		t.Fatalf("archiving libbridge.a: %v\n%s", err, out)
+	}
+
+	resDir1 := filepath.Join(tmp, "res1", "pack")
+	resDir2 := filepath.Join(tmp, "res2")
+	for _, d := range []string{resDir1, resDir2} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(resDir1, "manifest.txt"), []byte("hello-bundle-resource"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(resDir2, "second.txt"), []byte("second-dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	appSrc := filepath.Join(tmp, "resapp")
+	if err := os.MkdirAll(appSrc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hostModBytes, err := os.ReadFile(filepath.Join(hostDir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var extraReplaces strings.Builder
+	for _, line := range strings.Split(string(hostModBytes), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "replace ") {
+			extraReplaces.WriteString(line + "\n")
+		}
+	}
+	goMod := "module example.com/resapp\n\ngo 1.26.8\n\nrequire nimbleterminal.dev/nt3d/host v0.0.0\n\nreplace nimbleterminal.dev/nt3d/host => " + hostDir + "\n" + extraReplaces.String()
+	if err := os.WriteFile(filepath.Join(appSrc, "go.mod"), []byte(goMod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if hostSum, err := os.ReadFile(filepath.Join(hostDir, "go.sum")); err == nil {
+		_ = os.WriteFile(filepath.Join(appSrc, "go.sum"), hostSum, 0o600)
+	}
+
+	taggedGo := `//go:build custombridge
+
+package main
+
+/*
+int nt3d_test_bridge_answer(void);
+*/
+import "C"
+
+func bridgeAnswer() int { return int(C.nt3d_test_bridge_answer()) }
+`
+	if err := os.WriteFile(filepath.Join(appSrc, "tagged.go"), []byte(taggedGo), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mainGo := `package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	nt3dhost "nimbleterminal.dev/nt3d/host"
+)
+
+func main() {
+	b1, err := os.ReadFile(filepath.Join(nt3dhost.ResourceDir(), "pack", "manifest.txt"))
+	if err != nil || strings.TrimSpace(string(b1)) != "hello-bundle-resource" {
+		nt3dhost.ShowFailure(fmt.Sprintf("manifest read failed: %q err=%v", string(b1), err))
+		return
+	}
+	b2, err := os.ReadFile(filepath.Join(nt3dhost.ResourceDir(), "second.txt"))
+	if err != nil || strings.TrimSpace(string(b2)) != "second-dir" {
+		nt3dhost.ShowFailure(fmt.Sprintf("second read failed: %q err=%v", string(b2), err))
+		return
+	}
+	if got := bridgeAnswer(); got != 42 {
+		nt3dhost.ShowFailure(fmt.Sprintf("bridgeAnswer = %d, want 42", got))
+		return
+	}
+	_ = os.WriteFile(filepath.Join(os.TempDir(), "verified.txt"), []byte("ok"), 0o600)
+}
+`
+	if err := os.WriteFile(filepath.Join(appSrc, "main.go"), []byte(mainGo), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tidy := exec.Command("go", "mod", "tidy")
+	tidy.Dir = appSrc
+	if out, err := tidy.CombinedOutput(); err != nil {
+		t.Fatalf("go mod tidy: %v\n%s", err, out)
+	}
+
+	appOut := filepath.Join(tmp, "out")
+	bundleID := "dev.nimbleterminal.nt3d.resapp"
+	buildCmd := exec.Command("sh", filepath.Join(hostDir, "ios", "build.sh"),
+		"--pkg", appSrc,
+		"--name", "NT3DResApp",
+		"--bundle-id", bundleID,
+		"--out", appOut,
+		"--tags", "custombridge",
+		"--goflags", "-trimpath",
+		"--resources", filepath.Join(tmp, "res1"),
+		"--resources", resDir2,
+		"--link", aFile,
+		"--framework", "AVFoundation",
+		"--plist-key", "NSCameraUsageDescription=Camera usage test",
+		"iphonesimulator",
+	)
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("build.sh failed: %v\n%s", err, out)
+	}
+
+	appBundle := filepath.Join(appOut, "NT3DResApp.app")
+	if out, err := exec.Command("codesign", "--verify", "--deep", "--strict", appBundle).CombinedOutput(); err != nil {
+		t.Fatalf("codesign verification failed on bundled resources: %v\n%s", err, out)
+	}
+
+	if out, err := exec.Command("xcrun", "simctl", "bootstatus", udid, "-b").CombinedOutput(); err != nil {
+		t.Fatalf("bootstatus: %v\n%s", err, out)
+	}
+	if out, err := exec.Command("xcrun", "simctl", "install", udid, appBundle).CombinedOutput(); err != nil {
+		t.Fatalf("simctl install: %v\n%s", err, out)
+	}
+	defer func() {
+		_ = exec.Command("xcrun", "simctl", "uninstall", udid, bundleID).Run()
+	}()
+
+	launch := exec.Command("xcrun", "simctl", "launch", "--console-pty", "--terminate-running-process", udid, bundleID)
+	launch.Env = append(os.Environ(), "SIMCTL_CHILD_NT3D_IOS_EXIT_ON_STOP=1")
+	if out, err := launch.CombinedOutput(); err != nil {
+		t.Fatalf("simctl launch failed: %v\n%s", err, out)
+	}
+
+	containerBytes, err := exec.Command("xcrun", "simctl", "get_app_container", udid, bundleID, "data").Output()
+	if err != nil {
+		t.Fatalf("get_app_container: %v", err)
+	}
+	verifiedPath := filepath.Join(strings.TrimSpace(string(containerBytes)), "tmp", "verified.txt")
+	got, err := os.ReadFile(verifiedPath)
+	if err != nil || string(got) != "ok" {
+		t.Fatalf("verified.txt = %q (err=%v), want ok", string(got), err)
+	}
+}

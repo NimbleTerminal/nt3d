@@ -4,6 +4,32 @@
 # calls nimbleterminal.dev/nt3d/host.Run and build its .app bundle.
 set -eu
 
+usage() {
+    cat >&2 <<EOF
+usage: $0 [options] [iphonesimulator|iphoneos|device]
+
+options:
+  --pkg DIR             Go main package directory (default: .)
+  --name NAME           Bundle/executable name (default: NT3D<Pkg>)
+  --title TITLE         CFBundleDisplayName / CFBundleName
+  --bundle-id ID        CFBundleIdentifier
+  --out DIR             Output directory (default: bin/ios/<pkg>/<sdk>)
+  --signing FILE        Signing xcconfig file (auto-discovered on device builds)
+  --tags LIST           Go build tags (repeatable; comma-joined)
+  --goflags FLAGS       Extra flags passed to go build in prepare.sh (repeatable)
+  --resources DIR       Directory whose contents are copied into the .app before signing (repeatable)
+  --plist-key KEY=VAL   Set or override an Info.plist key (repeatable; true/false become booleans)
+  --link FILE           Extra static library (.a) to link into the app (repeatable)
+  --framework NAME      Extra Apple framework to link (repeatable)
+  --xcconfig FILE       Extra xcconfig included after App.xcconfig and Signing.local.xcconfig (repeatable)
+EOF
+    exit 2
+}
+
+sh_quote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 tmpl=$(cd "$(dirname "$0")" && pwd)
 pkg=.
 name=
@@ -12,20 +38,106 @@ bundle_id=
 out=
 signing_file=
 sdk=iphonesimulator
+go_tags=
+go_flags=
+copy_lines=
+extra_ldflags=
+extra_xcconfigs=
+
+plist_tmp=$(mktemp "${TMPDIR:-/tmp}/nt3d-plist.XXXXXX")
+trap 'rm -f "$plist_tmp"' EXIT
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --pkg)       pkg=$2; shift 2 ;;
-        --name)      name=$2; shift 2 ;;
-        --title)     title=$2; shift 2 ;;
-        --bundle-id) bundle_id=$2; shift 2 ;;
-        --out)       out=$2; shift 2 ;;
-        --signing)   signing_file=$2; shift 2 ;;
-        iphonesimulator|iphoneos|device) sdk=$1; shift ;;
-        *) echo "usage: $0 [--pkg DIR] [--name NAME] [--title TITLE] [--bundle-id ID] [--out DIR] [--signing FILE] [iphonesimulator|iphoneos|device]" >&2; exit 2 ;;
+        --pkg)
+            [ $# -ge 2 ] || usage
+            pkg=$2; shift 2 ;;
+        --name)
+            [ $# -ge 2 ] || usage
+            name=$2; shift 2 ;;
+        --title)
+            [ $# -ge 2 ] || usage
+            title=$2; shift 2 ;;
+        --bundle-id)
+            [ $# -ge 2 ] || usage
+            bundle_id=$2; shift 2 ;;
+        --out)
+            [ $# -ge 2 ] || usage
+            out=$2; shift 2 ;;
+        --signing)
+            [ $# -ge 2 ] || usage
+            signing_file=$2; shift 2 ;;
+        --tags)
+            [ $# -ge 2 ] || usage
+            if [ -n "$go_tags" ]; then
+                go_tags="$go_tags,$2"
+            else
+                go_tags=$2
+            fi
+            shift 2 ;;
+        --goflags)
+            [ $# -ge 2 ] || usage
+            if [ -n "$go_flags" ]; then
+                go_flags="$go_flags $2"
+            else
+                go_flags=$2
+            fi
+            shift 2 ;;
+        --resources)
+            [ $# -ge 2 ] || usage
+            if [ ! -d "$2" ]; then
+                echo "build.sh: resource directory does not exist: $2" >&2
+                exit 2
+            fi
+            res_abs=$(cd "$2" && pwd)
+            copy_lines="${copy_lines}cp -R $(sh_quote "$res_abs")/. \"\$dest/\"
+"
+            shift 2 ;;
+        --plist-key)
+            [ $# -ge 2 ] || usage
+            case "$2" in
+                ?*=*) printf '%s\0' "$2" >> "$plist_tmp" ;;
+                *) echo "build.sh: --plist-key expects KEY=VALUE, got: $2" >&2; exit 2 ;;
+            esac
+            shift 2 ;;
+        --link)
+            [ $# -ge 2 ] || usage
+            if [ ! -f "$2" ]; then
+                echo "build.sh: static library does not exist: $2" >&2
+                exit 2
+            fi
+            link_abs=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+            extra_ldflags="$extra_ldflags \"$link_abs\""
+            shift 2 ;;
+        --framework)
+            [ $# -ge 2 ] || usage
+            if [ -z "$2" ]; then
+                echo "build.sh: --framework requires a framework name" >&2
+                exit 2
+            fi
+            extra_ldflags="$extra_ldflags -framework $2"
+            shift 2 ;;
+        --xcconfig)
+            [ $# -ge 2 ] || usage
+            if [ ! -f "$2" ]; then
+                echo "build.sh: xcconfig file does not exist: $2" >&2
+                exit 2
+            fi
+            xc_abs=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+            extra_xcconfigs="${extra_xcconfigs}#include \"$xc_abs\"
+"
+            shift 2 ;;
+        iphonesimulator|iphoneos|device)
+            sdk=$1; shift ;;
+        *)
+            usage ;;
     esac
 done
 
+if [ ! -d "$pkg" ]; then
+    echo "build.sh: Go package directory does not exist: $pkg" >&2
+    exit 2
+fi
 pkg_dir=$(cd "$pkg" && pwd)
 base=$(basename "$pkg_dir")
 if [ -z "$name" ]; then
@@ -40,7 +152,13 @@ lower=$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]' | tr -cd '[:alnum:]')
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
-if [ -z "$signing_file" ]; then
+if [ -n "$signing_file" ]; then
+    if [ ! -f "$signing_file" ]; then
+        echo "build.sh: signing file does not exist: $signing_file" >&2
+        exit 2
+    fi
+    signing_file=$(cd "$(dirname "$signing_file")" && pwd)/$(basename "$signing_file")
+elif [ "$sdk" = "device" ]; then
     for candidate in \
         "$pkg_dir/Signing.local.xcconfig" \
         "$pkg_dir/ios/Signing.local.xcconfig" \
@@ -51,15 +169,57 @@ if [ -z "$signing_file" ]; then
             break
         fi
     done
+    if [ -z "$signing_file" ]; then
+        cat >&2 <<EOF
+build.sh: device build requires code signing, and no Signing.local.xcconfig was found.
+Create Signing.local.xcconfig (setting DEVELOPMENT_TEAM = <TEAM_ID>) in one of:
+  - $pkg_dir/Signing.local.xcconfig
+  - $pkg_dir/ios/Signing.local.xcconfig
+  - $tmpl/Signing.local.xcconfig
+  - $(pwd)/Signing.local.xcconfig
+or pass --signing FILE.
+EOF
+        exit 2
+    fi
 fi
 
 proj_dir="$out/project"
 mkdir -p "$proj_dir/$name.xcodeproj"
 cp "$tmpl/HostApp.swift" "$proj_dir/HostApp.swift"
 cp "$tmpl/HostBridge.h" "$proj_dir/HostBridge.h"
-sed "s|{{TITLE}}|$title|g" "$tmpl/Info.plist.tmpl" > "$proj_dir/Info.plist"
 
-if [ -n "$signing_file" ] && [ -f "$signing_file" ]; then
+python3 - "$tmpl/Info.plist.tmpl" "$proj_dir/Info.plist" "$title" "$plist_tmp" <<'PY'
+import plistlib, sys
+from pathlib import Path
+
+tmpl_text = Path(sys.argv[1]).read_text(encoding="utf-8")
+# Replace {{TITLE}} via plistlib after parsing placeholder so arbitrary titles
+# and --plist-key values are XML-escaped safely.
+plist = plistlib.loads(tmpl_text.encode("utf-8"))
+title = sys.argv[3]
+for k in ("CFBundleDisplayName", "CFBundleName"):
+    if plist.get(k) == "{{TITLE}}":
+        plist[k] = title
+
+raw_pairs = Path(sys.argv[4]).read_bytes()
+if raw_pairs:
+    for entry in raw_pairs.split(b"\0"):
+        if not entry:
+            continue
+        k, v = entry.decode("utf-8").split("=", 1)
+        if v == "true":
+            plist[k] = True
+        elif v == "false":
+            plist[k] = False
+        else:
+            plist[k] = v
+
+with Path(sys.argv[2]).open("wb") as f:
+    plistlib.dump(plist, f, sort_keys=False)
+PY
+
+rm -f "$proj_dir/Signing.local.xcconfig"
+if [ -n "$signing_file" ]; then
     cp "$signing_file" "$proj_dir/Signing.local.xcconfig"
 fi
 
@@ -80,16 +240,22 @@ INFOPLIST_FILE = Info.plist
 CODE_SIGN_STYLE = Automatic
 ENABLE_USER_SCRIPT_SANDBOXING = NO
 SWIFT_OBJC_BRIDGING_HEADER = HostBridge.h
-OTHER_LDFLAGS = \$(inherited) "\$(DERIVED_FILE_DIR)/libnt3dapp.a" -framework Metal -framework QuartzCore -framework UIKit -framework Foundation
+OTHER_LDFLAGS = \$(inherited) "\$(DERIVED_FILE_DIR)/libnt3dapp.a" -framework Metal -framework QuartzCore -framework UIKit -framework Foundation$extra_ldflags
 LD_RUNPATH_SEARCH_PATHS = \$(inherited) @executable_path/Frameworks
 #include? "Signing.local.xcconfig"
+$extra_xcconfigs
 EOF
+
+tags_arg=
+if [ -n "$go_tags" ]; then
+    tags_arg="-tags $(sh_quote "$go_tags")"
+fi
 
 cat > "$proj_dir/prepare.sh" <<EOF
 #!/bin/sh
 set -eu
 export PATH="\$PATH:/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin"
-cd "$pkg_dir"
+cd $(sh_quote "$pkg_dir")
 case "\$PLATFORM_NAME" in
     iphonesimulator) triple=arm64-apple-ios\$IPHONEOS_DEPLOYMENT_TARGET-simulator ;;
     iphoneos)        triple=arm64-apple-ios\$IPHONEOS_DEPLOYMENT_TARGET ;;
@@ -97,9 +263,18 @@ case "\$PLATFORM_NAME" in
 esac
 CC="\$(xcrun --sdk "\$PLATFORM_NAME" --find clang) -target \$triple -isysroot \$SDKROOT" \\
     GOOS=ios GOARCH=arm64 CGO_ENABLED=1 \\
-    go build -mod=readonly -buildmode=c-archive -o "\$DERIVED_FILE_DIR/libnt3dapp.a" .
+    go build -mod=readonly -buildmode=c-archive $tags_arg $go_flags -o "\$DERIVED_FILE_DIR/libnt3dapp.a" .
 EOF
 chmod +x "$proj_dir/prepare.sh"
+
+cat > "$proj_dir/copy-resources.sh" <<EOF
+#!/bin/sh
+set -eu
+dest="\$TARGET_BUILD_DIR/\$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+mkdir -p "\$dest"
+$copy_lines
+EOF
+chmod +x "$proj_dir/copy-resources.sh"
 
 cat > "$proj_dir/$name.xcodeproj/project.pbxproj" <<EOF
 // !\$*UTF8*\$!
@@ -128,6 +303,7 @@ cat > "$proj_dir/$name.xcodeproj/project.pbxproj" <<EOF
 				001000000000000000000007 /* Info.plist */,
 				001000000000000000000008 /* App.xcconfig */,
 				001000000000000000000009 /* prepare.sh */,
+				00100000000000000000000F /* copy-resources.sh */,
 				001000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -144,6 +320,7 @@ cat > "$proj_dir/$name.xcodeproj/project.pbxproj" <<EOF
 			buildPhases = (
 				00100000000000000000000B /* Build Go archive */,
 				00100000000000000000000C /* Sources */,
+				00100000000000000000000E /* Copy Resources */,
 			);
 			buildRules = ();
 			dependencies = ();
@@ -157,6 +334,7 @@ cat > "$proj_dir/$name.xcodeproj/project.pbxproj" <<EOF
 		001000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>";};
 		001000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>";};
 		001000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "prepare.sh"; sourceTree = "<group>";};
+		00100000000000000000000F = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "copy-resources.sh"; sourceTree = "<group>";};
 		00100000000000000000000A = {isa = PBXFileReference; explicitFileType = wrapper.application; path = "$name.app"; sourceTree = BUILT_PRODUCTS_DIR;};
 		00100000000000000000000B /* Build Go archive */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -178,6 +356,17 @@ cat > "$proj_dir/$name.xcodeproj/project.pbxproj" <<EOF
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		00100000000000000000000D = {isa = PBXBuildFile; fileRef = 001000000000000000000005;};
+		00100000000000000000000E /* Copy Resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			name = "Copy Resources";
+			outputPaths = ();
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "sh \"\$SRCROOT/copy-resources.sh\"\n";
+		};
 		001000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (001000000000000000000012,001000000000000000000013); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
 		001000000000000000000011 = {isa = XCConfigurationList; buildConfigurations = (001000000000000000000014,001000000000000000000015); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
 		001000000000000000000012 = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; }; name = Debug;};
@@ -188,6 +377,11 @@ cat > "$proj_dir/$name.xcodeproj/project.pbxproj" <<EOF
 	rootObject = 001000000000000000000001;
 }
 EOF
+
+if [ "${NT3D_IOS_SKIP_XCODEBUILD:-}" = "1" ]; then
+    echo "$out/$name.app"
+    exit 0
+fi
 
 extra=
 case "$sdk" in

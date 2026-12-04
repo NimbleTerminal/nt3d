@@ -181,3 +181,5 @@ func (h *Host) SetTitle(title string) { h.window.SetTitle(title) }
 func (h *Host) show(text string) { showFailure(text) }
 
 func showFailure(text string) { log.Print(text) }
+
+func resourceDir() string { return "." }
