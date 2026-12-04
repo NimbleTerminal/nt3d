@@ -116,3 +116,25 @@ func ExampleShowFailure() {
 func ExampleResourceDir() {
 	_ = nt3dhost.ResourceDir()
 }
+
+// HostMeter keeps separate running medians of waiting for a drawable,
+// finishing/submitting commands, and presenting.
+func ExampleHostMeter() {
+	var hm nt3dhost.HostMeter
+	for range 60 {
+		hm.Record(1500*time.Microsecond, 400*time.Microsecond, 200*time.Microsecond)
+	}
+	ht := hm.Figures()
+	fmt.Println("acquire", ht.Acquire, "submit", ht.Submit, "present", ht.Present)
+	// Output:
+	// acquire 1.5ms submit 400µs present 200µs
+}
+
+// AvailableMemory reports bytes remaining before iOS's per-process dirty
+// memory limit on a physical device, and 0 in the simulator, a desktop window,
+// or a browser.
+func ExampleAvailableMemory() {
+	if avail := nt3dhost.AvailableMemory(); avail > 0 {
+		_ = avail
+	}
+}

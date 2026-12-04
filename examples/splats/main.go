@@ -72,6 +72,7 @@ type stats struct {
 	CostMs                             float64 // The app's own work a frame: building the frame and encoding it.
 	FrameMs                            float64 // Of CostMs, Scene.Frame.
 	EncodeMs                           float64 // Of CostMs, GPUSession.Encode.
+	AcquireMs, SubmitMs, PresentMs     float64 // Median CPU durations in the host around App.Frame.
 	HeapMB                             float64
 	FootprintMB                        float64
 }
@@ -403,6 +404,7 @@ func (a *app) stepMemcheck() error {
 // readout tells the page, or the window's title, what the last frames cost.
 func (a *app) readout(frame nt3d.Frame, size nt3dhost.Size) {
 	ft := a.host.FrameTimes()
+	ht := a.host.HostTimes()
 	drawn, _ := frame.SplatSelection()
 	label := a.world.name
 	if a.world.loaded > 0 {
@@ -419,6 +421,7 @@ func (a *app) readout(frame nt3d.Frame, size nt3dhost.Size) {
 		Loaded: a.world.loaded, Drawn: drawn, Budget: a.budget,
 		Batches: a.world.batches, Triangles: a.world.triangles, Cloud: label,
 		CostMs: ms64(a.cost) / 30, FrameMs: ms64(a.frameCost) / 30, EncodeMs: ms64(a.encodeCost) / 30,
+		AcquireMs: ms64(ht.Acquire), SubmitMs: ms64(ht.Submit), PresentMs: ms64(ht.Present),
 		HeapMB: heapMB(), FootprintMB: physFootprintMB(),
 	}
 	if ft.Median > 0 {

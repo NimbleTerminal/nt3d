@@ -117,11 +117,7 @@ func (h *Host) open() error {
 	if h.adapter, err = h.instance.RequestAdapter(nil); err != nil {
 		return fmt.Errorf("%w: %w", ErrNoAdapter, err)
 	}
-	var desc *wgpu.DeviceDescriptor
-	if !h.opt.DefaultLimits {
-		desc = &wgpu.DeviceDescriptor{RequiredLimits: h.adapter.Limits()}
-	}
-	if h.device, err = h.adapter.RequestDevice(desc); err != nil {
+	if h.device, err = requestHostDevice(h.adapter, h.opt.DefaultLimits); err != nil {
 		return fmt.Errorf("%w: %w", ErrNoDevice, err)
 	}
 	h.limits = h.device.Limits()
@@ -305,6 +301,7 @@ func (h *Host) draw(now time.Duration) error {
 	if h.app.Frame == nil {
 		return nil
 	}
+	tAcquire := time.Now()
 	texture, _, err := h.surface.GetCurrentTexture()
 	if err != nil {
 		return h.gpuError("the canvas gave no texture", err)
@@ -314,6 +311,8 @@ func (h *Host) draw(now time.Duration) error {
 		return h.gpuError("the canvas texture gave no view", err)
 	}
 	defer view.Release()
+	acquireDur := time.Since(tAcquire)
+
 	encoder, err := h.device.CreateCommandEncoder(nil)
 	if err != nil {
 		return h.gpuError("no command encoder", err)
@@ -323,6 +322,7 @@ func (h *Host) draw(now time.Duration) error {
 		encoder.DiscardEncoding()
 		return err
 	}
+	tSubmit := time.Now()
 	commands, err := encoder.Finish()
 	if err != nil {
 		return h.gpuError("the frame's commands were refused", err)
@@ -330,6 +330,9 @@ func (h *Host) draw(now time.Duration) error {
 	if _, err := h.device.Queue().Submit(commands); err != nil {
 		return h.gpuError("the frame was not submitted", err)
 	}
+	submitDur := time.Since(tSubmit)
+	h.markTimersSubmitted()
+	h.hostMeter.Record(acquireDur, submitDur, 0)
 	if h.app.Submitted != nil {
 		h.app.Submitted()
 	}
@@ -355,6 +358,7 @@ func (h *Host) finish() {
 // failure text, if any, stays on the page.
 func (h *Host) close() {
 	h.done = true
+	h.closeTimers()
 	for _, f := range h.funcs {
 		f.Release()
 	}
@@ -405,3 +409,5 @@ func showFailure(text string) {
 }
 
 func resourceDir() string { return "." }
+
+func availableMemory() int64 { return 0 }

@@ -46,6 +46,9 @@ func note(key string, value any) {
 func show(h *nt3dhost.Host, s stats) {
 	line := fmt.Sprintf("%.0f frames/s · median %.1f, p95 %.1f, worst %.1f ms · %d missed slots (%d frames) · %d×%d · %s · %.2f ms in the app (frame %.2f, encode %.2f) · heap %.0f MB",
 		s.FPS, s.MedianMs, s.P95Ms, s.WorstMs, s.MissedSlots, s.Window, s.Width, s.Height, s.Cloud, s.CostMs, s.FrameMs, s.EncodeMs, s.HeapMB)
+	if s.AcquireMs > 0 || s.SubmitMs > 0 || s.PresentMs > 0 {
+		line += fmt.Sprintf(" · host %.2f/%.2f/%.2f ms", s.AcquireMs, s.SubmitMs, s.PresentMs)
+	}
 	if s.FootprintMB > 0 {
 		line += fmt.Sprintf(" · footprint %.0f MB", s.FootprintMB)
 	}

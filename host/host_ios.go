@@ -10,8 +10,13 @@ package nt3dhost
 #include <stdint.h>
 #include <stdlib.h>
 #include <os/log.h>
+#include <os/proc.h>
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
+
+static uint64_t nt3d_ios_available_memory(void) {
+	return (uint64_t)os_proc_available_memory();
+}
 
 static void nt3d_ios_layer_set_resize_gravity(uintptr_t layer_ptr) {
 	if (layer_ptr == 0) {
@@ -65,6 +70,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -386,11 +392,7 @@ func (h *Host) open(layer uintptr, runID uint64) error {
 	}); err != nil {
 		return fmt.Errorf("%w: %w", ErrNoAdapter, err)
 	}
-	var desc *wgpu.DeviceDescriptor
-	if !h.opt.DefaultLimits {
-		desc = &wgpu.DeviceDescriptor{RequiredLimits: h.adapter.Limits()}
-	}
-	if h.device, err = h.adapter.RequestDevice(desc); err != nil {
+	if h.device, err = requestHostDevice(h.adapter, h.opt.DefaultLimits); err != nil {
 		return fmt.Errorf("%w: %w", ErrNoDevice, err)
 	}
 	h.limits = h.device.Limits()
@@ -438,6 +440,7 @@ func (h *Host) draw(now time.Duration, vp Viewport, ins Insets) error {
 	if h.app.Frame == nil {
 		return nil
 	}
+	tAcquire := time.Now()
 	texture, _, err := h.surface.GetCurrentTexture()
 	if err != nil {
 		return h.gpuError("the Metal surface gave no texture", err)
@@ -453,6 +456,8 @@ func (h *Host) draw(now time.Duration, vp Viewport, ins Insets) error {
 		return h.gpuError("the surface texture gave no view", err)
 	}
 	defer view.Release()
+	acquireDur := time.Since(tAcquire)
+
 	encoder, err := h.device.CreateCommandEncoder(nil)
 	if err != nil {
 		return h.gpuError("no command encoder", err)
@@ -462,6 +467,8 @@ func (h *Host) draw(now time.Duration, vp Viewport, ins Insets) error {
 		encoder.DiscardEncoding()
 		return err
 	}
+
+	tSubmit := time.Now()
 	commands, err := encoder.Finish()
 	if err != nil {
 		return h.gpuError("the frame's commands were refused", err)
@@ -471,11 +478,17 @@ func (h *Host) draw(now time.Duration, vp Viewport, ins Insets) error {
 		commands.Release()
 		return h.gpuError("the frame was not submitted", err)
 	}
+	submitDur := time.Since(tSubmit)
 	h.inFlight = append(h.inFlight, iosSubmitted{index: subIndex, cmd: commands})
+	h.markTimersSubmitted()
+
+	tPresent := time.Now()
 	if err := h.surface.Present(texture); err != nil {
 		return h.gpuError("presenting the frame", err)
 	}
+	presentDur := time.Since(tPresent)
 	presented = true
+	h.hostMeter.Record(acquireDur, submitDur, presentDur)
 	if h.app.Submitted != nil {
 		h.app.Submitted()
 	}
@@ -515,6 +528,7 @@ func (h *Host) reclaim(wait bool) {
 func (h *Host) close() {
 	h.done = true
 	h.reclaim(true)
+	h.closeTimers()
 	if h.surface != nil {
 		h.surface.Release()
 		h.surface = nil
@@ -560,4 +574,12 @@ func resourceDir() string {
 		return dir
 	}
 	return "."
+}
+
+func availableMemory() int64 {
+	n := uint64(C.nt3d_ios_available_memory())
+	if n > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(n)
 }

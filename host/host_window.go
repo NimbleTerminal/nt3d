@@ -83,6 +83,7 @@ func Run(app App, opt Options) error {
 	h.window.OnDraw(h.draw)
 
 	err := h.window.Run()
+	h.closeTimers()
 	h.scaler.release()
 	if h.err != nil {
 		return h.err
@@ -115,6 +116,7 @@ func (h *Host) draw(dc *gogpu.Context) {
 	}
 	if h.unreported {
 		h.unreported = false
+		h.markTimersSubmitted()
 		if h.app.Submitted != nil {
 			h.app.Submitted()
 		}
@@ -183,3 +185,5 @@ func (h *Host) show(text string) { showFailure(text) }
 func showFailure(text string) { log.Print(text) }
 
 func resourceDir() string { return "." }
+
+func availableMemory() int64 { return 0 }

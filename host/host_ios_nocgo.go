@@ -21,3 +21,5 @@ func (h *Host) show(string) {}
 func showFailure(string) {}
 
 func resourceDir() string { return "." }
+
+func availableMemory() int64 { return 0 }
