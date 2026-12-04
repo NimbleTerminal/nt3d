@@ -17,3 +17,5 @@ func Run(App, Options) error {
 func (h *Host) SetTitle(string) {}
 
 func (h *Host) show(string) {}
+
+func showFailure(string) {}

@@ -21,6 +21,7 @@ void NT3DHostWheel(double x, double y, double deltaY, double timestampSeconds);
 void NT3DHostKey(uint32_t hidUsage, uint32_t modifiers, int32_t down, int32_t repeat);
 void NT3DHostLifecycle(int32_t hidden, double timestampSeconds);
 int32_t NT3DHostFrame(double timestampSeconds);
+uint64_t NT3DHostFailureSeq(void);
 char *NT3DHostCopyFailure(void);
 
 #ifdef __cplusplus

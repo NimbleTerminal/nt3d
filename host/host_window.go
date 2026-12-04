@@ -178,4 +178,6 @@ func (h *Host) draw(dc *gogpu.Context) {
 func (h *Host) SetTitle(title string) { h.window.SetTitle(title) }
 
 // show puts a failure where the user can read it: a desk has a terminal.
-func (h *Host) show(text string) { log.Print(text) }
+func (h *Host) show(text string) { showFailure(text) }
+
+func showFailure(text string) { log.Print(text) }

@@ -103,3 +103,10 @@ func ExampleRun() {
 		fmt.Println(err) // Also written over the page, where a phone's user can read it.
 	}
 }
+
+// ShowFailure puts a startup error where the user can read it — in the banner
+// on iOS/iPadOS and in a page, and to the standard logger in a window — when a
+// program cannot start before or instead of Run.
+func ExampleShowFailure() {
+	nt3dhost.ShowFailure("missing scene archive")
+}

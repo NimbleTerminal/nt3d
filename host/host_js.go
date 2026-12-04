@@ -384,17 +384,22 @@ func (h *Host) SetTitle(title string) { js.Global().Get("document").Set("title",
 
 // show writes a failure over the page: on a phone nobody can open a
 // console to find out why the canvas is blank.
-func (h *Host) show(text string) {
+func (h *Host) show(text string) { showFailure(text) }
+
+func showFailure(text string) {
 	js.Global().Get("console").Call("error", text)
 	doc := js.Global().Get("document")
 	body := doc.Get("body")
 	if !body.Truthy() {
 		return
 	}
-	el := doc.Call("createElement", "pre")
-	el.Set("id", "nt3dhost-failure")
-	el.Call("setAttribute", "role", "alert")
+	el := doc.Call("getElementById", "nt3dhost-failure")
+	if !el.Truthy() {
+		el = doc.Call("createElement", "pre")
+		el.Set("id", "nt3dhost-failure")
+		el.Call("setAttribute", "role", "alert")
+		el.Get("style").Set("cssText", "position:fixed;z-index:2147483647;left:0;right:0;bottom:0;margin:0;padding:12px max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));background:#7a1212;color:#fff;font:14px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text")
+		body.Call("appendChild", el)
+	}
 	el.Set("textContent", text)
-	el.Get("style").Set("cssText", "position:fixed;z-index:2147483647;left:0;right:0;bottom:0;margin:0;padding:12px max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));background:#7a1212;color:#fff;font:14px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text")
-	body.Call("appendChild", el)
 }

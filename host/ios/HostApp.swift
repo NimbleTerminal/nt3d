@@ -122,10 +122,11 @@ final class HostMetalView: UIView {
 final class HostViewController: UIViewController {
     private let metalView = HostMetalView(frame: .zero)
     private let failureView = UITextView()
+    private var failureHeightConstraint: NSLayoutConstraint?
     private var displayLink: CADisplayLink?
     private var attached = false
-    private var stopped = false
     private var recordedFirstFrame = false
+    private var shownFailureSeq: UInt64 = 0
 
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
 
@@ -141,17 +142,21 @@ final class HostViewController: UIViewController {
         failureView.isSelectable = true
         failureView.isScrollEnabled = true
         failureView.isHidden = true
+        failureView.isAccessibilityElement = true
+        failureView.accessibilityIdentifier = "nt3dhost-failure"
         failureView.backgroundColor = UIColor(red: 0.478, green: 0.071, blue: 0.071, alpha: 0.96)
         failureView.textColor = .white
         failureView.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
         failureView.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         failureView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(failureView)
+        let heightConstraint = failureView.heightAnchor.constraint(equalToConstant: 0)
+        failureHeightConstraint = heightConstraint
         NSLayoutConstraint.activate([
             failureView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             failureView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             failureView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            failureView.heightAnchor.constraint(lessThanOrEqualTo: view.heightAnchor, multiplier: 0.5),
+            heightConstraint,
         ])
 
         NotificationCenter.default.addObserver(
@@ -162,6 +167,52 @@ final class HostViewController: UIViewController {
             self, selector: #selector(sceneWillEnterForeground(_:)),
             name: UIScene.willEnterForegroundNotification, object: nil
         )
+    }
+
+    private func updateFailureBannerLayout() {
+        guard !failureView.isHidden else { return }
+        let safe = view.safeAreaInsets
+        let inset = UIEdgeInsets(
+            top: 12,
+            left: max(12, safe.left),
+            bottom: max(12, safe.bottom),
+            right: max(12, safe.right)
+        )
+        if failureView.textContainerInset != inset {
+            failureView.textContainerInset = inset
+        }
+        let viewW = view.bounds.width
+        let viewH = view.bounds.height
+        guard viewW > 0, viewH > 0 else { return }
+        let needed = failureView.sizeThatFits(CGSize(width: viewW, height: .greatestFiniteMagnitude)).height
+        let target = min(ceil(needed), floor(viewH * 0.5))
+        if let c = failureHeightConstraint, abs(c.constant - target) > 0.5 {
+            c.constant = target
+        }
+    }
+
+    private func pollFailure() {
+        let seq = NT3DHostFailureSeq()
+        guard seq != shownFailureSeq else { return }
+        shownFailureSeq = seq
+        if let ptr = NT3DHostCopyFailure() {
+            let text = String(cString: ptr)
+            free(ptr)
+            failureView.text = text
+            failureView.accessibilityLabel = text
+            failureView.accessibilityValue = text
+            failureView.isHidden = false
+            updateFailureBannerLayout()
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+        } else {
+            failureView.text = nil
+            failureView.accessibilityLabel = nil
+            failureView.accessibilityValue = nil
+            failureView.isHidden = true
+            failureHeightConstraint?.constant = 0
+            view.setNeedsLayout()
+        }
     }
 
     private func reportMetrics() {
@@ -191,18 +242,20 @@ final class HostViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        updateFailureBannerLayout()
         reportMetrics()
     }
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
+        updateFailureBannerLayout()
         if attached {
             reportMetrics()
         }
     }
 
     private func startDisplayLink() {
-        guard displayLink == nil, !stopped else { return }
+        guard displayLink == nil else { return }
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
@@ -210,7 +263,6 @@ final class HostViewController: UIViewController {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        guard !stopped else { return }
         if view.window?.windowScene?.activationState == .background {
             return
         }
@@ -225,17 +277,8 @@ final class HostViewController: UIViewController {
                 let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("first-frame.txt")
                 try? line.write(to: url, atomically: true, encoding: .utf8)
             }
-        } else if rc < 0 {
-            stopped = true
-            displayLink?.invalidate()
-            displayLink = nil
-            if let ptr = NT3DHostCopyFailure() {
-                let text = String(cString: ptr)
-                free(ptr)
-                failureView.text = text
-                failureView.isHidden = false
-            }
         }
+        pollFailure()
     }
 
     @objc private func sceneDidEnterBackground(_ note: Notification) {
@@ -245,9 +288,7 @@ final class HostViewController: UIViewController {
 
     @objc private func sceneWillEnterForeground(_ note: Notification) {
         NT3DHostLifecycle(0, monotonicSeconds(CACurrentMediaTime()))
-        if !stopped {
-            displayLink?.isPaused = false
-        }
+        displayLink?.isPaused = false
     }
 
     deinit {

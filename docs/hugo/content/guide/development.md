@@ -106,7 +106,7 @@ task build-canvas-ios -- device
 python3 host/ios/device.py --app bin/ios/canvas/device/NT3DCanvas.app --console
 ```
 
-Passing flags after `--` (for instance `python3 host/ios/device.py --app bin/ios/splats/device/NT3DSplats.app --console -- -bench -exit`) forwards them into Go's `os.Args` after stripping UIKit's launch defaults. Where Xcode's `iphoneos` SDK is installed, `task ci` also vets `nt3d/host` for `ios/arm64`, builds `examples/canvas` as an iOS `c-archive`, and compiles and links `host/ios/HostApp.swift` against it. Side-by-side native and Safari numbers on an M5 iPad Pro are in `docs/performance/ipad-native.md`.
+Passing flags after `--` (for instance `python3 host/ios/device.py --app bin/ios/splats/device/NT3DSplats.app --console -- -bench -exit`) forwards them into Go's `os.Args` after stripping UIKit's launch defaults. If an app cannot start before `nt3dhost.Run` (such as missing bundled data), calling `nt3dhost.ShowFailure(msg)` displays `msg` in the on-screen failure banner without opening a Metal device, and if `Run` returns `nt3dhost.ErrDeviceLost` mid-run, releasing GPU state and calling `Run` again opens a new Metal device on the same view. Where Xcode's `iphoneos` SDK is installed, `task ci` also vets `nt3d/host` for `ios/arm64`, builds `examples/canvas` as an iOS `c-archive`, and compiles and links `host/ios/HostApp.swift` against it. Side-by-side native and Safari numbers on an M5 iPad Pro are in `docs/performance/ipad-native.md`.
 
 ### Every shader through a browser's compiler
 

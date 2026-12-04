@@ -101,6 +101,19 @@ func (h *Host) Fail(err error) {
 	h.show(err.Error())
 }
 
+// ShowFailure puts text where the user can read it — in the banner at the
+// bottom of the view on iOS/iPadOS and in a page, and to the standard logger
+// in a native window — without needing a running Host. Call it when a program
+// cannot start before or instead of Run, or from inside a running frame; empty
+// text does nothing. To end a running Host with an error, call Host.Fail or
+// return the error from Setup or Frame.
+func ShowFailure(text string) {
+	if text == "" {
+		return
+	}
+	showFailure(text)
+}
+
 // begin starts the frame arriving at now over a display, sizing the target
 // to it within the render scale, the pixel budget and the device's largest
 // texture: it reports the time to move by, and whether the target's size
