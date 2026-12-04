@@ -63,7 +63,7 @@ type stats struct {
 	Frames                             int
 	FPS                                float64 // From the median frame time.
 	MedianMs, P95Ms, WorstMs, PeriodMs float64
-	Missed, Window                     int
+	MissedSlots, Window                int
 	Width, Height                      int
 	PixelsPerCSS, RenderScale          float64
 	Loaded, Drawn, Budget              int
@@ -414,7 +414,7 @@ func (a *app) readout(frame nt3d.Frame, size nt3dhost.Size) {
 	}
 	s := stats{
 		Frames: a.frames, MedianMs: ms64(ft.Median), P95Ms: ms64(ft.P95), WorstMs: ms64(ft.Worst), PeriodMs: ms64(ft.Period),
-		Missed: ft.Missed, Window: ft.Frames,
+		MissedSlots: ft.MissedSlots, Window: ft.Frames,
 		Width: size.Width, Height: size.Height, PixelsPerCSS: size.ScaleX, RenderScale: a.scale,
 		Loaded: a.world.loaded, Drawn: drawn, Budget: a.budget,
 		Batches: a.world.batches, Triangles: a.world.triangles, Cloud: label,

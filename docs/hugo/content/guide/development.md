@@ -72,7 +72,7 @@ task build-splats-web                         # dist/splats: app.wasm and its pa
 task serve-tls CERT=cert.pem KEY=key.pem DIR=dist/splats
 ```
 
-Over the canvas the page shows frames a second, the host's frame times (median, 95th percentile, worst, and frames that missed their slot), the canvas size and render scale, splats loaded and drawn, the WebAssembly memory size, and the time from the page starting to load to its first frame. It posts all of it with the adapter's limits as the canvas page does, and when **Send results** is pressed. The page's address chooses what it draws:
+Over the canvas the page shows frames a second, the host's frame times (median, 95th percentile, worst, and missed display slots), the canvas size and render scale, splats loaded and drawn, the WebAssembly memory size, and the time from the page starting to load to its first frame. It posts all of it with the adapter's limits as the canvas page does, and when **Send results** is pressed. The page's address chooses what it draws:
 
 | Address | Does |
 | --- | --- |

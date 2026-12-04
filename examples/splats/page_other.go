@@ -44,8 +44,8 @@ func note(key string, value any) {
 // show puts the readout in the window's title, and in the log every ten
 // seconds or so.
 func show(h *nt3dhost.Host, s stats) {
-	line := fmt.Sprintf("%.0f frames/s · median %.1f, p95 %.1f, worst %.1f ms · %d of %d missed · %d×%d · %s · %.2f ms in the app (frame %.2f, encode %.2f) · heap %.0f MB",
-		s.FPS, s.MedianMs, s.P95Ms, s.WorstMs, s.Missed, s.Window, s.Width, s.Height, s.Cloud, s.CostMs, s.FrameMs, s.EncodeMs, s.HeapMB)
+	line := fmt.Sprintf("%.0f frames/s · median %.1f, p95 %.1f, worst %.1f ms · %d missed slots (%d frames) · %d×%d · %s · %.2f ms in the app (frame %.2f, encode %.2f) · heap %.0f MB",
+		s.FPS, s.MedianMs, s.P95Ms, s.WorstMs, s.MissedSlots, s.Window, s.Width, s.Height, s.Cloud, s.CostMs, s.FrameMs, s.EncodeMs, s.HeapMB)
 	if s.FootprintMB > 0 {
 		line += fmt.Sprintf(" · footprint %.0f MB", s.FootprintMB)
 	}

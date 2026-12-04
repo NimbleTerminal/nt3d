@@ -97,7 +97,7 @@ In a page the keys still reach the browser, whose shortcuts are the user's. A pa
 
 ## Frame times
 
-`Host.FrameTimes` reports, over the last 240 frames, the median, the 95th percentile and the worst time between frames, the display's period, and how many of its slots went by without a frame. The period is measured, so the figures mean the same at 60 Hz and at 120.
+`Host.FrameTimes` reports, over the last 240 frames, the median, the 95th percentile and the worst time between frames, the display's period, and `MissedSlots` — how many of the display's slots went by without a frame (which can exceed `Frames` when a stall spans many slots). The period is measured, so the figures mean the same at 60 Hz and at 120.
 
 A display that offers fewer frames, as a phone in Low Power Mode or one that has grown warm does, cannot be told from an app that takes two slots every frame: both show as a longer period with nothing missed. Time the app's own work to tell which it is.
 

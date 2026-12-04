@@ -68,9 +68,9 @@ func ExampleMeter() {
 		}
 	}
 	f := meter.Figures()
-	fmt.Println("median", f.Median, "worst", f.Worst, "missed", f.Missed)
+	fmt.Println("median", f.Median, "worst", f.Worst, "missed slots", f.MissedSlots)
 	// Output:
-	// median 16.667ms worst 50ms missed 2
+	// median 16.667ms worst 50ms missed slots 2
 }
 
 // An app is a few functions handed to Run, which calls them in a page and

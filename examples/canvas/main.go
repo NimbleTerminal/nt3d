@@ -80,7 +80,7 @@ func main() {
 				cost = 0
 				ft := host.FrameTimes()
 				note("gc", collections())
-				note("frameTimes", fmt.Sprintf("median %v, p95 %v, worst %v, period %v, missed %d of %d", ft.Median.Round(100*time.Microsecond), ft.P95.Round(100*time.Microsecond), ft.Worst.Round(100*time.Microsecond), ft.Period.Round(100*time.Microsecond), ft.Missed, ft.Frames))
+				note("frameTimes", fmt.Sprintf("median %v, p95 %v, worst %v, period %v, %d missed slots (%d frames)", ft.Median.Round(100*time.Microsecond), ft.P95.Round(100*time.Microsecond), ft.Worst.Round(100*time.Microsecond), ft.Period.Round(100*time.Microsecond), ft.MissedSlots, ft.Frames))
 			}
 			return nil
 		},

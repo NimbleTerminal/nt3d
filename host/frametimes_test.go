@@ -20,22 +20,23 @@ func TestFrameTimesSteady(t *testing.T) {
 		var m Meter
 		record(&m, 200, period)
 		f := m.Figures()
-		if f.Frames != 200 || f.Median != period || f.P95 != period || f.Worst != period || f.Period != period || f.Missed != 0 {
+		if f.Frames != 200 || f.Median != period || f.P95 != period || f.Worst != period || f.Period != period || f.MissedSlots != 0 {
 			t.Fatalf("period %v: got %+v", period, f)
 		}
 	}
 }
 
-// A frame that takes three slots is the worst, and missed two; the median
-// and the period are unmoved by it.
+// A frame that takes three slots is the worst, and missed two; a stall of
+// many periods can miss more display slots than there are frames in the
+// window; the median and the period are unmoved by it.
 func TestFrameTimesCountMissedSlots(t *testing.T) {
 	var m Meter
 	record(&m, 100, 16*ms)
 	m.Record(48 * ms)
 	record(&m, 99, 16*ms)
 	f := m.Figures()
-	if f.Worst != 48*ms || f.Median != 16*ms || f.Period != 16*ms || f.Missed != 2 {
-		t.Fatalf("got %+v, want worst 48ms, median and period 16ms, 2 missed", f)
+	if f.Worst != 48*ms || f.Median != 16*ms || f.Period != 16*ms || f.MissedSlots != 2 {
+		t.Fatalf("got %+v, want worst 48ms, median and period 16ms, 2 missed slots", f)
 	}
 	if f.P95 != 16*ms {
 		t.Fatalf("95th percentile %v, want 16ms: one frame in 200 is late", f.P95)
@@ -49,8 +50,15 @@ func TestFrameTimesCountMissedSlots(t *testing.T) {
 			m.Record(16 * ms)
 		}
 	}
-	if f := m.Figures(); f.P95 != 33*ms || f.Missed != 20 {
-		t.Fatalf("got %+v, want a 95th percentile of 33ms and 20 missed", f)
+	if f := m.Figures(); f.P95 != 33*ms || f.MissedSlots != 20 {
+		t.Fatalf("got %+v, want a 95th percentile of 33ms and 20 missed slots", f)
+	}
+	// A multi-second hitch misses more display slots than the frame count.
+	m.Reset()
+	record(&m, 19, 16*ms)
+	m.Record(800 * ms) // 50 slots -> 49 missed slots across 20 frames.
+	if f := m.Figures(); f.Frames != 20 || f.MissedSlots != 49 {
+		t.Fatalf("got %+v, want 20 frames and 49 missed slots", f)
 	}
 }
 
@@ -60,7 +68,7 @@ func TestFrameTimesJitterIsNotMissing(t *testing.T) {
 	for i := range 200 {
 		m.Record(16*ms + time.Duration(i%5-2)*ms) // 14 to 18 ms.
 	}
-	if f := m.Figures(); f.Missed != 0 {
+	if f := m.Figures(); f.MissedSlots != 0 {
 		t.Fatalf("got %+v, want none missed", f)
 	}
 }
@@ -71,7 +79,7 @@ func TestFrameTimesJitterIsNotMissing(t *testing.T) {
 func TestFrameTimesHalfRateIsItsOwnPeriod(t *testing.T) {
 	var m Meter
 	record(&m, 200, 33*ms)
-	if f := m.Figures(); f.Period != 33*ms || f.Missed != 0 {
+	if f := m.Figures(); f.Period != 33*ms || f.MissedSlots != 0 {
 		t.Fatalf("got %+v, want a period of 33ms and none missed", f)
 	}
 }

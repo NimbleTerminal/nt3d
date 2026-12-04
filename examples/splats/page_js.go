@@ -62,7 +62,7 @@ func show(_ *nt3dhost.Host, s stats) {
 	app.Set("p95Ms", s.P95Ms)
 	app.Set("worstMs", s.WorstMs)
 	app.Set("periodMs", s.PeriodMs)
-	app.Set("missed", s.Missed)
+	app.Set("missedSlots", s.MissedSlots)
 	app.Set("window", s.Window)
 	app.Set("width", s.Width)
 	app.Set("height", s.Height)

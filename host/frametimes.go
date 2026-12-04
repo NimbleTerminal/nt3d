@@ -23,8 +23,10 @@ type FrameTimes struct {
 	// fewer frames, as a phone in Low Power Mode does, cannot be told from
 	// frames that each take two slots.
 	Period time.Duration
-	// Missed is how many of the display's slots went by without a frame.
-	Missed int
+	// MissedSlots is how many of the display's slots went by without a frame;
+	// a multi-period stall misses several slots in one frame, so MissedSlots
+	// can exceed Frames.
+	MissedSlots int
 }
 
 // Meter keeps running frame-time figures. The zero Meter is ready; it
@@ -68,7 +70,7 @@ func (m *Meter) Figures() FrameTimes {
 	for _, t := range s {
 		// A frame that took nearer two periods than one missed a slot.
 		if slots := int((t + f.Period/2) / f.Period); slots > 1 {
-			f.Missed += slots - 1
+			f.MissedSlots += slots - 1
 		}
 	}
 	return f
