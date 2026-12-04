@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	nt3dgesture "nimbleterminal.dev/nt3d/host/gesture"
 )
 
 // ShowFailure ignores empty text and logs non-empty failure messages without
@@ -162,5 +164,152 @@ func TestIOSBridgeMidFrameFailureAndSecondRunRecovery(t *testing.T) {
 	<-done2
 	if framesRun2 != 2 {
 		t.Fatalf("Run #2 drew %d frames, want 2", framesRun2)
+	}
+}
+
+// Backgrounding on iOS cancels active touches, pauses the clock so returning
+// minutes later produces a zero Step rather than a jump, caps long frame steps
+// to MaxStep, and redraws at the new pixel size and insets upon rotation.
+func TestIOSBridgeLifecycleAndRotationRedraw(t *testing.T) {
+	b := newIOSBridge()
+	b.attachLayer(0xCAFE, 1032, 1376, 2, 24, 0, 20, 0)
+
+	var (
+		rec    recorded
+		steps  []time.Duration
+		sizes  []Size
+		insets []Insets
+	)
+	app := rec.app()
+	h := newHost(app, Options{})
+	var touches iosTouchTable
+
+	_ = b.beginRun("Lifecycle")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		hiddenBefore := b.markReady()
+		var local []iosEvent
+		for {
+			var (
+				doFrame bool
+				frameAt time.Duration
+				vp      Viewport
+				ins     Insets
+				ok      bool
+			)
+			local, doFrame, frameAt, vp, ins, ok = b.nextBatch(local[:0], &h.done)
+			if !ok {
+				return
+			}
+			sawHidden := false
+			for i := range local {
+				ev := &local[i]
+				switch ev.kind {
+				case iosEvTouch:
+					if !hiddenBefore {
+						if p, ok := touches.event(ev.rawID, ev.rawKind, ev.phase, ev.primary, ev.x, ev.y, ev.at); ok {
+							h.pointer(p)
+						}
+					}
+				case iosEvHidden:
+					sawHidden = true
+					if !hiddenBefore {
+						hiddenBefore = true
+						touches.reset()
+						h.hidden(ev.at)
+					}
+				case iosEvShown:
+					if hiddenBefore {
+						hiddenBefore = false
+						h.shown()
+					}
+				}
+			}
+			if sawHidden {
+				b.markHiddenDone()
+			}
+			if doFrame {
+				drew := false
+				if !h.done && !hiddenBefore {
+					step, _, err := h.begin(frameAt, vp, ins)
+					if err != nil {
+						h.Fail(err)
+					} else {
+						steps = append(steps, step)
+						sizes = append(sizes, h.Size())
+						insets = append(insets, h.Insets())
+						drew = true
+					}
+				}
+				b.finishFrame(drew)
+			}
+		}
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for !b.isReady() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+
+	// Portrait frames at t = 0 and t = 8ms.
+	if rc := b.tick(0); rc != 1 {
+		t.Fatalf("tick(0) = %d, want 1", rc)
+	}
+	if rc := b.tick(0.008); rc != 1 {
+		t.Fatalf("tick(8ms) = %d, want 1", rc)
+	}
+
+	// Start a drag, then background the app at t = 20ms.
+	b.enqueueInput(iosEvent{kind: iosEvTouch, rawID: 1, rawKind: iosTouchDirect, phase: iosPhaseDown, primary: true, x: 100, y: 100, at: 10 * ms})
+	b.enqueueInput(iosEvent{kind: iosEvTouch, rawID: 1, rawKind: iosTouchDirect, phase: iosPhaseMove, primary: true, x: 180, y: 100, at: 16 * ms})
+	b.lifecycle(true, 0.020) // Blocks until host goroutine cancels drag and marks hiddenDone.
+
+	// Return from background 5 minutes later (t = 300s): first step must be 0,
+	// next 8ms step is 8ms, and a 2s stall is capped at 100ms.
+	b.lifecycle(false, 300.0)
+	if rc := b.tick(300.008); rc != 1 {
+		t.Fatalf("tick after return = %d, want 1", rc)
+	}
+	if rc := b.tick(300.016); rc != 1 {
+		t.Fatalf("second tick after return = %d, want 1", rc)
+	}
+	if rc := b.tick(302.016); rc != 1 {
+		t.Fatalf("stalled tick = %d, want 1", rc)
+	}
+
+	// Rotate to landscape (1376x1032 @ 2x) with widened top/bottom occlusion insets.
+	b.updateLayout(1376, 1032, 2, 24, 0, 26, 0)
+	if rc := b.tick(302.024); rc != 1 {
+		t.Fatalf("rotated tick = %d, want 1", rc)
+	}
+
+	h.Stop()
+	b.mu.Lock()
+	b.cond.Broadcast()
+	b.mu.Unlock()
+	<-done
+	b.endRun()
+
+	wantSteps := []time.Duration{0, 8 * ms, 0, 8 * ms, 100 * ms, 8 * ms}
+	if len(steps) != len(wantSteps) {
+		t.Fatalf("steps = %v, want %v", steps, wantSteps)
+	}
+	for i := range wantSteps {
+		if steps[i] != wantSteps[i] {
+			t.Fatalf("step[%d] = %v, want %v (all=%v)", i, steps[i], wantSteps[i], steps)
+		}
+	}
+	if got := sizes[0]; got.Width != 2064 || got.Height != 2752 {
+		t.Fatalf("portrait size = %+v, want 2064x2752", got)
+	}
+	if got := sizes[len(sizes)-1]; got.Width != 2752 || got.Height != 2064 {
+		t.Fatalf("landscape rotated size = %+v, want 2752x2064", got)
+	}
+	if got := insets[len(insets)-1]; got != (Insets{Top: 24, Bottom: 26}) {
+		t.Fatalf("landscape insets = %+v, want Top=24 Bottom=26", got)
+	}
+	if len(rec.gestures) == 0 || rec.gestures[len(rec.gestures)-1].Type != nt3dgesture.DragEnd || !rec.gestures[len(rec.gestures)-1].Canceled {
+		t.Fatalf("gestures on background = %+v, want trailing canceled DragEnd", rec.gestures)
 	}
 }

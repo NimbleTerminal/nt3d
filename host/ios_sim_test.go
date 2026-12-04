@@ -188,6 +188,56 @@ func main() {
 				return nil
 			},
 		}, nt3dhost.Options{Title: "Second Run"})
+	case "metrics-rotate":
+		var (
+			hiddenCount  int
+			shownCount   int
+			afterReturn  bool
+			returnStepMs = -1.0
+			lastSummary  string
+		)
+		_ = nt3dhost.Run(nt3dhost.App{
+			Event: func(e nt3dhost.Event) {
+				switch e.Type {
+				case nt3dhost.Hidden:
+					hiddenCount++
+				case nt3dhost.Shown:
+					shownCount++
+					afterReturn = true
+				}
+			},
+			Frame: func(f *nt3dhost.Frame) error {
+				pass, err := f.Encoder.BeginRenderPass(&wgpu.RenderPassDescriptor{
+					ColorAttachments: []wgpu.RenderPassColorAttachment{{
+						View:       f.Target,
+						LoadOp:     gputypes.LoadOpClear,
+						StoreOp:    gputypes.StoreOpStore,
+						ClearValue: gputypes.Color{R: 0.05, G: 0.1, B: 0.2, A: 1},
+					}},
+				})
+				if err != nil {
+					return err
+				}
+				if err := pass.End(); err != nil {
+					return err
+				}
+				if afterReturn {
+					afterReturn = false
+					returnStepMs = float64(f.Step.Microseconds()) / 1000.0
+				}
+				orient := "portrait"
+				if f.Size.Width > f.Size.Height {
+					orient = "landscape"
+				}
+				summary := fmt.Sprintf("orient=%s size=%dx%d top=%.0f right=%.0f bottom=%.0f left=%.0f hidden=%d shown=%d returnStepMs=%.1f",
+					orient, f.Size.Width, f.Size.Height, f.Insets.Top, f.Insets.Right, f.Insets.Bottom, f.Insets.Left, hiddenCount, shownCount, returnStepMs)
+				if summary != lastSummary {
+					lastSummary = summary
+					nt3dhost.ShowFailure(summary)
+				}
+				return nil
+			},
+		}, nt3dhost.Options{Title: "Metrics Rotate"})
 	}
 }
 `
@@ -285,6 +335,51 @@ final class BannerUITests: XCTestCase {
         defer { app.terminate() }
 
         _ = assertBanner(in: app, contains: "in-frame banner after second run")
+    }
+
+    func testLandscapeInsetsRotationAndBackgroundReturn() {
+        let device = XCUIDevice.shared
+        device.orientation = .landscapeLeft
+        defer { device.orientation = .portrait }
+
+        let app = XCUIApplication(bundleIdentifier: bundleID)
+        app.launchArguments = ["--", "-mode", "metrics-rotate"]
+        app.launch()
+        defer { app.terminate() }
+
+        let byID = app.descendants(matching: .any)["nt3dhost-failure"]
+        XCTAssertTrue(byID.waitForExistence(timeout: 10))
+
+        // Wait for landscape layout to settle and check occlusion-cleared insets.
+        let landPred = NSPredicate(format: "label CONTAINS %@", "orient=landscape")
+        expectation(for: landPred, evaluatedWith: byID)
+        waitForExpectations(timeout: 10)
+        let landText = byID.label
+        // Extract top= and bottom= from summary and verify status bar + grabber clearance.
+        func number(after prefix: String, in text: String) -> Double {
+            guard let range = text.range(of: prefix) else { return -1 }
+            let rest = text[range.upperBound...]
+            let token = rest.prefix { $0 == "-" || $0 == "." || $0.isNumber }
+            return Double(token) ?? -1
+        }
+        XCTAssertGreaterThanOrEqual(number(after: "top=", in: landText), 20, "landscape top inset did not clear status bar: \(landText)")
+        XCTAssertGreaterThanOrEqual(number(after: "bottom=", in: landText), 18, "landscape bottom inset did not clear grabber/home bar: \(landText)")
+        XCTAssertEqual(number(after: "left=", in: landText), 0, "unobstructed left edge inflated: \(landText)")
+        XCTAssertEqual(number(after: "right=", in: landText), 0, "unobstructed right edge inflated: \(landText)")
+
+        // Rotate to portrait and verify redraw at portrait size.
+        device.orientation = .portrait
+        let portPred = NSPredicate(format: "label CONTAINS %@", "orient=portrait")
+        expectation(for: portPred, evaluatedWith: byID)
+        waitForExpectations(timeout: 10)
+
+        // Background via Home button and reactivate; verify zero return Step.
+        device.press(.home)
+        Thread.sleep(forTimeInterval: 0.5)
+        app.activate()
+        let returnPred = NSPredicate(format: "label CONTAINS %@", "hidden=1 shown=1 returnStepMs=0.0")
+        expectation(for: returnPred, evaluatedWith: byID)
+        waitForExpectations(timeout: 10)
     }
 }
 `

@@ -169,9 +169,67 @@ final class HostViewController: UIViewController {
         )
     }
 
+    private func effectiveInsets() -> UIEdgeInsets {
+        var top = max(0, view.safeAreaInsets.top)
+        var right = max(0, view.safeAreaInsets.right)
+        var bottom = max(0, view.safeAreaInsets.bottom)
+        var left = max(0, view.safeAreaInsets.left)
+
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0 else {
+            return UIEdgeInsets(top: top, left: left, bottom: bottom, right: right)
+        }
+
+        if let window = view.window,
+           let sb = window.windowScene?.statusBarManager,
+           !sb.isStatusBarHidden,
+           sb.statusBarFrame.height > 0 {
+            let space: UICoordinateSpace = window.windowScene?.coordinateSpace ?? window
+            let inView = view.convert(sb.statusBarFrame, from: space)
+            let overlap = inView.maxY - bounds.minY
+            if overlap > top && overlap <= bounds.height * 0.25 {
+                top = overlap
+            }
+        }
+
+        if #available(iOS 26.0, *) {
+            let vSafe = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
+            top = max(top, vSafe.top)
+            right = max(right, vSafe.right)
+            bottom = max(bottom, vSafe.bottom)
+            left = max(left, vSafe.left)
+
+            let topR = ceil(view.effectiveRadius(corner: [.topLeft, .topRight]))
+            let botR = ceil(view.effectiveRadius(corner: [.bottomLeft, .bottomRight]))
+            if topR > top {
+                top = topR
+            }
+            if botR > bottom {
+                bottom = botR
+            }
+        }
+
+        if #available(iOS 27.1, *) {
+            let midY = bounds.midY
+            for region in view.reservedRegions(kind: .occlusion) where region.isActive {
+                let r = region.frame.intersection(bounds)
+                if r.isNull || r.isEmpty {
+                    continue
+                }
+                if r.midY < midY {
+                    top = max(top, r.maxY - bounds.minY)
+                } else {
+                    bottom = max(bottom, bounds.maxY - r.minY)
+                }
+            }
+        }
+
+        return UIEdgeInsets(top: ceil(top), left: ceil(left), bottom: ceil(bottom), right: ceil(right))
+    }
+
     private func updateFailureBannerLayout() {
         guard !failureView.isHidden else { return }
-        let safe = view.safeAreaInsets
+        let safe = effectiveInsets()
         let inset = UIEdgeInsets(
             top: 12,
             left: max(12, safe.left),
@@ -223,7 +281,7 @@ final class HostViewController: UIViewController {
         let h = Double(metalView.bounds.height)
         guard w > 0, h > 0 else { return }
         let ratio = Double(metalView.contentScaleFactor > 0 ? metalView.contentScaleFactor : 1)
-        let ins = view.safeAreaInsets
+        let ins = effectiveInsets()
         if !attached {
             attached = true
             let layerPtr = UInt(bitPattern: Unmanaged.passUnretained(metalView.metalLayer).toOpaque())
@@ -248,6 +306,14 @@ final class HostViewController: UIViewController {
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
+        updateFailureBannerLayout()
+        if attached {
+            reportMetrics()
+        }
+    }
+
+    override func viewLayoutMarginsDidChange() {
+        super.viewLayoutMarginsDidChange()
         updateFailureBannerLayout()
         if attached {
             reportMetrics()
