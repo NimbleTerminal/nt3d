@@ -67,9 +67,9 @@ The device is asked for every limit its adapter offers. On an iPhone that is a 1
 
 ## Gestures
 
-`nimbleterminal.dev/nt3d/host/gesture` recognizes a tap, a long press, a one-finger drag, and a two-finger pinch with its center and scale, from pointer events. It imports nothing of a browser or a window, so anything that delivers pointer events can drive it. The mouse makes the same gestures (a click is a tap, a held click a long press, a wheel step a pinch about the cursor), so an app has one input path on a desk and on a phone.
+`nimbleterminal.dev/nt3d/host/gesture` recognizes one- and multi-finger taps (`Gesture.Fingers`), a long press, a one-finger drag, and a two-finger pinch with its center and scale, from pointer events. It imports nothing of a browser or a window, so anything that delivers pointer events can drive it. The mouse makes the same gestures (a click is a 1-finger tap, a held click a long press, a wheel step a pinch about the cursor), so an app has one input path on a desk and on a phone.
 
-A drag and a pinch each come as a start, steps, and an end. A step carries the movement since the one before, and a pinch step its `Scale` since the one before, so an app multiplies and adds without keeping state. An end is marked `Canceled` when the system took the touch away. Thresholds are in CSS pixels (`Config`): a pointer may move 10 before it drags, and holds 500 ms for a long press.
+A drag and a pinch each come as a start, steps, and an end once a pointer moves past `Config.TapSlop` (10 CSS pixels unless set). Two, three, or more fingers that touch down together and lift within `TapSlop` and `Config.LongPress` (500 ms unless set) report a single `Tap` at their centroid with `Fingers` set to how many touched, regardless of which finger lifts first. A step carries the movement since the one before, and a pinch step its `Scale` since the one before, so an app multiplies and adds without keeping state. An end is marked `Canceled` when the system took the touch away.
 
 The host's `Gesture` adds the target pixel under the position (`PX`, `PY`), at the current render scale, which goes straight into [`GPUSession.RequestPick`](../host-gpu/#gpu-picking).
 
@@ -77,7 +77,7 @@ Three things it decides that an app might otherwise have to:
 
 - After a pinch, the finger still down can drag, but its lift is not a tap.
 - After a long press, the same finger can drag, but its lift is not a tap.
-- A third finger takes no part until one of the first two lifts.
+- During a pinch, a third finger takes no part until one of the first two lifts.
 
 In a page the host stops the browser answering touches for itself: the page does not scroll, zoom or select, and each touch on the canvas is refused where it starts, which is what keeps Safari's magnifier and its back swipe away. The pointer events still arrive. A control laid over the canvas should set `touch-action: manipulation` in CSS, or two quick taps on it zoom the page.
 

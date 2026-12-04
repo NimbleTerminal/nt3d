@@ -67,32 +67,57 @@ func FuzzRecognizer(f *testing.F) {
 				}
 				lastTime = g.Time
 				switch g.Type {
-				case Tap, LongPress:
+				case Tap:
 					if drag || pinch {
 						t.Fatalf("%+v during a drag or pinch", g)
+					}
+					if g.Fingers < 1 || g.Fingers > maxPointers {
+						t.Fatalf("%+v: invalid tap finger count", g)
+					}
+				case LongPress:
+					if drag || pinch {
+						t.Fatalf("%+v during a drag or pinch", g)
+					}
+					if g.Fingers != 1 {
+						t.Fatalf("%+v: long press finger count != 1", g)
 					}
 				case DragStart:
 					if drag || pinch {
 						t.Fatalf("%+v: a drag started during a drag or pinch", g)
+					}
+					if g.Fingers != 1 {
+						t.Fatalf("%+v: drag start finger count != 1", g)
 					}
 					drag = true
 				case Drag, DragEnd:
 					if !drag {
 						t.Fatalf("%+v without a DragStart", g)
 					}
+					if g.Fingers != 1 {
+						t.Fatalf("%+v: drag finger count != 1", g)
+					}
 					drag = g.Type == Drag
 				case PinchStart:
 					if drag || pinch {
 						t.Fatalf("%+v: a pinch started during a drag or pinch", g)
+					}
+					if g.Fingers != 2 {
+						t.Fatalf("%+v: pinch start finger count != 2", g)
 					}
 					pinch = true
 				case Pinch:
 					if !pinch && g.Kind != Mouse {
 						t.Fatalf("%+v without a PinchStart", g)
 					}
+					if g.Fingers != 2 && !(g.Kind == Mouse && g.Fingers == 0) {
+						t.Fatalf("%+v: invalid pinch finger count", g)
+					}
 				case PinchEnd:
 					if !pinch {
 						t.Fatalf("%+v without a PinchStart", g)
+					}
+					if g.Fingers != 2 {
+						t.Fatalf("%+v: pinch end finger count != 2", g)
 					}
 					pinch = false
 				default:
