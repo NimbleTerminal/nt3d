@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"time"
 )
@@ -70,6 +71,18 @@ func singleBatchPlan(n int, scale float64) *plan {
 		}
 		done = true
 		return step{batches: n, scale: scale}, true
+	}}
+}
+
+// singleSplatPlan measures one step of n splats at scale.
+func singleSplatPlan(n int, scale float64) *plan {
+	done := false
+	return &plan{next: func() (step, bool) {
+		if done {
+			return step{}, false
+		}
+		done = true
+		return step{splats: n, scale: scale}, true
 	}}
 }
 
@@ -179,4 +192,84 @@ func (r *run) frame(dt time.Duration) *result {
 		MedianMs: at(0.5), P95Ms: at(0.95), WorstMs: at(1),
 		FrameMs: frameMs, EncodeMs: encodeMs,
 	}
+}
+
+const flightBucketWindow = 30 * time.Second
+
+// flightBucket summarizes one 30-second interval of a timed flight (-duration).
+type flightBucket struct {
+	Window         string  `json:"window"`
+	Frames         int     `json:"frames"`
+	Seconds        float64 `json:"seconds"`
+	FPS            float64 `json:"fps"`
+	MedianMs       float64 `json:"medianMs"`
+	P95Ms          float64 `json:"p95Ms"`
+	WorstMs        float64 `json:"worstMs"`
+	WaitsOver100Ms int     `json:"waitsOver100Ms"`
+	FrameMs        float64 `json:"frameMs"`
+	EncodeMs       float64 `json:"encodeMs"`
+	HeapMB         float64 `json:"heapMB,omitempty"`
+	FootprintMB    float64 `json:"footprintMB,omitempty"`
+	AvailableMB    float64 `json:"availableMB,omitempty"`
+}
+
+type flightRecorder struct {
+	total         time.Duration
+	elapsed       time.Duration
+	bucketIndex   int
+	bucketElapsed time.Duration
+	frames        int
+	waitsOver100  int
+	times         []time.Duration
+	frameWork     time.Duration
+	encodeWork    time.Duration
+	buckets       []flightBucket
+}
+
+func newFlightRecorder(total time.Duration) *flightRecorder {
+	return &flightRecorder{total: total}
+}
+
+func (f *flightRecorder) record(dt, frameDur, encodeDur time.Duration) (*flightBucket, bool) {
+	if dt <= 0 {
+		return nil, false
+	}
+	wasSettled := f.elapsed >= 2*time.Second
+	f.elapsed += dt
+	f.bucketElapsed += dt
+	f.frames++
+	f.frameWork += frameDur
+	f.encodeWork += encodeDur
+	f.times = append(f.times, dt)
+	if wasSettled && dt >= 100*time.Millisecond {
+		f.waitsOver100++
+	}
+	done := f.elapsed >= f.total
+	if f.bucketElapsed < flightBucketWindow && !done {
+		return nil, false
+	}
+	slices.Sort(f.times)
+	at := func(q float64) float64 {
+		return float64(f.times[min(len(f.times)-1, int(q*float64(len(f.times))))].Microseconds()) / 1000
+	}
+	startSec := int((time.Duration(f.bucketIndex) * flightBucketWindow).Seconds())
+	endSec := startSec + int(f.bucketElapsed.Round(time.Second).Seconds())
+	b := flightBucket{
+		Window:         fmt.Sprintf("%d-%ds", startSec, endSec),
+		Frames:         f.frames,
+		Seconds:        f.bucketElapsed.Seconds(),
+		FPS:            float64(f.frames) / f.bucketElapsed.Seconds(),
+		MedianMs:       at(0.5),
+		P95Ms:          at(0.95),
+		WorstMs:        at(1),
+		WaitsOver100Ms: f.waitsOver100,
+		FrameMs:        float64(f.frameWork.Microseconds()) / float64(max(f.frames, 1)) / 1000,
+		EncodeMs:       float64(f.encodeWork.Microseconds()) / float64(max(f.frames, 1)) / 1000,
+	}
+	f.buckets = append(f.buckets, b)
+	f.bucketIndex++
+	f.bucketElapsed, f.frames, f.waitsOver100 = 0, 0, 0
+	f.frameWork, f.encodeWork = 0, 0
+	f.times = f.times[:0]
+	return &f.buckets[len(f.buckets)-1], done
 }

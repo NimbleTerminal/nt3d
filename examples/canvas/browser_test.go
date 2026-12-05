@@ -47,6 +47,42 @@ func chrome() string {
 // It needs a Chrome that offers WebGPU. Without one it is skipped, unless
 // NT3D_BROWSER_TEST=required, which makes that a failure.
 func TestBrowserDrawsAFrameThatIsNotBlank(t *testing.T) {
+	goroot, err := exec.Command("go", "env", "GOROOT").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wasmExec := filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "wasm_exec.js")
+	testBrowserCanvasBuild(t, wasmExec, func(wasmOut string) {
+		build := exec.Command("go", "build", "-o", wasmOut, ".")
+		build.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm", "CGO_ENABLED=0")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("building for the browser: %v\n%s", err, out)
+		}
+	})
+}
+
+// Built with TinyGo (-gc=boehm -no-debug) when tinygo is installed, the same
+// example loads in a headless Chrome and draws a non-blank frame without error.
+func TestBrowserTinyGoDrawsAFrameThatIsNotBlank(t *testing.T) {
+	tinygoBin, err := exec.LookPath("tinygo")
+	if err != nil {
+		t.Skip("tinygo not installed")
+	}
+	tinyRoot, err := exec.Command(tinygoBin, "env", "TINYGOROOT").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wasmExec := filepath.Join(strings.TrimSpace(string(tinyRoot)), "targets", "wasm_exec.js")
+	testBrowserCanvasBuild(t, wasmExec, func(wasmOut string) {
+		build := exec.Command(tinygoBin, "build", "-target", "wasm", "-no-debug", "-gc=boehm", "-o", wasmOut, ".")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("building with tinygo: %v\n%s", err, out)
+		}
+	})
+}
+
+func testBrowserCanvasBuild(t *testing.T, wasmExecPath string, compile func(wasmOut string)) {
+	t.Helper()
 	required := os.Getenv("NT3D_BROWSER_TEST") == "required"
 	unavailable := func(format string, args ...any) {
 		t.Helper()
@@ -60,21 +96,12 @@ func TestBrowserDrawsAFrameThatIsNotBlank(t *testing.T) {
 		unavailable("no Chrome found; set NT3D_CHROME to one")
 	}
 
-	// The page as task build-canvas-web makes it.
 	site := t.TempDir()
-	build := exec.Command("go", "build", "-o", filepath.Join(site, "app.wasm"), ".")
-	build.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm", "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building for the browser: %v\n%s", err, out)
-	}
-	goroot, err := exec.Command("go", "env", "GOROOT").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	compile(filepath.Join(site, "app.wasm"))
 	for from, to := range map[string]string{
 		"web/index.html": "index.html",
 		"web/canvas.js":  "canvas.js",
-		filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "wasm_exec.js"): "wasm_exec.js",
+		wasmExecPath:     "wasm_exec.js",
 	} {
 		data, err := os.ReadFile(from)
 		if err != nil {

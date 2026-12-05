@@ -111,3 +111,26 @@ func TestWorldLoadsTheBundledCloud(t *testing.T) {
 		t.Fatal("a file that is no cloud loaded")
 	}
 }
+
+// Synthetic clouds with spherical harmonics attach deterministic bands 0..deg
+// (16 coefficients per splat at degree 3) and support both full and paletted SH.
+func TestSyntheticSHCloudDegreeThreeAndPalette(t *testing.T) {
+	g := syntheticSH(256, 3)
+	if len(g.GaussianSH) != 256*16 {
+		t.Fatalf("len(GaussianSH) = %d, want %d", len(g.GaussianSH), 256*16)
+	}
+	if err := g.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	w := newWorld()
+	if err := w.setSyntheticSH(256, 3, true); err != nil {
+		t.Fatalf("setSyntheticSH(palette=true): %v", err)
+	}
+	frame, err := w.scene.Frame(w.flight.camera(), 160, 120)
+	if err != nil {
+		t.Fatalf("Frame: %v", err)
+	}
+	if len(frame.Draws) == 0 || frame.Draws[0].Geometry.GaussianSHPalette == nil {
+		t.Fatal("expected paletted GaussianSHPalette on drawn cloud")
+	}
+}

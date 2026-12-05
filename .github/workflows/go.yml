@@ -24,9 +24,14 @@ jobs:
           go-version-file: nt3d/go.mod
           cache-dependency-path: |
             nt3d/go.sum
+            nt3d/host/go.sum
             nt3d/examples/demos/go.sum
             nt3d/examples/gogpu/go.sum
             nt3d/examples/gpuboxes/go.sum
+            nt3d/examples/canvas/go.sum
+            nt3d/examples/splats/go.sum
+            nt3d/examples/shaders/go.sum
+            nt3d/examples/video/go.sum
       - uses: go-task/setup-task@v2
         with:
           version: '3.x'

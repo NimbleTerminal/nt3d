@@ -416,6 +416,9 @@ final class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
 @main
 final class HostAppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        if ProcessInfo.processInfo.environment["NT3D_IOS_KEEP_AWAKE"] == "1" {
+            application.isIdleTimerDisabled = true
+        }
         NT3DHostStart(CommandLine.argc, CommandLine.unsafeArgv)
         return true
     }

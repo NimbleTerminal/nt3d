@@ -110,3 +110,41 @@ func TestRunFrameTimesAreTheStepsOwn(t *testing.T) {
 		t.Fatalf("the next step's worst frame is %v ms: it kept the last step's", done.WorstMs)
 	}
 }
+
+// A timed flight records 30-second buckets, ignores startup pauses in its first
+// two seconds when counting >=100 ms waits, and ends when total duration is met.
+func TestFlightRecorderBucketsEveryThirtySeconds(t *testing.T) {
+	rec := newFlightRecorder(60 * time.Second)
+	// First frame within 2s warmup has a 150ms stall -> must not count as post-warmup wait.
+	if b, done := rec.record(150*time.Millisecond, time.Millisecond, time.Millisecond); b != nil || done {
+		t.Fatalf("early bucket/done: %+v, %v", b, done)
+	}
+	var buckets []flightBucket
+	for {
+		b, done := rec.record(25*time.Millisecond, 0.2*1e6, 0.8*1e6)
+		if b != nil {
+			buckets = append(buckets, *b)
+		}
+		if done {
+			break
+		}
+		// Inject one 120ms wait at ~35s (after warmup).
+		if len(buckets) == 1 && rec.bucketElapsed > 5*time.Second && rec.bucketElapsed < 5*time.Second+30*time.Millisecond {
+			if b2, d2 := rec.record(120*time.Millisecond, time.Millisecond, time.Millisecond); b2 != nil {
+				buckets = append(buckets, *b2)
+				if d2 {
+					break
+				}
+			}
+		}
+	}
+	if len(buckets) != 2 {
+		t.Fatalf("got %d buckets, want 2: %+v", len(buckets), buckets)
+	}
+	if buckets[0].Window != "0-30s" || buckets[0].WaitsOver100Ms != 0 {
+		t.Fatalf("bucket 0 = %+v, want 0-30s with 0 post-warmup waits", buckets[0])
+	}
+	if buckets[1].Window != "30-60s" || buckets[1].WaitsOver100Ms != 1 {
+		t.Fatalf("bucket 1 = %+v, want 30-60s with 1 wait >=100ms", buckets[1])
+	}
+}

@@ -120,10 +120,14 @@ move to Done with their commit; git history has the details.
 ## Housekeeping
 
 - [ ] **The host (`nt3d/host`): what is left.** What
-  `examples/splats` has not yet measured on a phone (five full minutes of
-  flight, Low Power Mode, a captured cloud; what was measured is indexed
-  in `docs/performance/phone.md`); a TinyGo build in `task ci`; and its
-  first tag, `host/v0.1.0`.
+  `examples/splats` has not yet measured on a phone: five full minutes of
+  flight, Low Power Mode, and a cloud with spherical harmonics (what was
+  measured is indexed in `docs/performance/phone.md`). The app now has
+  what each needs: `-duration 5m` (`?duration=300`) reports every half
+  minute, `-sh 3 -palette` makes a synthetic cloud with harmonics, and
+  `device.py --device iPhone --env NT3D_IOS_KEEP_AWAKE=1` runs it natively
+  without the screen locking. Then its first tag, `host/v0.1.0`, once
+  `host/go.mod` no longer replaces `gogpu/wgpu`.
 - [ ] **Waits of 100 to 190 ms between frames in a page** were recorded on
   an iPhone, an iPad and in desktop Chrome with `examples/canvas`, and are
   still unexplained, but narrower: not Go's garbage collector (measured on
@@ -162,6 +166,10 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **A TinyGo build in `task ci`**: `task check-tinygo`, guarded on
+  `command -v tinygo` as `check-ios` is on Xcode, builds `examples/canvas`
+  and `examples/splats` with TinyGo, and the canvas browser test draws the
+  TinyGo build in a headless Chrome.
 - **Keep `Clusters` when a `GaussianCloud` holds patches**: `GaussianCloud`
   retains the base cloud's `Clusters` and clusters each non-empty patch once
   in `Insert`, appending new patches onto tail buffers without copying the

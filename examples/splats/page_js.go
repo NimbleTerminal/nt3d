@@ -38,9 +38,12 @@ func readParams() params {
 		batches = defaultBatches
 	}
 	return params{
-		splat: text("splat"), up: text("up"), n: int(min(number("n"), 1e8)), scale: min(number("scale"), 1), budget: int(min(number("budget"), 1e9)),
+		splat: text("splat"), up: text("up"), n: int(min(number("n"), 1e8)),
+		sh: int(min(number("sh"), 3)), palette: q.Call("has", "palette").Bool(),
+		scale: min(number("scale"), 1), budget: int(min(number("budget"), 1e9)),
 		batches: batches, city: q.Call("has", "city").Bool(), bgload: q.Call("has", "bgload").Bool(), memcheck: q.Call("has", "memcheck").Bool(),
 		bench: q.Call("has", "bench").Bool(), grow: q.Call("has", "grow").Bool(),
+		duration: time.Duration(min(number("duration"), 3600) * float64(time.Second)),
 	}
 }
 

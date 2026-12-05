@@ -15,6 +15,7 @@ import (
 	nt3dmesh "nimbleterminal.dev/nt3d/mesh"
 	_ "nimbleterminal.dev/nt3d/mesh/sog" // SOG clouds.
 	_ "nimbleterminal.dev/nt3d/mesh/spz" // SPZ clouds.
+	nt3dsh "nimbleterminal.dev/nt3d/sh"
 )
 
 // ring is the bundled cloud, drawn when nothing else is asked for.
@@ -105,17 +106,67 @@ func newWorld() *world {
 	return w
 }
 
+// syntheticSH builds synthetic(n) and, when shDegree is in 1..3, attaches
+// deterministic spherical harmonics of that degree (4, 9, or 16 RGB
+// coefficients per splat).
+func syntheticSH(n, shDegree int) nt3d.Geometry {
+	g := synthetic(n)
+	if shDegree < 1 {
+		return g
+	}
+	shDegree = min(shDegree, nt3dsh.MaxDegree)
+	stride := nt3dsh.Count(shDegree)
+	g.GaussianSH = make([]nt3dsh.RGB, len(g.Points)*stride)
+	rng := rand.New(rand.NewPCG(271828, 314159))
+	for i, p := range g.Points {
+		base := i * stride
+		g.GaussianSH[base] = nt3dsh.RGB{
+			float32(nt3d.SHDCFromColor(float64(p.Color.R) / 255)),
+			float32(nt3d.SHDCFromColor(float64(p.Color.G) / 255)),
+			float32(nt3d.SHDCFromColor(float64(p.Color.B) / 255)),
+		}
+		for c := 1; c < stride; c++ {
+			amp := float32(0.08 / float64(1+c/4))
+			g.GaussianSH[base+c] = nt3dsh.RGB{
+				float32(rng.Float64()*2-1) * amp,
+				float32(rng.Float64()*2-1) * amp,
+				float32(rng.Float64()*2-1) * amp,
+			}
+		}
+	}
+	return g
+}
+
 // setSynthetic replaces the cloud with a synthetic one of n splats.
 func (w *world) setSynthetic(n int) error {
+	return w.setSyntheticSH(n, 0, false)
+}
+
+// setSyntheticSH replaces the cloud with a synthetic one of n splats and
+// optional spherical harmonics of shDegree (1..3), optionally quantized into a
+// shared SH palette.
+func (w *world) setSyntheticSH(n, shDegree int, palette bool) error {
 	if n < 1 {
 		return fmt.Errorf("a cloud of %d splats", n)
 	}
 	began := time.Now()
-	m, err := nt3dmesh.GaussianModel("synthetic", synthetic(n), nil)
+	var o *nt3dmesh.Options
+	if shDegree > 0 && palette {
+		o = &nt3dmesh.Options{SHPalette: nt3dmesh.SHPaletteBuild}
+	}
+	label := "synthetic"
+	if shDegree > 0 {
+		if palette {
+			label = fmt.Sprintf("synthetic-sh%d-palette", min(shDegree, nt3dsh.MaxDegree))
+		} else {
+			label = fmt.Sprintf("synthetic-sh%d", min(shDegree, nt3dsh.MaxDegree))
+		}
+	}
+	m, err := nt3dmesh.GaussianModel(nt3dmesh.Format(label), syntheticSH(n, shDegree), o)
 	if err != nil {
 		return err
 	}
-	return w.set(m, "synthetic", began)
+	return w.set(m, label, began)
 }
 
 // setFile replaces the cloud with the one a file holds: a Gaussian PLY, a

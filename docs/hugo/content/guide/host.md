@@ -130,4 +130,4 @@ Natively the host runs on the GoGPU window library, for development. A render sc
 
 ## Size
 
-Built for the browser with Go 1.26.8, `examples/canvas` is 6.9 MB, 1.4 MB compressed with Brotli. [TinyGo](https://tinygo.org) builds the same source, with `-gc=boehm -no-debug`, to 2.1 MB, in a quarter of the memory; `task build-canvas-tinygo` does it. That build is not yet part of `task ci`, and has been run only with this small scene.
+Built for the browser with Go 1.26.8, `examples/canvas` is 6.9 MB, 1.4 MB compressed with Brotli. [TinyGo](https://tinygo.org) builds the same source, with `-gc=boehm -no-debug`, to 2.1 MB, in a quarter of the memory; `task build-canvas-tinygo` does it. Where `tinygo` is installed, `task ci` builds `examples/canvas` and `examples/splats` with it and draws the canvas build in a headless Chrome; it has not yet been run on a phone for minutes, or with a large file.

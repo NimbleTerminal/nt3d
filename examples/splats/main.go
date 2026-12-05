@@ -40,19 +40,22 @@ import (
 
 // params are what a run is asked for, in a page's address or as flags.
 type params struct {
-	splat    string  // A cloud file: a URL in a page, a path in a window.
-	up       string  // "y" when that file's up axis is Y.
-	n        int     // A synthetic cloud of this many splats instead.
-	scale    float64 // The render scale; zero means 1.
-	budget   int     // The most splats to draw; zero means all.
-	batches  int     // Distinct textured mesh batches instead of splats.
-	city     bool    // 4,081-node normal-mapped + textured city scene with background sky.
-	bgload   bool    // Stream mesh batches on a background goroutine while drawing.
-	memcheck bool    // Measure memory before, during, and after 2M splats.
-	bench    bool    // Measure every size at every render scale.
-	grow     bool    // Add splats until the device gives up.
-	exit     bool    // Stop the host when bench or memcheck finishes.
-	frames   int     // Exit after this many frames; zero runs until closed.
+	splat    string        // A cloud file: a URL in a page, a path in a window.
+	up       string        // "y" when that file's up axis is Y.
+	n        int           // A synthetic cloud of this many splats instead.
+	sh       int           // Spherical-harmonic degree 1..3 for synthetic clouds.
+	palette  bool          // Build a shared SH palette for synthetic -sh clouds.
+	scale    float64       // The render scale; zero means 1.
+	budget   int           // The most splats to draw; zero means all.
+	batches  int           // Distinct textured mesh batches instead of splats.
+	city     bool          // 4,081-node normal-mapped + textured city scene with background sky.
+	bgload   bool          // Stream mesh batches on a background goroutine while drawing.
+	memcheck bool          // Measure memory before, during, and after 2M splats.
+	bench    bool          // Measure every size at every render scale.
+	grow     bool          // Add splats until the device gives up.
+	exit     bool          // Stop the host when bench, memcheck, or duration finishes.
+	frames   int           // Exit after this many frames; zero runs until closed.
+	duration time.Duration // Fly for this wall-clock duration and log 30s buckets.
 }
 
 // budgets are the splat budgets the panel offers; zero draws every splat.
@@ -83,6 +86,7 @@ type memSample struct {
 	HeapAllocMB float64 `json:"heapAllocMB"`
 	HeapSysMB   float64 `json:"heapSysMB"`
 	FootprintMB float64 `json:"footprintMB"`
+	AvailableMB float64 `json:"availableMB,omitempty"`
 }
 
 type app struct {
@@ -110,6 +114,7 @@ type app struct {
 	bgCursor    int
 
 	run        *run
+	flightRec  *flightRecorder
 	results    []result
 	memSamples []memSample
 }
@@ -118,6 +123,9 @@ func main() {
 	a := &app{p: readParams(), world: newWorld(), scale: 1}
 	if a.p.scale > 0 {
 		a.scale = a.p.scale
+	}
+	if a.p.duration > 0 {
+		a.flightRec = newFlightRecorder(a.p.duration)
 	}
 	if a.p.bgload && a.p.batches == 0 && a.p.n == 0 && a.p.splat == "" {
 		a.p.batches = defaultBatches
@@ -134,7 +142,13 @@ func main() {
 		Frame:   a.draw,
 		Gesture: a.gesture,
 		Event: func(e nt3dhost.Event) {
-			if e.Type == nt3dhost.Shown {
+			switch e.Type {
+			case nt3dhost.Resized:
+				note("surface", fmt.Sprintf("%dx%d, %.2f pixels a css pixel, insets %.0f %.0f %.0f %.0f, avail %.0f MB",
+					e.Size.Width, e.Size.Height, e.Size.ScaleX,
+					e.Insets.Top, e.Insets.Right, e.Insets.Bottom, e.Insets.Left,
+					float64(nt3dhost.AvailableMemory())/(1<<20)))
+			case nt3dhost.Shown:
 				a.last = 0 // The time away is no frame time.
 			}
 		},
@@ -188,6 +202,10 @@ func (a *app) load() error {
 		a.scale = s.scale
 		return a.synthetic(s.splats)
 	case a.p.n > 0:
+		if a.p.exit && a.p.duration == 0 && a.p.frames == 0 {
+			a.run = newRun(singleSplatPlan(a.p.n, a.scale))
+			a.run.begin()
+		}
 		return a.synthetic(a.p.n)
 	case a.p.splat != "":
 		status("Fetching " + a.p.splat + "…")
@@ -201,9 +219,19 @@ func (a *app) load() error {
 		status(fmt.Sprintf("Decoding %.1f MB…", float64(len(data))/(1<<20)))
 		err = a.world.setFile(a.p.splat, data, a.p.up)
 		note("cloudMadeMs", a.world.madeMs)
+		if err == nil && a.p.exit && a.p.duration == 0 && a.p.frames == 0 {
+			a.run = newRun(singleSplatPlan(a.world.loaded, a.scale))
+			a.run.begin()
+		}
 		return err
 	}
-	return a.world.setFile("ring.sog", ring, "")
+	err := a.world.setFile("ring.sog", ring, "")
+	note("cloudMadeMs", a.world.madeMs)
+	if err == nil && a.p.exit && a.p.duration == 0 && a.p.frames == 0 {
+		a.run = newRun(singleSplatPlan(a.world.loaded, a.scale))
+		a.run.begin()
+	}
+	return err
 }
 
 // synthetic replaces the cloud with a synthetic one, saying so first: on a
@@ -211,7 +239,7 @@ func (a *app) load() error {
 // page does.
 func (a *app) synthetic(n int) error {
 	status(fmt.Sprintf("Making a cloud of %d splats…", n))
-	err := a.world.setSynthetic(n)
+	err := a.world.setSyntheticSH(n, a.p.sh, a.p.palette)
 	note("cloudMadeMs", a.world.madeMs)
 	a.drawn = false // The frame held for picking was of the old cloud.
 	a.frame = nt3d.Frame{}
@@ -331,6 +359,25 @@ func (a *app) draw(f *nt3dhost.Frame) error {
 		dt = f.Time - a.last
 	}
 	a.last = f.Time
+	if a.flightRec != nil {
+		if b, done := a.flightRec.record(dt, frameDur, encodeDur); b != nil {
+			b.HeapMB = heapMB()
+			b.FootprintMB = physFootprintMB()
+			b.AvailableMB = float64(nt3dhost.AvailableMemory()) / (1 << 20)
+			if text, err := json.Marshal(b); err == nil {
+				note("flightBucket", string(text))
+			}
+			if done {
+				if text, err := json.Marshal(a.flightRec.buckets); err == nil {
+					note("flightSummary", string(text))
+				}
+				a.flightRec = nil
+				if a.p.exit {
+					a.host.Stop()
+				}
+			}
+		}
+	}
 	if a.run != nil {
 		a.run.recordWork(frameDur, encodeDur)
 		if res := a.run.frame(dt); res != nil {
@@ -353,6 +400,7 @@ func (a *app) sampleMem(stage string) {
 		HeapAllocMB: float64(mem.HeapAlloc) / (1 << 20),
 		HeapSysMB:   float64(mem.HeapSys) / (1 << 20),
 		FootprintMB: physFootprintMB(),
+		AvailableMB: float64(nt3dhost.AvailableMemory()) / (1 << 20),
 	}
 	a.memSamples = append(a.memSamples, s)
 	if text, err := json.Marshal(s); err == nil {

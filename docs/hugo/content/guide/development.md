@@ -59,7 +59,7 @@ The page also records what the browser does of its own accord with touches (page
 | `?cold&trace` | also asks for each pipeline a second time, asynchronously, and records when it is ready; Chrome readies them one by one, Safari all at once, later |
 | `?bare` | leaves touches to the browser, to see what it does with them |
 
-`task build-canvas-tinygo` builds the same with TinyGo and its Boehm collector into `dist/canvas-tiny`, a binary well under half the size; it needs `tinygo` installed and is not part of `task ci`. Serve it with `task serve-tls DIR=dist/canvas-tiny`.
+`task build-canvas-tinygo` builds the same with TinyGo and its Boehm collector into `dist/canvas-tiny`, a binary well under half the size; it needs `tinygo` installed. Serve it with `task serve-tls DIR=dist/canvas-tiny`. Where `tinygo` is installed, `task ci` builds `examples/canvas` and `examples/splats` with it (`task check-tinygo`), and the canvas browser test also loads the TinyGo build in a headless Chrome; both are skipped where there is no `tinygo`, as `check-ios` is without Xcode.
 
 What the first runs on an iPhone and an iPad found is in `docs/performance/phone-canvas.md`.
 
@@ -84,10 +84,12 @@ Over the canvas the page shows frames a second, the host's frame times (median, 
 | `?batches` (`-batches 450`) | draws 450 unshared textured mesh batches (630,000 triangles), splitting CPU cost between `Scene.Frame` and `GPUSession.Encode`; combine with `-bgload` to stream new batches on a background goroutine, or `-memcheck` to measure footprint before, during, and after 2 million splats |
 | `?grow` | measures a cloud of 500 thousand splats and then ever larger ones, by 500 thousand, until the browser ends the page; the last report says what the device held |
 | `&cold` | makes every shader new to the browser, as on the canvas page |
+| `?duration=300` (`-duration 5m`) | flies for that long and reports frames a second, frame times, waits of 100 ms or more after the first two seconds, the app's own work, and memory for each half minute (`flightBucket`, then `flightSummary`); `-exit` stops the app at the end |
+| `?sh=3`, `&palette` (`-sh 3 -palette`) | gives a synthetic cloud spherical harmonics of degree 1 to 3, and with `palette` shares them through a palette, as a captured cloud has them |
 
-The page has a web app manifest and the tags that let it be added to a home screen, where it runs without the browser's toolbars; it has no service worker, so it is fetched each time. `task splats -- -n 500000` runs the same app in a window, taking the same settings as flags (`-splat file`, `-budget`, `-bench`); a window has no panel, so there a long press steps the splat budget, and the readout is the window's title.
+The page has a web app manifest and the tags that let it be added to a home screen, where it runs without the browser's toolbars; it has no service worker, so it is fetched each time. `task splats -- -n 500000` runs the same app in a window, taking the same settings as flags (`-splat file`, `-budget`, `-bench`); a window has no panel, so there a long press steps the splat budget, and the readout is the window's title. Natively on iOS, a relative `-splat` name is also looked for in the app's bundled resources (`build.sh --resources DIR`).
 
-`task build-splats-tinygo` builds it with TinyGo into `dist/splats-tiny`, at about a third of the size (it needs `tinygo` installed and is not part of `task ci`).
+`task build-splats-tinygo` builds it with TinyGo into `dist/splats-tiny`, at about a third of the size (it needs `tinygo` installed; `task ci` builds it when it is).
 
 What an iPhone made of it, frame rates from 100 thousand to 2 million splats and how many it holds, is in `docs/performance/phone-splats.md`, with what its binary is made of and what makes it smaller.
 
@@ -122,7 +124,7 @@ python3 host/ios/device.py --app bin/ios/canvas/device/NT3DCanvas.app --console
 
 Simulator and unsigned `iphoneos` builds ignore `Signing.local.xcconfig`; `device` builds look for it in `<pkg>/`, `<pkg>/ios/`, `host/ios/`, or the working directory (or `--signing FILE`) and explain where to put it when missing. `host/ios/sim.py` also accepts `--no-open` to launch in the background without bringing Simulator or DeviceHub to the foreground, and propagates non-zero app exit codes when run with `--console` and `--env NT3D_IOS_EXIT_ON_STOP=1`.
 
-Passing flags after `--` (for instance `python3 host/ios/device.py --app bin/ios/splats/device/NT3DSplats.app --console -- -bench -exit`) forwards them into Go's `os.Args` after stripping UIKit's launch defaults. The iOS host also sends Go's standard `log` package output to Apple's unified log (`os_log`) under the app's bundle identifier (`category == "go"`), so lines from a running app can be followed without `--console`:
+Passing flags after `--` (for instance `python3 host/ios/device.py --app bin/ios/splats/device/NT3DSplats.app --console -- -bench -exit`) forwards them into Go's `os.Args` after stripping UIKit's launch defaults. With more than one device paired, `device.py --device iPhone` picks one by UDID, name, or model (an iPad is chosen otherwise). A launch is refused while the device is locked; `--env NT3D_IOS_KEEP_AWAKE=1` keeps the screen from locking while the app runs, for a long measured flight. The iOS host also sends Go's standard `log` package output to Apple's unified log (`os_log`) under the app's bundle identifier (`category == "go"`), so lines from a running app can be followed without `--console`:
 
 ```sh
 # Paired physical device (from the Mac)

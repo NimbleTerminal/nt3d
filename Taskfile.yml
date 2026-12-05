@@ -306,6 +306,18 @@ tasks:
       - task: build-shaders-web
       - task: build-video-web
       - task: check-ios
+      - task: check-tinygo
+
+  check-tinygo:
+    desc: Build examples/canvas and examples/splats for WebAssembly with TinyGo when tinygo is installed
+    cmds:
+      - |
+        if command -v tinygo >/dev/null 2>&1; then
+          mkdir -p bin/tinygo-ci
+          trap 'rm -rf bin/tinygo-ci' EXIT
+          (cd examples/canvas && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/canvas.wasm .)
+          (cd examples/splats && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/splats.wasm .)
+        fi
 
   check-ios:
     desc: Vet nt3d/host and compile and link examples/canvas with the Swift iOS shell when Xcode's iphoneos SDK is installed
@@ -503,7 +515,7 @@ tasks:
       - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/video/wasm_exec.js
 
   build-splats-tinygo:
-    desc: Build examples/splats for the browser with TinyGo and its Boehm collector into dist/splats-tiny (needs tinygo; not part of ci)
+    desc: Build examples/splats for the browser with TinyGo and its Boehm collector into dist/splats-tiny (needs tinygo)
     cmds:
       - mkdir -p dist/splats-tiny
       - cd examples/splats && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/splats-tiny/app.wasm .
@@ -523,7 +535,7 @@ tasks:
       - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/gpuboxes/wasm_exec.js
 
   build-canvas-tinygo:
-    desc: Build examples/canvas for the browser with TinyGo and its Boehm collector into dist/canvas-tiny (needs tinygo; not part of ci)
+    desc: Build examples/canvas for the browser with TinyGo and its Boehm collector into dist/canvas-tiny (needs tinygo)
     cmds:
       - mkdir -p dist/canvas-tiny
       - cd examples/canvas && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/canvas-tiny/app.wasm .
