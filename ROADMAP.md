@@ -119,15 +119,16 @@ move to Done with their commit; git history has the details.
 
 ## Housekeeping
 
-- [ ] **The host (`nt3d/host`): what is left.** What
-  `examples/splats` has not yet measured on a phone: five full minutes of
-  flight, Low Power Mode, and a cloud with spherical harmonics (what was
-  measured is indexed in `docs/performance/phone.md`). The app now has
-  what each needs: `-duration 5m` (`?duration=300`) reports every half
-  minute, `-sh 3 -palette` makes a synthetic cloud with harmonics, and
-  `device.py --device iPhone --env NT3D_IOS_KEEP_AWAKE=1` runs it natively
-  without the screen locking. Then its first tag, `host/v0.1.0`, once
-  `host/go.mod` no longer replaces `gogpu/wgpu`.
+- [ ] **The host (`nt3d/host`): its first tag, `host/v0.1.0`**, once
+  `host/go.mod` no longer replaces `gogpu/wgpu`. What a phone had left to
+  measure is measured (`docs/performance/phone.md` indexes it).
+- [ ] **Native iOS memory grows about 1.65 KB a frame.** Five-minute flights
+  of `examples/splats` on an iPhone grew the process footprint by the same
+  amount per frame at 25 and at 14 frames a second, while the Go heap held
+  steady (`docs/performance/iphone-native.md`). That is about 12 MB a minute
+  at 120 Hz. Find which per-frame Metal object outlives its frame: an
+  autorelease pool around the host's frame callback, or a texture view or
+  command buffer `gogpu/wgpu` keeps.
 - [ ] **Waits of 100 to 190 ms between frames in a page** were recorded on
   an iPhone, an iPad and in desktop Chrome with `examples/canvas`, and are
   still unexplained, but narrower: not Go's garbage collector (measured on
@@ -166,6 +167,9 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **Phone measurements for the host**: five minutes of flight, Low Power
+  Mode, and a cloud with degree-3 harmonics, natively on an iPhone 17 Pro
+  Max (`docs/performance/iphone-native.md`).
 - **A TinyGo build in `task ci`**: `task check-tinygo`, guarded on
   `command -v tinygo` as `check-ios` is on Xcode, builds `examples/canvas`
   and `examples/splats` with TinyGo, and the canvas browser test draws the
