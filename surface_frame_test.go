@@ -178,8 +178,8 @@ func TestSHDCAndColorConvertBothWays(t *testing.T) {
 	}
 }
 
-// A cloud with no patch keeps its base's clusters, so budgeted level of
-// detail still applies; they are dropped only while a patch is held.
+// A cloud keeps its base's clusters intact and adds each non-empty patch as
+// clusters of its own, returning to the base's exact Set once patches are gone.
 func TestGaussianCloudKeepsClustersWithoutAPatch(t *testing.T) {
 	base, positions := clusteredGaussians(t, 100)
 	set, err := nt3dclod.Build(positions, nt3dclod.Options{ClusterSize: 16})
@@ -192,8 +192,12 @@ func TestGaussianCloudKeepsClustersWithoutAPatch(t *testing.T) {
 	}
 	id, err := cloud.Insert([]Point{base.Points[0]})
 	check(t, err)
-	if cloud.Geometry().Clusters != nil {
-		t.Fatal("a cloud holding a patch kept clusters that do not cover it")
+	patched := cloud.Geometry()
+	if patched.Clusters == nil || patched.Clusters == set {
+		t.Fatalf("a cloud holding a patch got clusters %p, want a new Set covering base and patch", patched.Clusters)
+	}
+	if err := patched.Validate(); err != nil {
+		t.Fatalf("patched geometry failed validation: %v", err)
 	}
 	cloud.Remove(id)
 	if got := cloud.Geometry().Clusters; got != set {

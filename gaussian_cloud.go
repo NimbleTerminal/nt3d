@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"slices"
 
+	"nimbleterminal.dev/nt3d/clod"
 	"nimbleterminal.dev/nt3d/math"
 	"nimbleterminal.dev/nt3d/sh"
 )
@@ -17,8 +18,11 @@ import (
 type GaussianPatchID uint64
 
 type gaussianPatch struct {
-	id     GaussianPatchID
-	points []Point
+	id       GaussianPatchID
+	points   []Point
+	sh       []nt3dsh.RGB
+	bounds   nt3dmath.AABB
+	clusters *nt3dclod.Set
 }
 
 // GaussianCloud manages runtime insertion and removal of 3D Gaussian splats
@@ -28,18 +32,31 @@ type gaussianPatch struct {
 // If the base cloud uses spherical harmonics (per-point or SHPalette), newly
 // inserted points automatically synthesize view-independent DC coefficients
 // from Point.Color and bind to a zero higher-order band entry without mutating
-// the caller's palette.
+// the caller's palette. When the base cloud carries Clusters, Geometry keeps
+// those base clusters intact and appends each non-empty patch as clusters of
+// its own so budgeted level of detail stays active.
 //
 // A cloud is not part of a scene. After a change, give its Geometry to the
 // scene with SetGeometry or SetNodeGeometry.
 type GaussianCloud struct {
-	base      Geometry
-	shStride  int // RGB entries per point in GaussianSH (0 when color-only)
-	zeroLabel uint16
-	nextID    GaussianPatchID
-	patches   []gaussianPatch
-	dirty     bool
-	built     Geometry
+	base         Geometry
+	shStride     int // RGB entries per point in GaussianSH (0 when color-only)
+	zeroLabel    uint16
+	nextID       GaussianPatchID
+	patches      []gaussianPatch
+	patchPoints  int
+	patchCluster int
+
+	dirty    bool
+	shrunk   bool
+	appended int
+	built    Geometry
+
+	ptsBuf      []Point
+	shBuf       []nt3dsh.RGB
+	labelsBuf   []uint16
+	orderBuf    []uint32
+	clustersBuf []nt3dclod.Cluster
 }
 
 // NewGaussianCloud wraps base for runtime Gaussian insertion and removal.
@@ -52,17 +69,15 @@ func NewGaussianCloud(base Geometry) (*GaussianCloud, error) {
 	if err := validPointStyle(base.PointStyle); err != nil {
 		return nil, err
 	}
-	if len(base.Points) > 0 {
-		if err := base.Validate(); err != nil {
-			return nil, err
-		}
+	if err := base.Validate(); err != nil {
+		return nil, err
 	}
 	g := base.Clone()
 	c := &GaussianCloud{
 		nextID: 1,
-		dirty:  true,
 	}
 	if g.GaussianSHPalette != nil {
+		origDegree := g.GaussianSHPalette.Degree
 		label, pal, ok := ensureZeroSHCentroid(g.GaussianSHPalette)
 		if ok {
 			g.GaussianSHPalette = pal
@@ -70,12 +85,18 @@ func NewGaussianCloud(base Geometry) (*GaussianCloud, error) {
 			c.shStride = 1
 		} else {
 			ExpandSHPalette(&g)
+			c.shStride = nt3dsh.Count(origDegree)
 		}
 	}
 	if g.GaussianSHPalette == nil && len(g.GaussianSH) > 0 && len(g.Points) > 0 {
 		c.shStride = len(g.GaussianSH) / len(g.Points)
 	}
+	g.Points = slices.Clip(g.Points)
+	g.GaussianSH = slices.Clip(g.GaussianSH)
+	g.GaussianSHLabels = slices.Clip(g.GaussianSHLabels)
+	g.Bounds = GeometryBounds(g)
 	c.base = g
+	c.built = g
 	return c, nil
 }
 
@@ -113,18 +134,63 @@ func (c *GaussianCloud) Insert(points []Point) (GaussianPatchID, error) {
 	if total > limit {
 		return 0, fmt.Errorf("nt3d: GaussianCloud exceeds point limit (%d > %d)", total, limit)
 	}
+	var bounds nt3dmath.AABB
+	var positions []nt3dmath.Vec3
+	if len(points) > 0 && c.base.Clusters != nil {
+		positions = make([]nt3dmath.Vec3, len(points))
+	}
 	for i, p := range points {
 		if !finiteVec(p.Position) || !validPointRadius(WorldUnits, p.Radius) || !validGaussian(c.base.PointStyle, p) {
 			return 0, fmt.Errorf("nt3d: invalid Gaussian at patch index %d", i)
 		}
+		bounds.Include(p.Position)
+		if positions != nil {
+			positions[i] = p.Position
+		}
 	}
+
+	var patchClusters *nt3dclod.Set
+	if positions != nil {
+		var err error
+		patchClusters, err = nt3dclod.Build(positions, nt3dclod.Options{})
+		if err != nil {
+			return 0, err
+		}
+		if len(c.base.Clusters.Clusters)+c.patchCluster+len(patchClusters.Clusters) > nt3dclod.MaxClusters {
+			return 0, fmt.Errorf("nt3d: GaussianCloud exceeds cluster limit (%d)", nt3dclod.MaxClusters)
+		}
+	}
+
+	var patchSH []nt3dsh.RGB
+	if len(points) > 0 && c.shStride > 0 {
+		patchSH = make([]nt3dsh.RGB, len(points)*c.shStride)
+		for i, p := range points {
+			patchSH[i*c.shStride] = nt3dsh.RGB{
+				float32(SHDCFromColor(float64(p.Color.R) / 255)),
+				float32(SHDCFromColor(float64(p.Color.G) / 255)),
+				float32(SHDCFromColor(float64(p.Color.B) / 255)),
+			}
+		}
+	}
+
 	id := c.nextID
 	c.nextID++
 	c.patches = append(c.patches, gaussianPatch{
-		id:     id,
-		points: slices.Clone(points),
+		id:       id,
+		points:   slices.Clone(points),
+		sh:       patchSH,
+		bounds:   bounds,
+		clusters: patchClusters,
 	})
-	c.dirty = true
+	if len(points) > 0 {
+		c.patchPoints += len(points)
+		if patchClusters != nil {
+			c.patchCluster += len(patchClusters.Clusters)
+		}
+		c.dirty = true
+	} else if !c.dirty {
+		c.appended = len(c.patches)
+	}
 	return id, nil
 }
 
@@ -132,8 +198,19 @@ func (c *GaussianCloud) Insert(points []Point) (GaussianPatchID, error) {
 func (c *GaussianCloud) Remove(id GaussianPatchID) bool {
 	for i := range c.patches {
 		if c.patches[i].id == id {
+			p := c.patches[i]
 			c.patches = slices.Delete(c.patches, i, i+1)
-			c.dirty = true
+			if len(p.points) > 0 {
+				c.patchPoints -= len(p.points)
+				if p.clusters != nil {
+					c.patchCluster -= len(p.clusters.Clusters)
+				}
+				c.dirty = true
+				c.shrunk = true
+				c.appended = 0
+			} else if !c.dirty && i < c.appended {
+				c.appended--
+			}
 			return true
 		}
 	}
@@ -145,17 +222,20 @@ func (c *GaussianCloud) ClearPatches() {
 	if len(c.patches) == 0 {
 		return
 	}
+	hadPoints := c.patchPoints > 0
 	c.patches = nil
-	c.dirty = true
+	c.patchPoints = 0
+	c.patchCluster = 0
+	c.appended = 0
+	if hadPoints {
+		c.dirty = true
+		c.shrunk = true
+	}
 }
 
 // Count returns the total number of Gaussians (base plus inserted patches).
 func (c *GaussianCloud) Count() int {
-	n := len(c.base.Points)
-	for _, p := range c.patches {
-		n += len(p.points)
-	}
-	return n
+	return len(c.base.Points) + c.patchPoints
 }
 
 func (c *GaussianCloud) maxPoints() int {
@@ -173,62 +253,135 @@ func (c *GaussianCloud) maxPoints() int {
 // Geometry. The cloud keeps it until its next change and returns the same one
 // meanwhile, so treat it as read-only; a scene copies what it is given.
 //
-// While any patch is held the geometry has no Clusters, because the base's
-// do not cover the patches: the whole cloud is then drawn without budgeted
-// level of detail.
+// When the base cloud has Clusters, the returned Geometry keeps them and adds
+// each non-empty patch as clusters of its own, so budgeted level of detail
+// remains active across patches.
 func (c *GaussianCloud) Geometry() Geometry {
 	if !c.dirty {
 		return c.built
 	}
-	if len(c.patches) == 0 {
-		g := c.base.Clone()
-		g.Bounds = GeometryBounds(g)
-		c.built = g
+	if c.patchPoints == 0 {
+		c.built = c.base
 		c.dirty = false
-		return g
+		c.shrunk = false
+		c.appended = len(c.patches)
+		c.orderBuf = nil
+		c.clustersBuf = nil
+		return c.built
 	}
-	total := c.Count()
-	g := c.base.Clone()
-	g.Clusters = nil // The base's clusters do not cover the patches.
-	pts := make([]Point, 0, total)
-	pts = append(pts, c.base.Points...)
-	var shOut []nt3dsh.RGB
-	if c.shStride > 0 {
-		shOut = make([]nt3dsh.RGB, 0, total*c.shStride)
-		shOut = append(shOut, c.base.GaussianSH...)
-	}
-	var labelsOut []uint16
-	if g.GaussianSHPalette != nil {
-		labelsOut = make([]uint16, 0, total)
-		labelsOut = append(labelsOut, c.base.GaussianSHLabels...)
-	}
-	for _, patch := range c.patches {
-		pts = append(pts, patch.points...)
+
+	baseN := len(c.base.Points)
+	total := baseN + c.patchPoints
+	tailCap := min(c.maxPoints(), baseN+max(256, 2*c.patchPoints))
+
+	if cap(c.ptsBuf) < total {
+		next := make([]Point, baseN, tailCap)
+		copy(next, c.base.Points)
+		c.ptsBuf = next
 		if c.shStride > 0 {
-			for _, p := range patch.points {
-				dc := nt3dsh.RGB{
-					float32(SHDCFromColor(float64(p.Color.R) / 255)),
-					float32(SHDCFromColor(float64(p.Color.G) / 255)),
-					float32(SHDCFromColor(float64(p.Color.B) / 255)),
-				}
-				shOut = append(shOut, dc)
-				for k := 1; k < c.shStride; k++ {
-					shOut = append(shOut, nt3dsh.RGB{})
-				}
+			nextSH := make([]nt3dsh.RGB, baseN*c.shStride, tailCap*c.shStride)
+			copy(nextSH, c.base.GaussianSH)
+			c.shBuf = nextSH
+		}
+		if c.base.GaussianSHPalette != nil {
+			nextLabels := make([]uint16, baseN, tailCap)
+			copy(nextLabels, c.base.GaussianSHLabels)
+			c.labelsBuf = nextLabels
+		}
+		c.appended = 0
+	}
+
+	if c.base.Clusters != nil {
+		baseC := len(c.base.Clusters.Clusters)
+		totalC := baseC + c.patchCluster
+		if c.shrunk || cap(c.orderBuf) < total || cap(c.clustersBuf) < totalC {
+			c.orderBuf = make([]uint32, baseN, tailCap)
+			copy(c.orderBuf, c.base.Clusters.Order)
+			c.clustersBuf = make([]nt3dclod.Cluster, baseC, min(nt3dclod.MaxClusters, baseC+max(16, 2*c.patchCluster)))
+			copy(c.clustersBuf, c.base.Clusters.Clusters)
+			c.appended = 0
+		}
+	}
+
+	ptAt := baseN
+	clAt := 0
+	if c.base.Clusters != nil {
+		clAt = len(c.base.Clusters.Clusters)
+	}
+	for _, p := range c.patches[:c.appended] {
+		ptAt += len(p.points)
+		if p.clusters != nil {
+			clAt += len(p.clusters.Clusters)
+		}
+	}
+
+	c.ptsBuf = c.ptsBuf[:ptAt]
+	if c.shStride > 0 {
+		c.shBuf = c.shBuf[:ptAt*c.shStride]
+	}
+	if c.base.GaussianSHPalette != nil {
+		c.labelsBuf = c.labelsBuf[:ptAt]
+	}
+	if c.base.Clusters != nil {
+		c.orderBuf = c.orderBuf[:ptAt]
+		c.clustersBuf = c.clustersBuf[:clAt]
+	}
+
+	for _, patch := range c.patches[c.appended:] {
+		if len(patch.points) == 0 {
+			continue
+		}
+		pointOffset := uint32(len(c.ptsBuf))
+		c.ptsBuf = append(c.ptsBuf, patch.points...)
+		if c.shStride > 0 {
+			c.shBuf = append(c.shBuf, patch.sh...)
+		}
+		if c.base.GaussianSHPalette != nil {
+			for range patch.points {
+				c.labelsBuf = append(c.labelsBuf, c.zeroLabel)
 			}
 		}
-		if g.GaussianSHPalette != nil {
-			for range patch.points {
-				labelsOut = append(labelsOut, c.zeroLabel)
+		if c.base.Clusters != nil {
+			orderOffset := uint32(len(c.orderBuf))
+			for _, idx := range patch.clusters.Order {
+				c.orderBuf = append(c.orderBuf, pointOffset+idx)
+			}
+			for _, cl := range patch.clusters.Clusters {
+				cl.First += orderOffset
+				c.clustersBuf = append(c.clustersBuf, cl)
 			}
 		}
 	}
-	g.Points = pts
-	g.GaussianSH = shOut
-	g.GaussianSHLabels = labelsOut
-	g.Bounds = GeometryBounds(g)
+
+	bounds := c.base.Bounds
+	for _, patch := range c.patches {
+		if len(patch.points) > 0 {
+			bounds.Include(patch.bounds.Min)
+			bounds.Include(patch.bounds.Max)
+		}
+	}
+
+	g := c.base
+	g.Points = c.ptsBuf[:total:total]
+	if c.shStride > 0 {
+		g.GaussianSH = c.shBuf[: total*c.shStride : total*c.shStride]
+	}
+	if g.GaussianSHPalette != nil {
+		g.GaussianSHLabels = c.labelsBuf[:total:total]
+	}
+	if c.base.Clusters != nil {
+		totalC := len(c.clustersBuf)
+		g.Clusters = &nt3dclod.Set{
+			Clusters: c.clustersBuf[:totalC:totalC],
+			Order:    c.orderBuf[:total:total],
+		}
+	}
+	g.Bounds = bounds
+
 	c.built = g
 	c.dirty = false
+	c.shrunk = false
+	c.appended = len(c.patches)
 	return g
 }
 

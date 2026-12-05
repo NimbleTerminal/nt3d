@@ -422,7 +422,7 @@ err = scene.SetNodeGeometry(node, cloud.Geometry())
 - A cloud is not part of the scene: after each `Insert`, `Remove`, or `ClearPatches`, give `cloud.Geometry()` to the scene again.
 - `Insert` takes any Gaussian points, not only those `BuildFlatGaussians` makes. No points is an empty patch, so an image with nothing opaque needs no special case.
 - A cloud with SH gives each inserted splat a view-independent color from its `Point.Color` (`SHDCFromColor`). A cloud with an SH palette keeps it, and the palette you passed is not changed.
-- **Limit:** while a cloud holds any patch its geometry has no `Clusters`, so the whole cloud is drawn without [budgeted level of detail](#budgeting-splats), and each change copies every point. That suits small clouds; it is costly for a capture of millions of splats.
+- When the base cloud has `Clusters`, `Geometry()` keeps them intact, builds clusters for each non-empty patch once in `Insert`, and appends new patches onto tail buffers without copying the base splats, so [budgeted level of detail](#budgeting-splats) stays active across captures of millions of splats.
 
 ### Rendering and limits
 
