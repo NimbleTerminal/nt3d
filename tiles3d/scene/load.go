@@ -33,8 +33,10 @@ type result struct {
 // model is one decoded content, and the center its positions are relative
 // to, in the tile's space.
 type model struct {
-	asset  *nt3d.SceneAsset
-	center nt3dmath.Vec3d
+	index      int
+	asset      *nt3d.SceneAsset
+	structural *nt3dmesh.StructuralMetadata
+	center     nt3dmath.Vec3d
 }
 
 // nested is a content that turned out to be a tileset.
@@ -111,7 +113,7 @@ func (ts *Tileset) loadSubtree(ctx context.Context, base string, implicit *nt3dt
 // loadContents fetches and decodes a tile's contents. A content that fails
 // does not lose the others; the first error is returned beside them.
 func (ts *Tileset) loadContents(ctx context.Context, uris []string) (models []model, tilesets []nested, bytes int64, first error) {
-	for _, uri := range uris {
+	for i, uri := range uris {
 		data, err := ts.fetch.Fetch(ctx, uri)
 		if err != nil {
 			err = &fetchError{err}
@@ -123,6 +125,7 @@ func (ts *Tileset) loadContents(ctx context.Context, uris []string) (models []mo
 			m, n, beside, err = ts.decode(ctx, uri, data)
 			bytes += beside
 			if m != nil {
+				m.index = i
 				models = append(models, *m)
 			} else if n != nil {
 				tilesets = append(tilesets, *n)
@@ -186,7 +189,7 @@ func (ts *Tileset) decode(ctx context.Context, uri string, data []byte) (m *mode
 	}
 	// The glb's positions are relative to the b3dm's center and to the
 	// model's own origin, both in the tile's Z-up space.
-	return &model{asset: decoded.Asset, center: center.Add(decoded.Origin)}, nil, beside, nil
+	return &model{asset: decoded.Asset, structural: decoded.Structural, center: center.Add(decoded.Origin)}, nil, beside, nil
 }
 
 // apply brings a finished load into the scene. It runs on the scene's
@@ -259,7 +262,7 @@ func (ts *Tileset) apply(r result) {
 		}
 		return
 	}
-	node, parts, splats, err := ts.place(t, r.models)
+	node, parts, features, splats, err := ts.place(t, r.models)
 	if err != nil {
 		if len(r.nested) == 0 {
 			t.state = failedNow
@@ -268,7 +271,7 @@ func (ts *Tileset) apply(r result) {
 		return
 	}
 	t.node, t.visible = node, false
-	t.record = ts.describe(t, r.bytes, splats)
+	t.record = ts.describe(t, r.models, features, r.bytes, splats)
 	// The record rides on the tile's node and on every node under it, so a
 	// draw or a pick of any part of the tile says which tile it is.
 	_ = ts.scene.SetNodeData(node, t.record)
@@ -284,21 +287,22 @@ func (ts *Tileset) apply(r result) {
 
 // place adds a tile's models to the scene, hidden, each where its tile's
 // transform puts it in the scene's frame, and counts their splats.
-func (ts *Tileset) place(t *tile, models []model) (node nt3d.NodeID, parts []nt3d.NodeID, splats int, err error) {
+func (ts *Tileset) place(t *tile, models []model) (node nt3d.NodeID, parts []nt3d.NodeID, features *nt3dmesh.InstanceFeatures, splats int, err error) {
 	// Every node of a scene needs a name of its own; the tileset's node and
 	// a count give one. What a tile is rides on its record, not in its name.
 	ts.serial++
 	name := fmt.Sprintf("tileset %d tile %d", ts.group, ts.serial)
 	if node, err = ts.scene.Add(ts.group, name); err != nil {
-		return 0, nil, 0, err
+		return 0, nil, nil, 0, err
 	}
-	undo := func(err error) (nt3d.NodeID, []nt3d.NodeID, int, error) {
+	undo := func(err error) (nt3d.NodeID, []nt3d.NodeID, *nt3dmesh.InstanceFeatures, int, error) {
 		_ = ts.scene.Remove(node)
-		return 0, nil, 0, err
+		return 0, nil, nil, 0, err
 	}
 	if err := ts.scene.SetVisible(node, false); err != nil {
 		return undo(err)
 	}
+	var bound []*nt3dmesh.InstanceFeatures
 	for _, m := range models {
 		// Tile space to Earth-centered meters, with the model's center
 		// added while everything is still float64; then into the scene's
@@ -322,6 +326,9 @@ func (ts *Tileset) place(t *tile, models []model) (node nt3d.NodeID, parts []nt3
 		if err != nil {
 			return undo(err)
 		}
+		if bf := m.structural.BindInstance(instance); bf != nil {
+			bound = append(bound, bf)
+		}
 		parts = append(append(parts, content), instance.Nodes...)
 		for _, n := range m.asset.Nodes {
 			if n.Geometry != nil && n.Geometry.PointStyle.Shape == nt3d.GaussianPoint {
@@ -329,7 +336,7 @@ func (ts *Tileset) place(t *tile, models []model) (node nt3d.NodeID, parts []nt3
 			}
 		}
 	}
-	return node, parts, splats, nil
+	return node, parts, nt3dmesh.MergeInstanceFeatures(bound...), splats, nil
 }
 
 // placeInFrame splits toECEF, which carries a model into the tileset's
@@ -378,7 +385,7 @@ func transient(err error) bool {
 }
 
 // describe builds the record a tile's node carries.
-func (ts *Tileset) describe(t *tile, bytes int64, splats int) *Tile {
+func (ts *Tileset) describe(t *tile, models []model, features *nt3dmesh.InstanceFeatures, bytes int64, splats int) *Tile {
 	record := &Tile{
 		URIs:            append([]string(nil), t.uris...),
 		Level:           t.level,
@@ -387,9 +394,16 @@ func (ts *Tileset) describe(t *tile, bytes int64, splats int) *Tile {
 		GeometricError:  t.geometricError,
 		Credits:         append([]string(nil), t.doc.credits...),
 		TilesetMetadata: t.doc.metadata,
+		Structural:      make([]*nt3dmesh.StructuralMetadata, len(t.uris)),
+		features:        features,
 		Bytes:           bytes,
 		Splats:          splats,
 		Node:            t.node,
+	}
+	for _, m := range models {
+		if m.index >= 0 && m.index < len(record.Structural) {
+			record.Structural[m.index] = m.structural
+		}
 	}
 	if t.src != nil {
 		record.Metadata = t.src.Metadata

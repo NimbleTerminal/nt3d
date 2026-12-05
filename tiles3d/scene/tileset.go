@@ -170,10 +170,35 @@ type Tile struct {
 	Contents        []*nt3dtiles3d.Entity
 	Groups          []*nt3dtiles3d.Entity
 	Subtree         *nt3dtiles3d.Entity
+	// Structural is each content's glTF structural metadata
+	// (EXT_mesh_features and EXT_structural_metadata), index for index with
+	// URIs, nil where a content has none.
+	Structural []*nt3dmesh.StructuralMetadata
+	features   *nt3dmesh.InstanceFeatures
 	// Bytes is the size of the tile's content as fetched, and Splats how
 	// many Gaussian splats it holds.
 	Bytes  int64
 	Splats int
+}
+
+// FeaturesAt resolves the glTF mesh features and structural metadata at hit
+// when hit belongs to this tile. It returns an empty PickedMetadata when t or
+// hit is nil, hit belongs to another node, or the hit primitive carries no
+// features.
+func (t *Tile) FeaturesAt(scene *nt3d.Scene, hit *nt3d.Hit) nt3dmesh.PickedMetadata {
+	if t == nil {
+		return nt3dmesh.PickedMetadata{}
+	}
+	return t.features.AtHit(scene, hit)
+}
+
+// GPUFeaturesAt resolves the glTF mesh features and structural metadata at an
+// asynchronous GPU pick hit when hit belongs to this tile.
+func (t *Tile) GPUFeaturesAt(scene *nt3d.Scene, hit nt3d.GPUHit) nt3dmesh.PickedMetadata {
+	if t == nil {
+		return nt3dmesh.PickedMetadata{}
+	}
+	return t.features.AtGPUHit(scene, hit)
 }
 
 // Stats says what a Tileset is doing, as of the last Update.

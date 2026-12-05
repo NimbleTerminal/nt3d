@@ -66,13 +66,13 @@ const nt3dmathLimit = 1e15
 // Static reflections are pushed into primitive vertices and descendant frames.
 // This preserves the tree and world-space surface while Scene transforms remain
 // orientation-preserving. Animated reflections still use the existing rejection.
-func staticReflections(asset *nt3d.SceneAsset) error {
+func staticReflections(asset *nt3d.SceneAsset) ([]bool, error) {
 	if len(asset.Clips) > 0 {
-		return nil
+		return nil, nil
 	}
 	for _, n := range asset.Nodes {
 		if n.Deformation != nil {
-			return nil
+			return nil, nil
 		}
 	}
 	parity := make([]bool, len(asset.Nodes))
@@ -99,11 +99,11 @@ func staticReflections(asset *nt3d.SceneAsset) error {
 			if !ok {
 				g, err := nt3d.TransformGeometry(n.Shared.Geometry(), reflection)
 				if err != nil {
-					return err
+					return nil, err
 				}
 				sg, err = nt3d.NewSharedGeometry(g)
 				if err != nil {
-					return err
+					return nil, err
 				}
 				reflected[n.Shared] = sg
 			}
@@ -111,10 +111,10 @@ func staticReflections(asset *nt3d.SceneAsset) error {
 		} else if n.Geometry != nil {
 			g, err := nt3d.TransformGeometry(*n.Geometry, reflection)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			n.Geometry = &g
 		}
 	}
-	return nil
+	return parity, nil
 }

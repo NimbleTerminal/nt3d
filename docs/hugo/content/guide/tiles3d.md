@@ -80,7 +80,7 @@ subtree.ChildSubtreeAvailable(d)  // is there a subtree file starting at d, one 
 
 ## Metadata
 
-`Tileset.Schema` describes the classes of metadata and their properties, and `Entity` values on the tileset, its groups, tiles, contents, and subtrees carry them, with properties as the JSON gives them. A schema kept in a file of its own is named by `Tileset.SchemaURI` and read with `ParseSchema`. Per-feature metadata inside glTF (`EXT_structural_metadata`, `EXT_mesh_features`) and the binary property tables of subtrees are not read yet.
+`Tileset.Schema` describes the classes of metadata and their properties, and `Entity` values on the tileset, its groups, tiles, contents, and subtrees carry them, with typed accessors (`String`, `Bool`, `Float64`, `Int64`, `Uint64`, `Strings`, `Floats`) alongside raw `Property` lookup. A schema kept in a file of its own is named by `Tileset.SchemaURI` and read with `ParseSchema`. `Schema.DecodePropertyTable` decodes binary property columns (`SCALAR`, `VEC2..4`, `MAT2..4`, `STRING`, `BOOLEAN` bitstreams, `ENUM`, and fixed or variable-length arrays, applying `noData`, normalization, `offset`/`scale`, and `default` values) into a `*PropertyTable` whose rows are `Entity` values. Per-feature metadata inside tile glTFs (`EXT_mesh_features` and `EXT_structural_metadata`) is decoded by `nt3d/mesh/gltf` and exposed on streamed tiles via `Tile.Structural`, `Tile.FeaturesAt`, and `Tile.GPUFeaturesAt` (below); binary property tables inside `.subtree` files are not wired yet.
 
 ## Content
 
@@ -130,12 +130,24 @@ A tile is refined while that is over `Options.MaxScreenSpaceError` (16 by defaul
 
 **Budgets.** Loaded tiles the view has left stay loaded, so turning back is instant, until their bytes as fetched, a glTF's buffers and images beside it included, exceed `Options.MaxBytes` (512 MiB by default); then the longest unused are removed. A tile in use, or on the way to one in use, is never removed. `Options.SplatBudget` caps the Gaussian splats in the drawn tiles together: past it the whole selection is made coarser, so whole tiles stay at a lower level rather than every tile being thinned. First the error a tile may show is raised, which keeps near tiles finer than far ones; where that cannot help, because the eye is inside a tile and its error there has no bound, the selection stops refining past a level. A selection made coarser stays as it is while the view does: it is eased back only for a camera or picture size the budget has not already refused, so a still camera never fetches the same tiles over and over. Set the scene's own budget (`Scene.SetSplatBudget`) to the same number.
 
-**What a tile carries.** Every node of a loaded tile has a `*nt3dtiles3dscene.Tile` as its data, so a draw's `Data` and a pick's `Hit.Data` say which tile they belong to: its URIs, level, implicit coordinate, geometric error, credits, and the metadata of its tileset, tile, contents, groups, and subtree. `Contents` and `Groups` hold one entry for each of `URIs`, in the same order, nil where there is none, as for every content of an implicit tile. `Options.OnTileLoaded` is called with it after the tile's nodes are in the scene and before they are first shown, which is the place to restyle a tile or take its triangles for collision; `OnTileUnloaded` is called before they are removed.
+**What a tile carries.** Every node of a loaded tile has a `*nt3dtiles3dscene.Tile` as its data, so a draw's `Data` and a pick's `Hit.Data` say which tile they belong to: its URIs, level, implicit coordinate, geometric error, credits, the metadata of its tileset, tile, contents, groups, and subtree, and each content's glTF structural metadata in `Structural`. `Contents`, `Groups`, and `Structural` hold one entry for each of `URIs`, in the same order, nil where there is none. When a tile's glTF carries `EXT_mesh_features` or `EXT_structural_metadata`, `tile.FeaturesAt(scene, hit)` (and `tile.GPUFeaturesAt(scene, gpuHit)` for `GPUSession.PollPick`) resolves the feature IDs and property table rows at the picked surface point. `Options.OnTileLoaded` is called with the tile after its nodes are in the scene and before they are first shown, which is the place to restyle a tile or take its triangles for collision; `OnTileUnloaded` is called before they are removed.
 
 ```go
 OnTileLoaded: func(tile *nt3dtiles3dscene.Tile) {
     _ = scene.ApplyToon(tile.Node, nt3d.ToonStyle{Bands: 3})
 },
+```
+
+```go
+if hit := scene.Pick(camera, frame, x, y, 2); hit != nil {
+    if tile, ok := hit.Data.(*nt3dtiles3dscene.Tile); ok {
+        picked := tile.FeaturesAt(scene, hit)
+        if bldg, ok := picked.First("buildings"); ok {
+            name, _ := bldg.Entity.String("name")
+            _ = name
+        }
+    }
+}
 ```
 
 `Stats()` reports the tiles shown, visited, loading and loaded, bytes, evictions, failures with the last error, splats loaded and shown, and the error threshold in use. `Failing` is how many tiles in view are failed now, and goes back to zero when they load: show an error while it is over zero, since `LastError` is the most recent failure there has been and is not cleared.

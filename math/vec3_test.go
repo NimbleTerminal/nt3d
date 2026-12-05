@@ -28,3 +28,20 @@ func TestNormalizeAcrossFloat32Range(t *testing.T) {
 		})
 	}
 }
+
+func TestTriangleBarycentrics(t *testing.T) {
+	a := Vec3{0, 0, 0}
+	b := Vec3{2, 0, 0}
+	c := Vec3{0, 4, 0}
+	w := TriangleBarycentrics(Vec3{0.5, 1, 0.25}, a, b, c) // Orthogonal projection onto z=0 plane gives (0.5, 0.25, 0.25).
+	want := [3]float32{0.5, 0.25, 0.25}
+	for i := range 3 {
+		if math.Abs(float64(w[i]-want[i])) > 1e-6 {
+			t.Fatalf("barycentrics = %v, want %v", w, want)
+		}
+	}
+	// Degenerate triangle falls back cleanly without NaN.
+	if deg := TriangleBarycentrics(a, a, a, a); deg != ([3]float32{1, 0, 0}) {
+		t.Fatalf("degenerate barycentrics = %v, want [1 0 0]", deg)
+	}
+}

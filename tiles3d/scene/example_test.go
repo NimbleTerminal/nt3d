@@ -49,3 +49,30 @@ func ExampleOpen() {
 	// 60 m away: 2 shown of 3 loaded
 	// credit: [© City Survey]
 }
+
+// Picking a streamed tile returns its *Tile in Hit.Data; FeaturesAt resolves
+// any glTF EXT_mesh_features and EXT_structural_metadata on the hit triangle.
+func ExampleTile_FeaturesAt() {
+	scene := nt3d.NewScene()
+	tileset, err := Open(context.Background(), scene, newFiles(block("REPLACE")), "city/tileset.json", Options{
+		Frame: nt3dgeo.ENU{Origin: nt3dgeo.Geodetic{Lat: 41.0465, Lon: -73.5418}},
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer tileset.Close()
+
+	camera := nt3d.DefaultCamera().LookAt(nt3dmath.Vec3{X: 0.25, Y: -200, Z: 0.25}, nt3dmath.Vec3{X: 0.25, Z: 0.25})
+	camera.Projection = nt3d.Perspective
+	_ = tileset.Settle(context.Background(), camera, 100, 100)
+	frame, _ := scene.Frame(camera, 100, 100)
+	if hit := scene.Pick(camera, frame, 50, 50, 2); hit != nil {
+		if tile, ok := hit.Data.(*Tile); ok {
+			picked := tile.FeaturesAt(scene, hit)
+			fmt.Println("tile:", tile.URIs[0], "features:", len(picked.Features))
+		}
+	}
+	// Output:
+	// tile: city/root.glb features: 0
+}

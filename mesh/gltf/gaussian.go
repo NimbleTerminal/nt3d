@@ -392,6 +392,7 @@ func (d *gltfDecoder) finishSplats(name string, g nt3d.Geometry, world mat4) (bo
 		if d.capture {
 			d.sources = append(d.sources, nil)
 		}
+		d.objectFeatures = append(d.objectFeatures, nil)
 		piece.Name = name
 		d.m.Objects = append(d.m.Objects, piece)
 	}

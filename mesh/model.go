@@ -416,6 +416,10 @@ type Model struct {
 	// transform. It is zero for other models. The glTF decoder sets it.
 	Origin   nt3dmath.Vec3d
 	Warnings []string // Problems passed over, such as a missing texture.
+	// Structural carries per-feature IDs and property tables/textures/attributes
+	// decoded from glTF EXT_mesh_features and EXT_structural_metadata; nil when
+	// the model declares neither extension.
+	Structural *StructuralMetadata
 
 	// What 3MF packages also say. Parts and the rest are filled even when
 	// decoding fails with ErrTooManyTriangles, so a caller may choose fewer

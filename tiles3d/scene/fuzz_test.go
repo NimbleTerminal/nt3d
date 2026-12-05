@@ -87,6 +87,11 @@ func FuzzStream(f *testing.F) {
 		if len(shown) > s.Selected {
 			t.Fatalf("%d tiles are drawn and %d selected", len(shown), s.Selected)
 		}
+		if hit := scene.Pick(camera, frame, 32, 24, 2); hit != nil {
+			if tile, ok := hit.Data.(*Tile); ok {
+				_ = tile.FeaturesAt(scene, hit)
+			}
+		}
 		_, _ = ts.Credits(), ts.Frame()
 		// The same view again asks for nothing new.
 		if err := ts.Update(camera, 64, 48); err != nil {

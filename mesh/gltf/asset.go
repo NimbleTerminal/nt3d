@@ -18,6 +18,7 @@ type cachedMeshPiece struct {
 	shared   *nt3d.SharedGeometry
 	geometry *nt3d.Geometry
 	variants map[int]*nt3d.Material
+	feature  *nt3dmesh.PieceFeatureBinding
 }
 
 func vec(v [3]float32) nt3dmath.Vec3 { return nt3dmath.Vec3{X: v[0], Y: v[1], Z: v[2]} }
@@ -218,6 +219,7 @@ func (d *gltfDecoder) sceneAsset() error {
 					temp.capture = false
 					temp.assetMode = true
 					temp.primVariants = nil
+					temp.objectFeatures = nil
 					temp.points, temp.lines = 0, 0
 					temp.sources = nil
 					temp.budget = d.o.TriangleBudget()
@@ -233,8 +235,12 @@ func (d *gltfDecoder) sceneAsset() error {
 					}
 					d.m.Warnings = append(d.m.Warnings, temp.m.Warnings...)
 					pieces = make([]cachedMeshPiece, 0, len(temp.m.Objects))
-					for _, obj := range temp.m.Objects {
+					for objIdx, obj := range temp.m.Objects {
 						g := obj.Geometry
+						var feat *nt3dmesh.PieceFeatureBinding
+						if objIdx < len(temp.objectFeatures) {
+							feat = temp.objectFeatures[objIdx]
+						}
 						if err := d.decoded.Take(int64(len(g.Vertices)+len(g.Points)+len(g.Lines))*64, "glTF meshes decoded"); err != nil {
 							return err
 						}
@@ -243,10 +249,10 @@ func (d *gltfDecoder) sceneAsset() error {
 							if err != nil {
 								return err
 							}
-							pieces = append(pieces, cachedMeshPiece{shared: sg, variants: temp.primVariants})
+							pieces = append(pieces, cachedMeshPiece{shared: sg, variants: temp.primVariants, feature: feat})
 						} else {
 							gCopy := g
-							pieces = append(pieces, cachedMeshPiece{geometry: &gCopy, variants: temp.primVariants})
+							pieces = append(pieces, cachedMeshPiece{geometry: &gCopy, variants: temp.primVariants, feature: feat})
 						}
 					}
 					staticPieces[key] = pieces
@@ -271,8 +277,10 @@ func (d *gltfDecoder) sceneAsset() error {
 							Geometry:         piece.geometry,
 							VariantMaterials: maps.Clone(piece.variants),
 						}
-						meshes[ni] = append(meshes[ni], len(asset.Nodes))
+						nodeIdx := len(asset.Nodes)
+						meshes[ni] = append(meshes[ni], nodeIdx)
 						asset.Nodes = append(asset.Nodes, an)
+						d.setAssetNodeFeature(nodeIdx, piece.feature)
 					}
 				}
 				continue
@@ -285,6 +293,7 @@ func (d *gltfDecoder) sceneAsset() error {
 			temp.capture = n.Skin != nil || len(p.Targets) > 0
 			temp.assetMode = true
 			temp.primVariants = nil
+			temp.objectFeatures = nil
 			temp.points, temp.lines = 0, 0
 			temp.sources = nil
 			temp.budget = d.o.TriangleBudget()
@@ -465,8 +474,12 @@ func (d *gltfDecoder) sceneAsset() error {
 						Deformation:      defCopy,
 						VariantMaterials: maps.Clone(temp.primVariants),
 					}
-					meshes[ni] = append(meshes[ni], len(asset.Nodes))
+					nodeIdx := len(asset.Nodes)
+					meshes[ni] = append(meshes[ni], nodeIdx)
 					asset.Nodes = append(asset.Nodes, an)
+					if oi < len(temp.objectFeatures) {
+						d.setAssetNodeFeature(nodeIdx, temp.objectFeatures[oi])
+					}
 				}
 			}
 		}
@@ -545,8 +558,16 @@ func (d *gltfDecoder) sceneAsset() error {
 		}
 		asset.Clips = append(asset.Clips, clip)
 	}
-	if err := staticReflections(asset); err != nil {
+	parity, err := staticReflections(asset)
+	if err != nil {
 		return err
+	}
+	for i, refl := range parity {
+		if refl && i < len(d.assetFeatures) && d.assetFeatures[i] != nil {
+			cp := *d.assetFeatures[i]
+			cp.Reflected = true
+			d.assetFeatures[i] = &cp
+		}
 	}
 	// Validate all bindings before returning a reusable asset.
 	if _, err := asset.Instantiate(nt3d.NewScene(), nt3d.Root, "validate"); err != nil {

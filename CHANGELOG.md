@@ -43,6 +43,7 @@ fragment (see [Fixed](#fixed)).
 | Releasing CPU copies & GPU timing | `GPUSession.SetReleaseCPU`, `CPUReleasedError`, `Scene.HeldCPUBytes`, `GPUSession.SetGPUTiming` | Free scene CPU meshes and textures after GPU upload with GC-tied VRAM reclamation, structured errors, and optional GPU pass timing |
 | Double-sided materials | `Material.DoubleSided`, `Model.DrawnTriangles` | Two-sided GPU and software shading, shadows, and picking without duplicating `doubleSided` glTF faces |
 | GPU points | `Geometry.GPUPoints`, `EncodeGPUPointRecords`, `GPUPointRecordWGSL` | Points drawn straight from host or `nt3dclod.GPU` item and indirect buffers, clamped and picked on the GPU |
+| glTF & 3D Tiles metadata | `EXT_mesh_features`, `EXT_structural_metadata`, `Schema.DecodePropertyTable`, `Tile.FeaturesAt` | Pickable per-feature IDs, binary property tables, property textures, and property attributes in glTF and streamed 3D Tiles |
 | Patched splat LOD | `GaussianCloud` | Base and patch `Clusters` retained across `Insert` / `Remove` without cloning the base cloud |
 
 The guide has a page for the first three: [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/).
@@ -98,6 +99,12 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 
 - `MaterialShader.WithTexture` (`MaterialShader.Texture`, `MaterialColorInput.SampleTexture`, `UVDX`, `UVDY`, and `nt3dSampleTexture(uv, gx, gy)` in WGSL `@group(3) @binding(1, 2)`) attaches an optional secondary color `*Texture` to a material shader hook in both the WebGPU (`15 / 16` fragment sampled textures) and software renderers.
 - `nt3d/cam` adds keyed `LensTrack.NearKeys` and `LensTrack.FarKeys` (serialized as `lens.nearKeys` and `lens.farKeys` in `nt3d/cam/spec` alongside unchanged static `Near` and `Far`), `ClipPlanesForHeight` and `ScheduleClipPlanes` to hold `[0, 1]` `Depth32Float` precision across large altitude ranges without reversed depth, and `HeightTiming` (`ds/dt ∝ max(h(s), MinHeight)`) for scale-proportional camera timing. `nt3d/cam/scene` adds `GeodeticPoint`, `ECEFPoint`, `ENUHeightFunc`, and `ScheduleENUClipPlanes` for authoring high-altitude `Geodetic`/`ECEF` and low-altitude `ENU` waypoints on one `float64` path.
+
+### 3D Tiles and glTF per-feature metadata (`nt3d/tiles3d`, `nt3d/mesh`, `nt3d/mesh/gltf`, `nt3d/tiles3d/scene`)
+
+- `nt3d/tiles3d` adds binary property table decoding (`Schema.DecodePropertyTable`, `Schema.PreparePropertyDecoder`, `PropertyTable`, `PropertyTableSpec`, `PropertyTableColumn`, `PropertyDecoder`) across `SCALAR`, `VEC2..4`, `MAT2..4` (`INT8..64`, `UINT8..64`, `FLOAT32..64`), `STRING`, `BOOLEAN` bitstreams, `ENUM`, and fixed- or variable-length arrays (applying raw `noData`, enum lookup, integer normalization, `offset`/`scale`, and `default` values), with typed getters (`String`, `Bool`, `Float64`, `Int64`, `Uint64`, `Strings`, `Floats`) on `*Entity` and a fuzz target (`FuzzDecodePropertyTable`).
+- `nt3d/mesh` and `nt3d/mesh/gltf` decode `EXT_mesh_features` (per-vertex `_FEATURE_ID_n` accessors, multi-channel feature ID textures with `KHR_texture_transform`, implicit vertex IDs, and `nullFeatureId`) and `EXT_structural_metadata` (inline `schema`, external/data `schemaUri`, binary `propertyTables`, `propertyTextures`, and `propertyAttributes`) into `Model.Structural` (`*nt3dmesh.StructuralMetadata`), accepted in `extensionsRequired`, with `BindInstance`, `BindRoot`, `MergeInstanceFeatures`, `AtHit`, and `AtGPUHit` resolving surface picks across split, instanced, and mirrored meshes (`Scene.NodeWorldTransform` and `nt3dmath.TriangleBarycentrics`).
+- `nt3d/tiles3d/scene` carries each content's `*nt3dmesh.StructuralMetadata` in `Tile.Structural` (index for index with `Tile.URIs`) and resolves CPU and GPU picks on streamed tiles with `Tile.FeaturesAt(scene, hit)` and `Tile.GPUFeaturesAt(scene, gpuHit)`, keeping `*Tile` as every tile node's `Scene.SetNodeData` value.
 
 ### Changed
 

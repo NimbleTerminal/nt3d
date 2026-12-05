@@ -61,13 +61,11 @@ move to Done with their commit; git history has the details.
 
 - [ ] **Stream 3D Tiles into a scene.** `nt3d/geo`, `nt3d/tiles3d` and
   `nt3d/tiles3d/scene` read, place and stream a tileset. What remains:
-  1. Follow the SPZ compression draft (KhronosGroup/glTF pull 2531) to
-     ratification. `nt3d/mesh/gltf` reads it under its three names and
-     takes the payload's values as glTF's coordinates, unflipped, as
-     CesiumJS does; the draft's text says left-up-front, which negates X
-     and Z. `spzSplats` is the one place to change.
-  2. Tile metadata inside glTF (`EXT_structural_metadata`,
-     `EXT_mesh_features`).
+  follow the SPZ compression draft (KhronosGroup/glTF pull 2531) to
+  ratification (`nt3d/mesh/gltf` reads it under its three names and takes the
+  payload's values as glTF's coordinates, unflipped, as CesiumJS does; the
+  draft's text says left-up-front, which negates X and Z; `spzSplats` is the
+  one place to change).
 - [ ] **Exact 3MF painting**: painted faces are approximated per face today;
   exact rendering means subdividing them.
 
@@ -176,6 +174,13 @@ move to Done with their commit; git history has the details.
   `u32` selection buffer (`Items`) such as `nt3dclod.GPU`'s `Items()` and
   `Indirect()` buffers, clamping indirect counts on the GPU and supporting
   asynchronous GPU picking (`GPUSession.RequestPick`) on opaque points.
+- **Per-feature glTF and 3D Tiles metadata (`EXT_mesh_features`,
+  `EXT_structural_metadata`)**: `nt3d/tiles3d` decodes binary property tables
+  (`Schema.DecodePropertyTable`, typed `Entity` getters, `FuzzDecodePropertyTable`);
+  `nt3d/mesh/gltf` decodes `EXT_mesh_features` and `EXT_structural_metadata`
+  into `Model.Structural` (`BindRoot`, `BindInstance`, `AtHit`, `AtGPUHit`);
+  and `nt3d/tiles3d/scene` exposes `Tile.Structural`, `Tile.FeaturesAt`, and
+  `Tile.GPUFeaturesAt` on streamed tiles.
 - **Double-sided glTF materials without copying faces**: `Material.DoubleSided`
   draws, lights, shadows, and picks both sides of triangle meshes via lazy
   `CullModeNone` + `@builtin(front_facing)` WebGPU pipelines and two-sided

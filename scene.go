@@ -314,6 +314,15 @@ func (s *Scene) NodeWorldPosition(id NodeID) ([3]float64, bool) {
 	return [3]float64{m[12], m[13], m[14]}, true
 }
 
+// NodeWorldTransform returns id's exact float64 world-space affine transform,
+// combining Local transforms and NodeOrigin across all ancestors without float32 loss.
+func (s *Scene) NodeWorldTransform(id NodeID) (nt3dmath.Mat4d, bool) {
+	if _, ok := s.nodes[id]; !ok {
+		return nt3dmath.Mat4d{}, false
+	}
+	return s.world64(id), true
+}
+
 // SetNodeData attaches an application's own value to id: what the node stands
 // for, such as a record, a key, or a pointer to the object that placed it.
 // The scene never looks inside it. It comes back from NodeData, in Node.Data,

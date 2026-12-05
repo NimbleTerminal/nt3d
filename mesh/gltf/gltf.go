@@ -119,6 +119,9 @@ func Decode(data []byte, o *nt3dmesh.Options) (*nt3dmesh.Model, error) {
 	if err := d.validateTextures(); err != nil {
 		return nil, err
 	}
+	if err := d.decodeStructuralMetadata(); err != nil {
+		return nil, err
+	}
 	if err := d.decodeLights(); err != nil {
 		return nil, err
 	}
@@ -148,6 +151,7 @@ func Decode(data []byte, o *nt3dmesh.Options) (*nt3dmesh.Model, error) {
 	if assetOnly && !d.assetShows && len(d.doc.Cameras) == 0 && len(d.lights) == 0 {
 		return nil, errNoMeshes
 	}
+	d.finishStructuralMetadata()
 	return d.m, nil
 }
 
@@ -181,6 +185,9 @@ type gltfDecoder struct {
 	lights                  []punctualLight
 	variantNames            []string
 	primVariants            map[int]*nt3d.Material
+	docMeta                 *docStructuralMeta
+	objectFeatures          []*nt3dmesh.PieceFeatureBinding
+	assetFeatures           []*nt3dmesh.PieceFeatureBinding
 	warned                  map[string]bool
 	// unshift moves the document's root nodes back toward zero, in glTF's
 	// own space, when recenter found them placed too far out; the identity
@@ -884,6 +891,10 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 			anyNormal = true
 		}
 	}
+	featSrc, err := d.compilePrimitiveFeatures(name, p, positions, world)
+	if err != nil {
+		return err
+	}
 	b := &gltfBuilder{
 		d:            d,
 		name:         name,
@@ -892,6 +903,7 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 		positions:    positions,
 		useBaseColor: len(varEntries) > 0,
 		anyNormal:    anyNormal,
+		featureSrc:   featSrc,
 	}
 	if a, ok, err := attr(gltf.NORMAL); err != nil {
 		return err
@@ -1139,11 +1151,13 @@ type gltfBuilder struct {
 	// Generated frames, per corner of the triangle list, placed by world
 	// for a front face, and which of its source vertex's distinct frames
 	// each corner has: corners that differ split the vertex.
-	corners  []nt3d.Tangent
-	variants []uint16
-	material *nt3d.Material
-	piece    *nt3dmesh.Object
-	remap    map[remapKey]uint32 // Source vertex to the piece's.
+	corners         []nt3d.Tangent
+	variants        []uint16
+	material        *nt3d.Material
+	piece           *nt3dmesh.Object
+	featureSrc      *nt3dmesh.PrimitiveFeatureSource
+	curFeaturePiece *nt3dmesh.PieceFeatureBinding
+	remap           map[remapKey]uint32 // Source vertex to the piece's.
 }
 
 // remapKey names a piece vertex: its source vertex and which of its tangent
@@ -1296,6 +1310,12 @@ func (b *gltfBuilder) start() {
 	if b.d.capture {
 		b.d.sources = append(b.d.sources, nil)
 	}
+	if b.featureSrc != nil {
+		b.curFeaturePiece = &nt3dmesh.PieceFeatureBinding{Source: b.featureSrc}
+	} else {
+		b.curFeaturePiece = nil
+	}
+	b.d.objectFeatures = append(b.d.objectFeatures, b.curFeaturePiece)
 	b.d.m.Objects = append(b.d.m.Objects, nt3dmesh.Object{Name: b.name, Material: b.look.name, Geometry: nt3d.Geometry{Material: b.material}})
 	b.piece = &b.d.m.Objects[len(b.d.m.Objects)-1]
 	b.remap = map[remapKey]uint32{}
@@ -1485,6 +1505,9 @@ func (b *gltfBuilder) face(tri [3]uint32, at [3]int) error {
 			g.Tangents = append(g.Tangents, *tangent)
 		}
 	}
+	if b.curFeaturePiece != nil {
+		b.curFeaturePiece.TriCorners = append(b.curFeaturePiece.TriCorners, tri)
+	}
 	return nil
 }
 
@@ -1505,6 +1528,9 @@ func (b *gltfBuilder) points(v []uint32) error {
 		c, _ := b.color(i)
 		g.Points = append(g.Points, nt3d.Point{Position: p, Radius: 2, Color: c})
 	}
+	if b.curFeaturePiece != nil {
+		b.curFeaturePiece.PointVertices = slices.Clone(v)
+	}
 	g.Bounds = nt3d.GeometryBounds(*g)
 	return nil
 }
@@ -1522,6 +1548,11 @@ func (b *gltfBuilder) lines(v []uint32) error {
 		}
 		c, _ := b.color(i)
 		g.Lines = append(g.Lines, nt3d.Vertex{Position: p, Color: c})
+	}
+	if b.curFeaturePiece != nil {
+		for k := 0; k+1 < len(v); k += 2 {
+			b.curFeaturePiece.LineSegments = append(b.curFeaturePiece.LineSegments, [2]uint32{v[k], v[k+1]})
+		}
 	}
 	g.Bounds = nt3d.GeometryBounds(*g)
 	return nil

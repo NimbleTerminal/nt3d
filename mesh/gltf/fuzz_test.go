@@ -87,6 +87,7 @@ func FuzzDecode(f *testing.F) {
 	meshoptTri := append([]byte{0xe1, 0x20, 0, 0, 1, 2}, make([]byte, 16)...)
 	meshoptSide := slicesConcat(meshoptPos, meshoptNrm, meshoptTri)
 	f.Add([]byte(`{"asset":{"version":"2.0"},"extensionsUsed":["KHR_mesh_quantization","EXT_meshopt_compression"],"extensionsRequired":["KHR_mesh_quantization","EXT_meshopt_compression"],"buffers":[{"uri":"side.bin","byteLength":112},{"byteLength":42,"extensions":{"EXT_meshopt_compression":{"fallback":true}}}],"bufferViews":[{"buffer":1,"byteLength":24,"byteStride":8,"extensions":{"EXT_meshopt_compression":{"buffer":0,"byteOffset":0,"byteLength":35,"byteStride":8,"count":3,"mode":"ATTRIBUTES"}}},{"buffer":1,"byteLength":12,"byteStride":4,"extensions":{"EXT_meshopt_compression":{"buffer":0,"byteOffset":35,"byteLength":34,"byteStride":4,"count":3,"mode":"ATTRIBUTES","filter":"OCTAHEDRAL"}}},{"buffer":1,"byteLength":6,"extensions":{"EXT_meshopt_compression":{"buffer":0,"byteOffset":69,"byteLength":22,"byteStride":2,"count":3,"mode":"TRIANGLES"}}}],"accessors":[{"bufferView":0,"componentType":5122,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5120,"normalized":true,"count":3,"type":"VEC3"},{"bufferView":2,"componentType":5123,"count":3,"type":"SCALAR"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},"indices":2}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0}`), append(meshoptSide, make([]byte, 32)...))
+	f.Add([]byte(`{"asset":{"version":"2.0"},"extensionsUsed":["EXT_mesh_features","EXT_structural_metadata"],"extensionsRequired":["EXT_mesh_features","EXT_structural_metadata"],"extensions":{"EXT_structural_metadata":{"schema":{"classes":{"B":{"properties":{"h":{"type":"SCALAR","componentType":"UINT8"}}}}},"propertyTables":[{"class":"B","count":3,"properties":{"h":{"values":1}}}]}},"buffers":[{"uri":"side.bin","byteLength":48}],"bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":3},{"buffer":0,"byteOffset":40,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":2,"componentType":5123,"count":3,"type":"SCALAR"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"_FEATURE_ID_0":1},"extensions":{"EXT_mesh_features":{"featureIds":[{"featureCount":3,"attribute":0,"propertyTable":0}]}}}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0}`), append(bytes.Repeat([]byte{0, 0, 128, 63}, 9), 10, 20, 30, 0, 0, 0, 1, 0, 2, 0, 0, 0))
 	f.Add([]byte(`{"asset":{"version":"2.0"},"nodes":[{"children":[0]}],"scenes":[{"nodes":[0]}],"scene":0}`), []byte{})
 	f.Add([]byte("glTF\x02\x00\x00\x00\x14\x00\x00\x00"), []byte{})
 	f.Fuzz(func(t *testing.T, data, side []byte) {
@@ -107,6 +108,13 @@ func FuzzDecode(f *testing.F) {
 		}
 		if am == nil || am.Asset == nil || len(am.Objects) != 0 {
 			t.Fatal("an asset-only decode without an asset, or with flat objects")
+		}
+		if am.Structural != nil {
+			for ni := range am.Asset.Nodes {
+				_ = am.Structural.AssetNodeFeatureSets(ni)
+				_ = am.Structural.AtAssetNode(ni, nt3d.TrianglePrimitive, 0, nt3d.Vertex{}.Position)
+				_ = am.Structural.AtAssetNode(ni, nt3d.PointPrimitive, 0, nt3d.Vertex{}.Position)
+			}
 		}
 		checkAsset(t, am)
 	})
