@@ -391,3 +391,36 @@ func TestYUpTurnsEverything(t *testing.T) {
 		t.Fatalf("bounds %+v", g.Bounds)
 	}
 }
+
+// Model.Triangles counts authored triangles once per face, while
+// Model.DrawnTriangles counts both sides for DoubleSided and AlphaTransparent
+// materials.
+func TestModelTrianglesAndDrawnTriangles(t *testing.T) {
+	var nilModel *Model
+	if nilModel.DrawnTriangles() != 0 {
+		t.Fatalf("nil Model.DrawnTriangles() = %d, want 0", nilModel.DrawnTriangles())
+	}
+	quad := func(mat *nt3d.Material) Object {
+		return Object{Geometry: nt3d.Geometry{
+			Vertices: make([]nt3d.Vertex, 4),
+			Indices:  []uint32{0, 1, 2, 0, 2, 3},
+			Material: mat,
+		}}
+	}
+	m := &Model{
+		Objects: []Object{
+			quad(nil),
+			quad(&nt3d.Material{Shading: nt3d.ShadePBR}),
+			quad(&nt3d.Material{DoubleSided: true}),
+			quad(&nt3d.Material{Alpha: nt3d.AlphaTransparent}),
+			quad(&nt3d.Material{Alpha: nt3d.AlphaTransparent, DoubleSided: true}),
+		},
+	}
+	if got := m.Triangles(); got != 10 {
+		t.Fatalf("Triangles() = %d, want 10 authored triangles", got)
+	}
+	// First two objects draw 2 single-sided faces each (4); last three draw both sides (3 * 4 = 12) -> 16.
+	if got := m.DrawnTriangles(); got != 16 {
+		t.Fatalf("DrawnTriangles() = %d, want 16 drawn triangle sides", got)
+	}
+}

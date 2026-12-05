@@ -10,9 +10,13 @@ clouds that overlap, such as the neighboring tiles of a streamed capture,
 now blend splat by splat where they meet, and a 3D Tiles scene asks again
 for a tile whose load failed.
 
-Nothing that compiled against v0.14.0 stops compiling. Four behaviours
+Nothing that compiled against v0.14.0 stops compiling. Five behaviours
 change: overlapping Gaussian clouds draw in a corrected order (a frame with
-one cloud draws the picture it did); a tile whose load failed is retried,
+one cloud draws the picture it did); double-sided glTF materials now set
+`Material.DoubleSided` instead of copying reversed triangles into geometry,
+halving vertex and triangle counts (`Model.Triangles()` now reports authored
+triangles, with `Model.DrawnTriangles()` reporting two-sided drawn counts; see
+[Changed](#changed)); a tile whose load failed is retried,
 so `Settle` waits those retries out; a tile of an implicit 3D Tiles tree
 with no content stops refining once its error is within the threshold, so
 such a tree whose empty root has an error shows nothing from far enough off
@@ -37,6 +41,7 @@ fragment (see [Fixed](#fixed)).
 | Ahead-of-time GPU upload | `Scene.UploadFrame`, `UploadFrameWith`, `GPUSession.Upload`, `UploadStats`, `UploadRemaining`, `Environment.Prefilter` | Stage hidden/off-screen or standalone GPU assets within a byte budget and prefilter specular IBL ahead of time |
 | Dynamic textures & mipmap options | `NewTextureWithOptions`, `TextureOptions`, `Texture.Update` | Update texture pixels in place with optional `NoMipmaps` or GPU-generated mipmaps and transient CPU upload mips |
 | Releasing CPU copies & GPU timing | `GPUSession.SetReleaseCPU`, `CPUReleasedError`, `Scene.HeldCPUBytes`, `GPUSession.SetGPUTiming` | Free scene CPU meshes and textures after GPU upload with GC-tied VRAM reclamation, structured errors, and optional GPU pass timing |
+| Double-sided materials | `Material.DoubleSided`, `Model.DrawnTriangles` | Two-sided GPU and software shading, shadows, and picking without duplicating `doubleSided` glTF faces |
 
 The guide has a page for the first three: [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/).
 
@@ -99,6 +104,13 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 
   On the GPU each selected splat is resolved once a frame by a compute pass (`splat_resolve.wgsl`: position, ellipse on screen, and color with its harmonics evaluated, 32 bytes a splat) and every cloud is drawn from that by one draw a depth slice. A frame of 64 clouds of 16,000 splats went from 14.9 ms to 9.0 ms; a single cloud of a million, and the budgeted 2.5 million, cost what they did. When the splats selected in a frame do not fit one binding at 32 bytes each, about 4.2 million at the default limit, the clouds take a slot each as before, in both renderers. Plain points and sprites keep a slot each.
 
+- **Double-sided glTF materials no longer duplicate triangles (`Material.DoubleSided`, `Model.DrawnTriangles`).** `Material.DoubleSided` draws both sides of triangle meshes with `CullModeNone` and `@builtin(front_facing)` normal/tangent orientation on WebGPU (across opaque, cutout, holdout, transmissive, OIT, SSAO, shadow-map, shader-hook, and GPU pick pipelines, all compiled lazily on first use) and two-sided rasterization in software, wireframe, and CPU `Scene.Pick` / BVH picking, while preserving `SharedGeometry` instancing across `Scene.ApplyMaterial` and `Scene.SetMaterialVariant`. `nt3d/mesh/gltf` now sets `Material.DoubleSided` instead of emitting a reversed copy of every triangle, halving vertex buffers, indices, morph/skin deformation tables, and `Options.MaxTriangles` budget usage on `doubleSided` imports (and allowing `KHR_materials_variants` to switch `doubleSided` per colorway without warnings):
+
+  | Call | Before | Now |
+  | --- | --- | --- |
+  | `nt3dgltf.Decode` on a `doubleSided` primitive of $N$ triangles | $2N$ triangles in `Indices`, charged $2N$ against `Options.MaxTriangles` | $N$ triangles in `Indices` with `Material.DoubleSided = true`, charged $N$ against `Options.MaxTriangles` |
+  | `model.Triangles()` | $2N$ on `doubleSided` primitives | $N$ authored triangles (`model.DrawnTriangles()` returns $2N$ drawn sides) |
+
 ### Renamed
 
 | Package | Old | New | Notes |
@@ -114,6 +126,7 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 - **A tile that failed to load is asked for again.** One failure used to be final for the session: under `REPLACE` the parent stayed coarse, and a failed root drew nothing. A failure that may pass (a dropped connection, a timeout, a 408, 425, 429 or 5xx) is now retried `Options.MaxRetries` more times, 3 by default, waiting `Options.RetryDelay`, a second by default, and twice as long each time. A file that is not there, another 4xx, a response too large, and content that cannot be decoded stay failed. `Settle` waits the retries out and still ends. `Stats.Failing` counts the tiles in view that are failed now, and returns to zero when they load; `Stats.Failed` counts a tile once however many tries it takes, and `Stats.LastError` remains the most recent failure there has been.
 - **Errors do not say a URL's query or fragment.** `HTTP.Fetch` reported a status with only a password masked, and passed on the standard library's errors, which quote the whole URL; a tile's error named its content URI whole. A key in `?key=…` therefore reached every error string. A status other than 200 is now a `*nt3dtiles3d.StatusError` naming the URL without query or fragment, request errors are rewritten the same way and still unwrap to what failed, `Resolve` no longer quotes a malformed reference, and tile errors name content through `nt3dtiles3d.Redact`, which is exported for a `Fetcher` of your own.
 - `GPUSession.Close` now also drops the last frame's draw list, which pointed at released instance sets.
+- **Browser WebGPU inter-stage variable count on `@builtin(front_facing)` fragment shaders.** Packing `Out`'s flat scalar varyings into one `@location` drops user-defined varyings from 16 to 13, keeping `fs_oit_main`, `fs_oit_texture`, and two-sided fragment shaders (`13 + 1 = 14`) within WebGPU's 16-variable `maxInterStageShaderVariables` limit in browsers.
 - **Repeated geometry and texture replacements on a `Scene` keep CPU memory flat.** Replacing per-node or shared geometries (`SetNodeGeometry`, `SetNodeShared`, `SetLOD`, `Remove`) previously appended to `cpuGeometryStore`'s slice without reusing or retiring replaced entries; CPU-store entries now update in place and release on node removal, and GPU mesh/flow upload scratch slices are reused across uploads.
 - **`GPUSession.Upload` handles procedural and external textures and stale upload snapshots.** Preloaded nodes referencing `NewProceduralTexture` or `NewExternalTexture` no longer fail `Upload` before `Encode` runs, and an `UploadFrame` snapshot taken before later `Scene` additions or removals no longer evicts newer scene assets or re-uploads retired ones.
 - **A tile of an implicit 3D Tiles tree with no content stops refining once its error is within the threshold.** Such a tile was walked through to its children whatever its error, so an implicit tree of empty coarse tiles over fine ones, such as a quadtree of buildings, fetched every fine tile in view, and its subtree files, from any distance. It now refines only while its error shows, as the 3D Tiles specification has it; within its error it draws nothing and a replacing tile above it gives way as usual, so such a tree whose empty root has an error now shows nothing from far enough off. Explicit tilesets are unchanged: their empty tiles are still walked through whatever their error, as tilesets such as 3D BAG, which group their content under empty tiles with errors, expect. An implicit tile with no error, and a tile whose content is a nested tileset, are still walked through too.

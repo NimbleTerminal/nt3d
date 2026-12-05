@@ -42,8 +42,10 @@ fn clipPosition(pos:vec3<f32>,index:f32)->vec4<f32> {
 // Fragments carry, besides color, what highlights and fog need: the world
 // position (whose distance from the camera, not affine, is found per
 // fragment) and normal, and the instance's specular strength and exponent
-// (its normal matrix's spare column).
-struct Out { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32>, @location(1) uv: vec2<f32>, @location(2) @interpolate(flat) point: f32, @location(3) @interpolate(flat) repeat: f32, @location(4) cut: f32, @location(5) world: vec3<f32>, @location(6) normal: vec3<f32>, @location(7) @interpolate(flat) spec: vec2<f32>, @location(8) @interpolate(flat) normalStrength:f32, @location(9) @interpolate(flat) rect:vec4<f32>, @location(10) normalUV:vec4<f32>, @location(11) @interpolate(flat) full:f32, @location(12) tangent:vec4<f32>, @location(13) flowFrame:vec3<f32>, @location(14) @interpolate(flat) absorption:vec4<f32>, @location(15) @interpolate(flat) optics:vec4<f32> };
+// (its normal matrix's spare column). flags packs four flat scalars
+// (point, repeat, full, normalStrength) into one location so Out plus
+// @builtin(front_facing) stays within WebGPU's 16 inter-stage variables.
+struct Out { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32>, @location(1) uv: vec2<f32>, @location(2) @interpolate(flat) flags: vec4<f32>, @location(3) cut: f32, @location(4) world: vec3<f32>, @location(5) normal: vec3<f32>, @location(6) @interpolate(flat) spec: vec2<f32>, @location(7) @interpolate(flat) rect:vec4<f32>, @location(8) normalUV:vec4<f32>, @location(9) tangent:vec4<f32>, @location(10) flowFrame:vec3<f32>, @location(11) @interpolate(flat) absorption:vec4<f32>, @location(12) @interpolate(flat) optics:vec4<f32> };
 // eyeDistance is a world point's distance from the camera, as fog measures
 // it: straight, or along the view for orthographic cameras.
 fn eyeDistance(world:vec3<f32>)->f32 {
@@ -58,7 +60,7 @@ fn output(pos: vec3<f32>, normal: vec3<f32>, color: vec4<f32>) -> Out {
  if dot(normal,normal)>0.0 {
   o.normal=normalize((inst.normal*vec4<f32>(normal,0.0)).xyz);o.spec=inst.normal[3].xy;o.absorption.w=inst.normal[2].w;
  }
- o.color=vec4<f32>(decode(color.rgb),1.0);o.uv=vec2<f32>(0.0);o.point=0.0;return o;
+ o.color=vec4<f32>(decode(color.rgb),1.0);o.uv=vec2<f32>(0.0);o.flags=vec4<f32>(0.0);return o;
 }
 fn instanceBaseColor(ii:u32)->vec4<f32> {
  let c=instances[ii].coat;

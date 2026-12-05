@@ -11,6 +11,7 @@ type statsBatchKey struct {
 	normal       *Texture
 	displacement *VertexDisplacement
 	shader       *MaterialShader
+	doubleSided  bool
 }
 
 var _ [128 - unsafe.Sizeof(statsBatchKey{})]byte
@@ -147,6 +148,7 @@ func (f Frame) statsWithDrawn(drawn []bool, scratch *StatsScratch, precomputedSp
 		k := statsBatchKey{geometry: frameGeometryKey(f, i), outline: geom.Outline, displacement: geom.Displacement}
 		if geom.Material != nil {
 			k.shader = geom.Material.Shader
+			k.doubleSided = geom.Material.DoubleSided
 		}
 		if mapped(*geom) {
 			k.texture = baseMap(geom.Material)

@@ -504,21 +504,24 @@ func rasterShadowTriangle(f *Frame, m *shadowMap, corners [3]clipCorner, materia
 		z[k] = c.z / c.w
 	}
 	area := edge(x[0], y[0], x[1], y[1], x[2], y[2])
-	if area >= -.000001 {
+	sign := float32(-1)
+	if material.doubleSided() && area > .000001 {
+		sign = 1
+	} else if area >= -.000001 {
 		return
 	}
-	owns := func(a, b int) bool { dx, dy := x[a]-x[b], y[a]-y[b]; return dy < 0 || dy == 0 && dx > 0 }
+	owns := func(a, b int) bool { dx, dy := (x[b]-x[a])*sign, (y[b]-y[a])*sign; return dy < 0 || dy == 0 && dx > 0 }
 	own0, own1, own2 := owns(1, 2), owns(2, 0), owns(0, 1)
 	loX, hiX := max(0, int(math.Floor(float64(min(x[0], x[1], x[2]))))), min(m.size-1, int(math.Ceil(float64(max(x[0], x[1], x[2])))))
 	loY, hiY := max(0, int(math.Floor(float64(min(y[0], y[1], y[2]))))), min(m.size-1, int(math.Ceil(float64(max(y[0], y[1], y[2])))))
 	for py := loY; py <= hiY; py++ {
 		for px := loX; px <= hiX; px++ {
 			cx, cy := float32(px)+.5, float32(py)+.5
-			e0, e1, e2 := -edge(x[1], y[1], x[2], y[2], cx, cy), -edge(x[2], y[2], x[0], y[0], cx, cy), -edge(x[0], y[0], x[1], y[1], cx, cy)
+			e0, e1, e2 := edge(x[1], y[1], x[2], y[2], cx, cy)*sign, edge(x[2], y[2], x[0], y[0], cx, cy)*sign, edge(x[0], y[0], x[1], y[1], cx, cy)*sign
 			if e0 < 0 || e1 < 0 || e2 < 0 || e0 == 0 && !own0 || e1 == 0 && !own1 || e2 == 0 && !own2 {
 				continue
 			}
-			a, b := -e0/area, -e1/area
+			a, b := e0*sign/area, e1*sign/area
 			c := 1 - a - b
 			d := a*z[0] + b*z[1] + c*z[2]
 			if d < 0 || d > 1 {
@@ -540,6 +543,9 @@ func rasterShadowTriangle(f *Frame, m *shadowMap, corners [3]clipCorner, materia
 					n := corners[0].normal.Scale(qa).Add(corners[1].normal.Scale(qb)).Add(corners[2].normal.Scale(qc))
 					if n.Dot(n) != 0 {
 						n = n.Normalize()
+						if sign > 0 {
+							n = n.Scale(-1)
+						}
 					}
 					var base [4]float32
 					base[3] = alpha

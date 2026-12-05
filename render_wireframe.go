@@ -98,7 +98,7 @@ func wireRender(f Frame, cols, rows int) string {
 			// Dense meshes are drawn by their feature lines instead.
 			for i := 0; i+2 < len(g.Indices); i += 3 {
 				a, b, cc := g.Vertices[g.Indices[i]].Position, g.Vertices[g.Indices[i+1]].Position, g.Vertices[g.Indices[i+2]].Position
-				if frontFacing(cells, a, b, cc) {
+				if g.Material.doubleSided() || frontFacing(cells, a, b, cc) {
 					line(a, b)
 					line(b, cc)
 					line(cc, a)

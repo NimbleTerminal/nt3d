@@ -83,34 +83,38 @@ type gpuBatch struct {
 }
 
 type scenePipelineSet struct {
-	pipelines           [slotPipelines]*wgpu.RenderPipeline
-	holdoutPipeline     *wgpu.RenderPipeline
-	blendPipelines      [2]*wgpu.RenderPipeline
-	pointBlends         [2][4]*wgpu.RenderPipeline // by blend, then shape; [0][resolvedSplats] draws the shared slot's resolved splats
-	dropPipeline        *wgpu.RenderPipeline
-	outlinePipelines    [9]*wgpu.RenderPipeline
-	texturePipeline     *wgpu.RenderPipeline
-	cutoutPipeline      *wgpu.RenderPipeline
-	textureBlends       [2]*wgpu.RenderPipeline
-	spritePipelines     [3]*wgpu.RenderPipeline
-	environmentPipeline *wgpu.RenderPipeline
+	pipelines             [slotPipelines]*wgpu.RenderPipeline
+	meshDoublePipeline    *wgpu.RenderPipeline
+	holdoutPipeline       *wgpu.RenderPipeline
+	holdoutDoublePipeline *wgpu.RenderPipeline
+	blendPipelines        [2]*wgpu.RenderPipeline
+	pointBlends           [2][4]*wgpu.RenderPipeline // by blend, then shape; [0][resolvedSplats] draws the shared slot's resolved splats
+	dropPipeline          *wgpu.RenderPipeline
+	outlinePipelines      [9]*wgpu.RenderPipeline
+	texturePipeline       *wgpu.RenderPipeline
+	textureDoublePipeline *wgpu.RenderPipeline
+	cutoutPipeline        *wgpu.RenderPipeline
+	cutoutDoublePipeline  *wgpu.RenderPipeline
+	textureBlends         [2]*wgpu.RenderPipeline
+	spritePipelines       [3]*wgpu.RenderPipeline
+	environmentPipeline   *wgpu.RenderPipeline
 }
 
 func (ps *scenePipelineSet) release() {
-	if ps.environmentPipeline != nil {
-		ps.environmentPipeline.Release()
-	}
-	if ps.holdoutPipeline != nil {
-		ps.holdoutPipeline.Release()
-	}
-	if ps.dropPipeline != nil {
-		ps.dropPipeline.Release()
-	}
-	if ps.cutoutPipeline != nil {
-		ps.cutoutPipeline.Release()
-	}
-	if ps.texturePipeline != nil {
-		ps.texturePipeline.Release()
+	for _, p := range []*wgpu.RenderPipeline{
+		ps.environmentPipeline,
+		ps.meshDoublePipeline,
+		ps.holdoutPipeline,
+		ps.holdoutDoublePipeline,
+		ps.dropPipeline,
+		ps.cutoutPipeline,
+		ps.cutoutDoublePipeline,
+		ps.texturePipeline,
+		ps.textureDoublePipeline,
+	} {
+		if p != nil {
+			p.Release()
+		}
 	}
 	for _, p := range slices.Concat(
 		ps.pipelines[:],
@@ -146,7 +150,7 @@ type gpuShared struct {
 	pointLayout            *wgpu.PipelineLayout
 	msaaSets               [2]scenePipelineSet
 	zeros, zeroRun         *wgpu.Buffer
-	shadowPipelines        [4]*wgpu.RenderPipeline
+	shadowPipelines        [7]*wgpu.RenderPipeline
 	materialBindLayout     *wgpu.BindGroupLayout
 	spriteBindLayout       *wgpu.BindGroupLayout
 	textureLayout          *wgpu.PipelineLayout
@@ -687,7 +691,7 @@ type gpuRenderer struct {
 	shadowLayout           *wgpu.BindGroupLayout
 	noShadow, shadowTarget shadowTarget
 	shadowActive           bool
-	shadowPipelines        [4]*wgpu.RenderPipeline
+	shadowPipelines        [7]*wgpu.RenderPipeline
 	materialBindLayout     *wgpu.BindGroupLayout
 	spriteBindLayout       *wgpu.BindGroupLayout
 	textureLayout          *wgpu.PipelineLayout
@@ -696,13 +700,17 @@ type gpuRenderer struct {
 	hookUniforms           map[hookUniformKey]*wgpu.Buffer
 	hookBinds              map[hookBindKey]*wgpu.BindGroup
 	texturePipeline        *wgpu.RenderPipeline
+	textureDoublePipeline  *wgpu.RenderPipeline
 	cutoutPipeline         *wgpu.RenderPipeline
+	cutoutDoublePipeline   *wgpu.RenderPipeline
 	procDownGroup          *wgpu.BindGroupLayout
 	procDownPipes          [2]*wgpu.RenderPipeline
 	// Transparent meshes' back faces, then front faces: untextured and textured.
-	holdoutPipeline *wgpu.RenderPipeline
-	blendPipelines  [2]*wgpu.RenderPipeline
-	textureBlends   [2]*wgpu.RenderPipeline
+	meshDoublePipeline    *wgpu.RenderPipeline
+	holdoutPipeline       *wgpu.RenderPipeline
+	holdoutDoublePipeline *wgpu.RenderPipeline
+	blendPipelines        [2]*wgpu.RenderPipeline
+	textureBlends         [2]*wgpu.RenderPipeline
 	// Points bind their records and order in place of items: opaque points
 	// through pipelines[0], blended ones through pointBlends, alpha then
 	// additive, hard then soft then Gaussian. Alpha points read the sort's
@@ -1472,13 +1480,18 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 							continue
 						}
 						transmitted = true
+						double := geom.Material.doubleSided()
 						if mapped(*geom) {
 							if d.geom.batches[slotTextured].count > 0 {
-								g.setHookOrTexturedPipeline(pass, geom, pipeTexture, hookPipeOpaque)
+								texPipe, hookKind := pipeTexture, hookPipeOpaque
+								if double {
+									texPipe, hookKind = pipeTextureDouble, hookPipeOpaqueDouble
+								}
+								g.setHookOrTexturedPipeline(pass, geom, texPipe, hookKind)
 								g.drawTextured(pass, f, d)
 							}
 						} else if b := d.geom.batches[slotMesh]; b.count > 0 {
-							g.setScenePipeline(pass, g.slotPipeline(slotMesh))
+							g.setScenePipeline(pass, g.meshScenePipeline(double))
 							pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 							pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count})
 						}
@@ -1570,18 +1583,30 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 						continue
 					}
 					if i == slotBox && mapped(*geom) && !fd.transparent() && !fd.transmitting() && d.geom.batches[slotTextured].count > 0 {
+						double := geom.Material.doubleSided()
+						cutout := geom.Material != nil && geom.Material.cutout()
 						var pipe *wgpu.RenderPipeline
 						if hasShaderHook(*geom) {
 							kind := hookPipeOpaque
-							if geom.Material != nil && geom.Material.cutout() {
+							switch {
+							case cutout && double:
+								kind = hookPipeCutoutDouble
+							case cutout:
 								kind = hookPipeCutout
+							case double:
+								kind = hookPipeOpaqueDouble
 							}
 							pipe = g.hookPipelineFor(geom, kind)
 						}
 						if pipe == nil {
-							if geom.Material != nil && geom.Material.cutout() {
+							switch {
+							case cutout && double:
+								pipe = g.scenePipeline(pipeCutoutDouble)
+							case cutout:
 								pipe = g.scenePipeline(pipeCutout)
-							} else {
+							case double:
+								pipe = g.scenePipeline(pipeTextureDouble)
+							default:
 								pipe = g.scenePipeline(pipeTexture)
 							}
 						}
@@ -1595,11 +1620,12 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 						g.drawSprite(pass, f, d)
 						curPipe = nil
 					case i == slotMesh:
+						double := geom.Material.doubleSided()
 						var pipe *wgpu.RenderPipeline
 						if fd.holdout() {
-							pipe = g.holdoutScenePipeline()
+							pipe = g.holdoutScenePipeline(double)
 						} else {
-							pipe = g.slotPipeline(slotMesh)
+							pipe = g.meshScenePipeline(double)
 						}
 						setPipe(pipe)
 						pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
@@ -1725,29 +1751,37 @@ func (g *gpuRenderer) multisample() gputypes.MultisampleState {
 
 func (g *gpuRenderer) currentPipelineSet() scenePipelineSet {
 	return scenePipelineSet{
-		pipelines:           g.pipelines,
-		holdoutPipeline:     g.holdoutPipeline,
-		blendPipelines:      g.blendPipelines,
-		pointBlends:         g.pointBlends,
-		dropPipeline:        g.dropPipeline,
-		outlinePipelines:    g.outlinePipelines,
-		texturePipeline:     g.texturePipeline,
-		cutoutPipeline:      g.cutoutPipeline,
-		textureBlends:       g.textureBlends,
-		spritePipelines:     g.spritePipelines,
-		environmentPipeline: g.environmentPipeline,
+		pipelines:             g.pipelines,
+		meshDoublePipeline:    g.meshDoublePipeline,
+		holdoutPipeline:       g.holdoutPipeline,
+		holdoutDoublePipeline: g.holdoutDoublePipeline,
+		blendPipelines:        g.blendPipelines,
+		pointBlends:           g.pointBlends,
+		dropPipeline:          g.dropPipeline,
+		outlinePipelines:      g.outlinePipelines,
+		texturePipeline:       g.texturePipeline,
+		textureDoublePipeline: g.textureDoublePipeline,
+		cutoutPipeline:        g.cutoutPipeline,
+		cutoutDoublePipeline:  g.cutoutDoublePipeline,
+		textureBlends:         g.textureBlends,
+		spritePipelines:       g.spritePipelines,
+		environmentPipeline:   g.environmentPipeline,
 	}
 }
 
 func (g *gpuRenderer) applyPipelineSet(ps scenePipelineSet) {
 	g.pipelines = ps.pipelines
+	g.meshDoublePipeline = ps.meshDoublePipeline
 	g.holdoutPipeline = ps.holdoutPipeline
+	g.holdoutDoublePipeline = ps.holdoutDoublePipeline
 	g.blendPipelines = ps.blendPipelines
 	g.pointBlends = ps.pointBlends
 	g.dropPipeline = ps.dropPipeline
 	g.outlinePipelines = ps.outlinePipelines
 	g.texturePipeline = ps.texturePipeline
+	g.textureDoublePipeline = ps.textureDoublePipeline
 	g.cutoutPipeline = ps.cutoutPipeline
+	g.cutoutDoublePipeline = ps.cutoutDoublePipeline
 	g.textureBlends = ps.textureBlends
 	g.spritePipelines = ps.spritePipelines
 	g.environmentPipeline = ps.environmentPipeline
@@ -1769,12 +1803,16 @@ func (g *gpuRenderer) activateSampleCount(dev *wgpu.Device, msaa bool) error {
 
 // holdoutPipelineMS draws a depth-only occluder with zero-alpha blending so
 // browsers that drop zero color write masks still leave color untouched.
-func holdoutPipelineMS(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, ms gputypes.MultisampleState) (*wgpu.RenderPipeline, error) {
+func holdoutPipelineMS(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, cull gputypes.CullMode, ms gputypes.MultisampleState) (*wgpu.RenderPipeline, error) {
 	blend := gputypes.BlendStateAlpha()
+	label := "holdout mesh"
+	if cull == gputypes.CullModeNone {
+		label = "double-sided holdout mesh"
+	}
 	return dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-		Label: "holdout mesh", Layout: layout,
+		Label: label, Layout: layout,
 		Vertex:       wgpu.VertexState{Module: shader, EntryPoint: "vs_holdout"},
-		Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeBack},
+		Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull},
 		DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
 		Multisample:  ms,
 		Fragment:     &wgpu.FragmentState{Module: shader, EntryPoint: "fs_holdout", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, Blend: &blend, WriteMask: gputypes.ColorWriteMaskAll}}},
@@ -1946,7 +1984,7 @@ func (g *gpuRenderer) releaseResources() {
 	g.pointBindLayout = nil
 	g.layout = nil
 	g.bindLayout = nil
-	g.shadowPipelines = [4]*wgpu.RenderPipeline{}
+	g.shadowPipelines = [7]*wgpu.RenderPipeline{}
 	g.shadowLayout = nil
 	g.shader = nil
 	g.shared.release()

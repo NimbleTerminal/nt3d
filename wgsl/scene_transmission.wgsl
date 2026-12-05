@@ -73,7 +73,7 @@ fn oitPack(rgb:vec3<f32>,rawAlpha:f32,z:f32)->OITOut {
  var side=1.0;if !front {side=-1.0;}
  o.normal*=side;o.tangent.w*=side;
  let gx=dpdx(o.uv);let gy=dpdy(o.uv);
- let t=sampleMap(o.uv,gx,gy,o.repeat);
+ let t=sampleMap(o.uv,gx,gy,o.flags.y);
  let n=surfaceNormal(o,dpdx(o.normalUV.xy),dpdy(o.normalUV.xy),dpdx(o.world),dpdy(o.world));
  var base=mapColor(t.rgb)*o.color.rgb;
  var alpha=t.a*o.cut;
@@ -84,7 +84,7 @@ fn oitPack(rgb:vec3<f32>,rawAlpha:f32,z:f32)->OITOut {
 }
 @fragment fn fs_oit_outline_blend(o:Out)->OITOut {
  let gx=dpdx(o.uv);let gy=dpdy(o.uv);
- var alpha=sampleMap(o.uv,gx,gy,o.repeat).a*o.cut;
+ var alpha=sampleMap(o.uv,gx,gy,o.flags.y).a*o.cut;
  if nt3dHasMaterial {alpha=evalMaterialHook(o,vec3<f32>(0.0),vec3<f32>(1.0),alpha,gx,gy).a;}
  return oitPack(finish(o,o.color.rgb),alpha,o.clip.z);
 }

@@ -455,10 +455,32 @@ type Summary struct {
 	Area float64
 }
 
-// Triangles counts the model's faces.
+// Triangles counts the model's authored triangles across Objects. Double-sided
+// materials keep each triangle once and set Material.DoubleSided rather than
+// duplicating faces.
 func (m *Model) Triangles() (n int) {
+	if m == nil {
+		return 0
+	}
 	for _, o := range m.Objects {
 		n += len(o.Geometry.Indices) / 3
+	}
+	return n
+}
+
+// DrawnTriangles counts the triangle sides the renderers draw across Objects,
+// counting each triangle twice when its material draws both sides
+// (Material.DoubleSided or Material.Alpha == nt3d.AlphaTransparent).
+func (m *Model) DrawnTriangles() (n int) {
+	if m == nil {
+		return 0
+	}
+	for _, o := range m.Objects {
+		t := len(o.Geometry.Indices) / 3
+		if mat := o.Geometry.Material; mat != nil && (mat.DoubleSided || mat.Alpha == nt3d.AlphaTransparent) {
+			t *= 2
+		}
+		n += t
 	}
 	return n
 }

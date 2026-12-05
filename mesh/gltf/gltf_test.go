@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"os"
 	"strings"
 	"testing"
 
@@ -236,13 +237,14 @@ func TestGLTFMaterials(t *testing.T) {
 		t.Errorf("gray: %v, material %+v", g.Vertices[0].Color, g.Material)
 	}
 	leaf := byName["leaf"].Geometry
-	if m := leaf.Material; m == nil || m.Shading != nt3d.ShadePBR || m.PBR.Roughness != 1 || m.Alpha != nt3d.AlphaCutout || m.Threshold != .4 || m.Texture == nil || !m.Repeat || m.Tint || m.Phong.Specular != 0 {
+	if m := leaf.Material; m == nil || !m.DoubleSided || m.Shading != nt3d.ShadePBR || m.PBR.Roughness != 1 || m.Alpha != nt3d.AlphaCutout || m.Threshold != .4 || m.Texture == nil || !m.Repeat || m.Tint || m.Phong.Specular != 0 {
 		t.Errorf("leaf material %+v", m)
 	} else if a := m.Texture.At(0, 0).(color.RGBA).A; a != 128 {
 		t.Errorf("leaf texture lost its alpha: %d", a)
 	}
-	if len(leaf.Indices) != 12 || leaf.Vertices[leaf.Indices[6]].Normal.Dot(leaf.Vertices[leaf.Indices[0]].Normal) >= 0 {
-		t.Errorf("double-sided leaf: %d indices", len(leaf.Indices))
+	// Without authored normals, flat normals use 3 vertices per triangle: 6 vertices and 6 indices (down from 12).
+	if len(leaf.Indices) != 6 || len(leaf.Vertices) != 6 {
+		t.Errorf("double-sided leaf copied faces: %d indices, %d vertices (want 6 and 6)", len(leaf.Indices), len(leaf.Vertices))
 	}
 	if g := byName["glass"].Geometry; g.Material == nil || g.Material.Alpha != nt3d.AlphaTransparent || g.Vertices[0].Color.A != 64 || g.Material.Shading != nt3d.ShadePBR || g.Material.PBR.Roughness != .2 || g.Material.PBR.Metallic != 0 {
 		t.Errorf("glass: %+v, color %v", g.Material, g.Vertices[0].Color)
@@ -811,16 +813,15 @@ func TestGLTFTangents(t *testing.T) {
 		m, err := Decode(glb(t, doc), nil)
 		check(t, err)
 		g := m.Objects[0].Geometry
-		if len(g.Tangents) != len(g.Vertices) || len(g.Vertices) != 6 {
-			t.Fatalf("%d tangents for %d vertices", len(g.Tangents), len(g.Vertices))
+		if g.Material == nil || !g.Material.DoubleSided {
+			t.Fatalf("expected Material.DoubleSided on decoded object, got %+v", g.Material)
+		}
+		if len(g.Tangents) != len(g.Vertices) || len(g.Vertices) != 3 || len(g.Indices) != 3 {
+			t.Fatalf("%d tangents, %d vertices, %d indices; want 3 each without face duplication", len(g.Tangents), len(g.Vertices), len(g.Indices))
 		}
 		for i, v := range g.Vertices {
-			want := float32(-1)
-			if v.Normal.Y > 0 { // The back copy; the front faces -Y.
-				want = 1
-			}
-			if g.Tangents[i].W != want {
-				t.Fatalf("vertex %d (normal %v) W %v", i, v.Normal, g.Tangents[i].W)
+			if v.Normal.Y >= 0 || g.Tangents[i].W != -1 {
+				t.Fatalf("vertex %d (normal %v) W %v, want front-facing -Y normal and W -1", i, v.Normal, g.Tangents[i].W)
 			}
 		}
 	})
@@ -941,5 +942,143 @@ func TestGLTFHierarchyTooDeepIsTooComplex(t *testing.T) {
 	_, err := Decode(glb(t, doc), nil)
 	if !errors.Is(err, nt3dmesh.ErrTooComplex) || errors.Is(err, nt3dmesh.ErrTooLarge) {
 		t.Fatalf("1100 levels: error %v, want ErrTooComplex and not ErrTooLarge", err)
+	}
+}
+
+// Double-sided glTF materials set Material.DoubleSided without duplicating
+// faces: MaxTriangles budgets count authored faces once, Model.Triangles and
+// Model.DrawnTriangles distinguish authored from two-sided faces, deformed
+// assets stay half the size, and KHR_materials_variants can toggle doubleSided
+// across shared instances without warnings.
+func TestDoubleSidedGLTFWithoutCopyingFaces(t *testing.T) {
+	// 1. Two-triangle quad with doubleSided: true fits under MaxTriangles: 2 in both
+	// full and AssetOnly decodes, and reports 2 authored / 4 drawn triangles.
+	quadDoc := gltfDoc(prim{
+		positions: [][3]float32{{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}},
+		normals:   [][3]float32{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}},
+		indices:   []uint16{0, 2, 1, 0, 3, 2},
+	})
+	quadDoc.Materials = []*gltf.Material{{
+		Name:        "DoubleCanopy",
+		DoubleSided: true,
+		PBRMetallicRoughness: &gltf.PBRMetallicRoughness{
+			BaseColorFactor: &[4]float64{0.2, 0.7, 0.4, 1},
+			MetallicFactor:  gltf.Float(0),
+			RoughnessFactor: gltf.Float(0.6),
+		},
+	}}
+	quadDoc.Meshes[0].Primitives[0].Material = gltf.Index(0)
+	quadGLB := glb(t, quadDoc)
+
+	m, err := Decode(quadGLB, &nt3dmesh.Options{MaxTriangles: 2})
+	check(t, err)
+	if m.Triangles() != 2 || m.DrawnTriangles() != 4 {
+		t.Fatalf("Triangles()=%d DrawnTriangles()=%d, want 2 and 4", m.Triangles(), m.DrawnTriangles())
+	}
+	if _, err := Decode(quadGLB, &nt3dmesh.Options{MaxTriangles: 1}); !errors.Is(err, nt3dmesh.ErrTooManyTriangles) {
+		t.Fatalf("2-triangle doubleSided quad under MaxTriangles=1: err=%v, want ErrTooManyTriangles", err)
+	}
+	only, err := Decode(quadGLB, &nt3dmesh.Options{AssetOnly: true, MaxTriangles: 2})
+	check(t, err)
+	if only.Asset == nil || only.Asset.Triangles() != 2 {
+		t.Fatalf("AssetOnly doubleSided Asset.Triangles()=%d, want 2", only.Asset.Triangles())
+	}
+
+	// 2. Deformed double-sided fixture (testdata/animated.gltf: 6 authored vertices, 4 authored triangles).
+	animBytes, err := os.ReadFile("testdata/animated.gltf")
+	check(t, err)
+	animModel, err := Decode(animBytes, &nt3dmesh.Options{MaxTriangles: 4})
+	check(t, err)
+	if animModel.Triangles() != 4 || animModel.DrawnTriangles() != 8 || len(animModel.Objects[0].Geometry.Vertices) != 6 {
+		t.Fatalf("animated.gltf: tris=%d drawn=%d verts=%d, want 4, 8, 6", animModel.Triangles(), animModel.DrawnTriangles(), len(animModel.Objects[0].Geometry.Vertices))
+	}
+	if mat := animModel.Objects[0].Geometry.Material; mat == nil || !mat.DoubleSided {
+		t.Fatalf("animated.gltf missing Material.DoubleSided: %+v", mat)
+	}
+
+	// 3. KHR_materials_variants switching between single-sided and double-sided materials
+	// emits zero warnings, keeps SharedGeometry, and renders back faces only on the double-sided variant.
+	varDoc := gltfDoc(prim{
+		positions: [][3]float32{{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}},
+		normals:   [][3]float32{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}},
+		indices:   []uint16{0, 1, 2, 0, 2, 3},
+	})
+	varDoc.ExtensionsUsed = []string{"KHR_materials_variants"}
+	varDoc.Extensions = gltf.Extensions{
+		"KHR_materials_variants": map[string]any{
+			"variants": []map[string]any{
+				{"name": "Single"},
+				{"name": "TwoSided"},
+			},
+		},
+	}
+	varDoc.Materials = []*gltf.Material{
+		{
+			Name:        "OneWay",
+			DoubleSided: false,
+			PBRMetallicRoughness: &gltf.PBRMetallicRoughness{
+				BaseColorFactor: &[4]float64{0.9, 0.2, 0.2, 1},
+				MetallicFactor:  gltf.Float(0),
+				RoughnessFactor: gltf.Float(0.5),
+			},
+		},
+		{
+			Name:        "BothWays",
+			DoubleSided: true,
+			PBRMetallicRoughness: &gltf.PBRMetallicRoughness{
+				BaseColorFactor: &[4]float64{0.2, 0.85, 0.3, 1},
+				MetallicFactor:  gltf.Float(0),
+				RoughnessFactor: gltf.Float(0.5),
+			},
+		},
+	}
+	varDoc.Meshes[0].Primitives[0].Material = gltf.Index(0)
+	varDoc.Meshes[0].Primitives[0].Extensions = gltf.Extensions{
+		"KHR_materials_variants": map[string]any{
+			"mappings": []map[string]any{
+				{"material": 0, "variants": []int{0}},
+				{"material": 1, "variants": []int{1}},
+			},
+		},
+	}
+	varModel, err := Decode(glb(t, varDoc), nil)
+	check(t, err)
+	if len(varModel.Warnings) != 0 {
+		t.Fatalf("unexpected warnings on doubleSided material variant: %v", varModel.Warnings)
+	}
+	sc := nt3d.NewScene()
+	bg := color.RGBA{12, 14, 18, 255}
+	sc.SetLook(nt3d.Look{Background: bg, Lighting: nt3d.DefaultLighting()})
+	root, err := varModel.AddTo(sc, nt3d.Root, "panel")
+	check(t, err)
+
+	// In glTF Y-up -> nt3d Z-up: glTF +Z normal becomes nt3d -Y normal, so Azimuth 90 (+Y looking -Y) views the back face.
+	backCam := nt3d.DefaultCamera()
+	backCam.Projection = nt3d.Perspective
+	backCam.Distance = 2.5
+	backCam.Elevation = 0
+	backCam.Azimuth = 90
+
+	fDefault, err := sc.Frame(backCam, 48, 48)
+	check(t, err)
+	if fDefault.Draws[0].Shared == 0 || fDefault.Draws[0].Geometry.Material.DoubleSided {
+		t.Fatalf("default variant should be shared and single-sided: shared=%d mat=%+v", fDefault.Draws[0].Shared, fDefault.Draws[0].Geometry.Material)
+	}
+	imgDefault, err := nt3d.NewSoftwareRenderer().Render(fDefault)
+	check(t, err)
+	if got := imgDefault.(*image.RGBA).RGBAAt(24, 24); got != bg {
+		t.Fatalf("single-sided variant drew back face: %v != %v", got, bg)
+	}
+
+	check(t, sc.SetMaterialVariant(root, "TwoSided"))
+	fTwo, err := sc.Frame(backCam, 48, 48)
+	check(t, err)
+	if fTwo.Draws[0].Shared != fDefault.Draws[0].Shared || !fTwo.Draws[0].Geometry.Material.DoubleSided {
+		t.Fatalf("TwoSided variant lost SharedGeometry or DoubleSided: shared=%d mat=%+v", fTwo.Draws[0].Shared, fTwo.Draws[0].Geometry.Material)
+	}
+	imgTwo, err := nt3d.NewSoftwareRenderer().Render(fTwo)
+	check(t, err)
+	if got := imgTwo.(*image.RGBA).RGBAAt(24, 24); got.G <= got.R || got == bg {
+		t.Fatalf("TwoSided variant did not draw back face: %v", got)
 	}
 }

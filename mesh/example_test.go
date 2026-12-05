@@ -41,3 +41,21 @@ func ExampleGaussianModel() {
 	// 3 true <nil>
 	// true
 }
+
+// Triangles reports authored triangles across a Model's Objects, while
+// DrawnTriangles counts two-sided surfaces (Material.DoubleSided or
+// AlphaTransparent) twice.
+func ExampleModel_DrawnTriangles() {
+	quad := func(doubleSided bool) nt3dmesh.Object {
+		return nt3dmesh.Object{
+			Geometry: nt3d.Geometry{
+				Vertices: make([]nt3d.Vertex, 4),
+				Indices:  []uint32{0, 1, 2, 0, 2, 3},
+				Material: &nt3d.Material{DoubleSided: doubleSided},
+			},
+		}
+	}
+	m := &nt3dmesh.Model{Objects: []nt3dmesh.Object{quad(false), quad(true)}}
+	fmt.Println("authored:", m.Triangles(), "drawn sides:", m.DrawnTriangles())
+	// Output: authored: 4 drawn sides: 6
+}

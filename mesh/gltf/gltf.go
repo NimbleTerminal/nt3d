@@ -60,7 +60,7 @@ const GLTF nt3dmesh.Format = "gltf"
 // tinted by those colors when they are not white, and repeating unless its
 // sampler clamps. MASK becomes a cutout at the alpha cutoff, BLEND a
 // transparent material, and KHR_materials_unlit an unlit one. Double-sided
-// materials add each triangle facing the other way. Metallic and roughness
+// materials set Material.DoubleSided without duplicating triangles. Metallic and roughness
 // factors and metallic-roughness/occlusion textures map to Cook-Torrance GGX
 // PBR and a packed linear ORMMap, in Material.PBR. Emissive factors,
 // emissive maps, and KHR_materials_emissive_strength map to
@@ -159,7 +159,7 @@ type gltfDecoder struct {
 	depth     int
 	capture   bool
 	assetMode bool
-	sources   [][]vertexOrigin
+	sources   [][]uint32
 	doc       *gltf.Document
 	o         *nt3dmesh.Options
 	m         *nt3dmesh.Model
@@ -1006,9 +1006,6 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 	}
 	for k := range varLooks {
 		vl := &varLooks[k]
-		if vl.double != b.look.double {
-			d.warn("%s: variant material changes doubleSided; sharing default faces", name)
-		}
 		if vl.texture != nil {
 			uv, err := readUV(vl.mapping)
 			if err != nil {
@@ -1149,11 +1146,10 @@ type gltfBuilder struct {
 	remap    map[remapKey]uint32 // Source vertex to the piece's.
 }
 
-// remapKey names a piece vertex: its source vertex, which side, and which
-// of its tangent frames.
+// remapKey names a piece vertex: its source vertex and which of its tangent
+// frames.
 type remapKey struct {
 	index   uint32
-	back    bool
 	variant uint16
 }
 
@@ -1193,9 +1189,10 @@ func (b *gltfBuilder) nt3dMaterial() *nt3d.Material {
 
 func (d *gltfDecoder) lookMaterial(l gltfLook, hasColors, useBaseColor bool) *nt3d.Material {
 	m := nt3d.Material{
-		Texture: l.texture,
-		Repeat:  l.repeat && l.texture != nil,
-		Normal:  nt3d.NormalStyle{Map: l.normal, Strength: l.normalStrength, Repeat: l.normalRepeat && l.normal != nil},
+		Texture:     l.texture,
+		Repeat:      l.repeat && l.texture != nil,
+		DoubleSided: l.double,
+		Normal:      nt3d.NormalStyle{Map: l.normal, Strength: l.normalStrength, Repeat: l.normalRepeat && l.normal != nil},
 		Emission: nt3d.EmissionStyle{
 			Color: l.emissive, Intensity: l.emissiveIntensity,
 			Map: l.emissiveMap, Repeat: l.emissiveRepeat && l.emissiveMap != nil,
@@ -1319,38 +1316,33 @@ func (b *gltfBuilder) triangles(v []uint32) error {
 	if b.anyNormal && b.tangents == nil {
 		b.generateTangents(v, mirror)
 	}
-	for _, back := range []bool{false, true} {
-		if back && !b.look.double {
-			break
+	for t := 0; t+2 < len(v); t += 3 {
+		tri := [3]uint32{v[t], v[t+1], v[t+2]}
+		if mirror {
+			tri[1], tri[2] = tri[2], tri[1]
 		}
-		for t := 0; t+2 < len(v); t += 3 {
-			tri := [3]uint32{v[t], v[t+1], v[t+2]}
-			if mirror != back {
-				tri[1], tri[2] = tri[2], tri[1]
+		if !b.useBaseColor && b.look.alpha == gltf.AlphaMask && b.look.texture == nil {
+			// No texture to cut: a face shows if its corners average
+			// past the cutoff.
+			a := 0.0
+			for _, i := range tri {
+				c, _ := b.color(i)
+				a += float64(c.A) / 255 / 3
 			}
-			if !b.useBaseColor && b.look.alpha == gltf.AlphaMask && b.look.texture == nil {
-				// No texture to cut: a face shows if its corners average
-				// past the cutoff.
-				a := 0.0
-				for _, i := range tri {
-					c, _ := b.color(i)
-					a += float64(c.A) / 255 / 3
-				}
-				if a < b.look.cutoff {
-					continue
-				}
+			if a < b.look.cutoff {
+				continue
 			}
-			// Faces count against the limit as they are kept.
-			if err := b.d.budget.Take(1); err != nil {
-				return err
-			}
-			at := [3]int{t, t + 1, t + 2}
-			if mirror != back {
-				at[1], at[2] = at[2], at[1]
-			}
-			if err := b.face(tri, at, back); err != nil {
-				return err
-			}
+		}
+		// Faces count against the limit as they are kept.
+		if err := b.d.budget.Take(1); err != nil {
+			return err
+		}
+		at := [3]int{t, t + 1, t + 2}
+		if mirror {
+			at[1], at[2] = at[2], at[1]
+		}
+		if err := b.face(tri, at); err != nil {
+			return err
 		}
 	}
 	for i := first; i < len(b.d.m.Objects); i++ {
@@ -1424,7 +1416,7 @@ func (b *gltfBuilder) generateTangents(v []uint32, mirror bool) {
 // face adds a triangle, sharing vertices within the piece unless their
 // normals are computed per face. at is each corner's index in the
 // primitive's triangle list.
-func (b *gltfBuilder) face(tri [3]uint32, at [3]int, back bool) error {
+func (b *gltfBuilder) face(tri [3]uint32, at [3]int) error {
 	limit := pieceTriangles()
 	if b.anyNormal {
 		// Tangents or independent normal UVs take an extension record.
@@ -1447,7 +1439,7 @@ func (b *gltfBuilder) face(tri [3]uint32, at [3]int, back bool) error {
 	}
 	g := &b.piece.Geometry
 	for k, i := range tri {
-		key := remapKey{index: i, back: back}
+		key := remapKey{index: i}
 		var tangent *nt3d.Tangent
 		if b.tangents != nil {
 			t := b.tangents[i]
@@ -1463,9 +1455,6 @@ func (b *gltfBuilder) face(tri [3]uint32, at [3]int, back bool) error {
 			key.variant = b.variants[at[k]]
 			tangent = &t
 		}
-		if tangent != nil && back {
-			tangent.W = -tangent.W // Its normal is negated.
-		}
 		if j, ok := b.remap[key]; ok {
 			g.Indices = append(g.Indices, j)
 			continue
@@ -1473,9 +1462,6 @@ func (b *gltfBuilder) face(tri [3]uint32, at [3]int, back bool) error {
 		n := flat
 		if b.normals != nil {
 			n = transformNormal(b.world, b.normals[i])
-			if back {
-				n = n.Scale(-1)
-			}
 		}
 		c, plain := b.color(i)
 		j := uint32(len(g.Vertices))
@@ -1486,7 +1472,7 @@ func (b *gltfBuilder) face(tri [3]uint32, at [3]int, back bool) error {
 		g.Vertices = append(g.Vertices, nt3d.Vertex{Position: corners[k], Normal: n, Color: c})
 		if b.d.capture {
 			last := len(b.d.sources) - 1
-			b.d.sources[last] = append(b.d.sources[last], vertexOrigin{i, back})
+			b.d.sources[last] = append(b.d.sources[last], i)
 		}
 		b.piece.Plain = append(b.piece.Plain, plain)
 		if b.normalUV != nil {

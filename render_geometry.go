@@ -16,9 +16,10 @@ import (
 )
 
 type uploadSetGroup struct {
-	key  geometryKey
-	base *Texture
-	norm *Texture
+	key         geometryKey
+	base        *Texture
+	norm        *Texture
+	doubleSided bool
 }
 
 // Manual frames retain their frame-wide revision/index contract. Scene frames
@@ -875,6 +876,9 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []i
 		if d.holdout() {
 			flags |= 1 << 1
 		}
+		if geom.Material.doubleSided() {
+			flags |= 1 << 8
+		}
 		k := geomGroupKey{
 			geometry:     key,
 			outline:      geom.Outline,
@@ -1107,6 +1111,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 		if d.Geometry.Material != nil {
 			sg.base = baseMap(d.Geometry.Material)
 			sg.norm = normalMap(d.Geometry.Material)
+			sg.doubleSided = d.Geometry.Material.DoubleSided
 		}
 		if !seenSetGroups[sg] {
 			seenSetGroups[sg] = true
@@ -1495,6 +1500,7 @@ func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingI
 		if d.Geometry.Material != nil {
 			sg.base = baseMap(d.Geometry.Material)
 			sg.norm = normalMap(d.Geometry.Material)
+			sg.doubleSided = d.Geometry.Material.DoubleSided
 		}
 		if !g.uploadSeenGroups[sg] {
 			g.uploadSeenGroups[sg] = true

@@ -32,11 +32,11 @@ struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>,
 // target, and a browser refuses a target the fragment stage does not write
 // unless its write mask is zero, which the browser binding cannot say (it
 // omits a zero mask, and the default is every channel). So it is written.
-@fragment fn fs_shadow_cutout(o:ShadowOut)->@location(0) vec4<f32> {
+@fragment fn fs_shadow_cutout(@builtin(front_facing) front:bool,o:ShadowOut)->@location(0) vec4<f32> {
  let t=sampleMap(o.uv,vec2<f32>(0.0),vec2<f32>(0.0),o.repeat);
  var a=t.a;
  if nt3dHasMaterial {
-  var n=vec3<f32>(0.0);if dot(o.normal,o.normal)>0.0 {n=normalize(o.normal);}
+  var n=vec3<f32>(0.0);if dot(o.normal,o.normal)>0.0 {n=normalize(o.normal);if !front {n=-n;}}
   a=nt3d_material(o.world,n,viewAt(o.world),o.uv,vec2<f32>(0.0),vec2<f32>(0.0),vec4<f32>(t.rgb*o.color,t.a)).a;
  }
  if a<o.cut {discard;}
@@ -56,7 +56,7 @@ struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>,
  var corners=array<vec2<f32>,6>(vec2<f32>(-1.,-1.),vec2<f32>(1.,-1.),vec2<f32>(1.,1.),vec2<f32>(-1.,-1.),vec2<f32>(1.,1.),vec2<f32>(-1.,1.));
  let corner=corners[vi];let pos=vec3<f32>((lo.xy+hi.xy)*0.5+corner*radius,select(lo.z,item.color.x,item.color.y>0.5));
  var o:Out;o.clip=u.matrix*vec4<f32>(pos,1.0);o.clip.z+=-0.00001*o.clip.w;
- o.uv=corner;o.point=1.0;o.cut=item.a.w;o.color=vec4<f32>(0.0);o.normal=vec3<f32>(0.0);o.world=pos;return o;
+ o.uv=corner;o.flags=vec4<f32>(1.0,0.0,0.0,0.0);o.cut=item.a.w;o.color=vec4<f32>(0.0);o.normal=vec3<f32>(0.0);o.world=pos;return o;
 }
 
 // A fullscreen distant sky, independent of camera position and scene depth.

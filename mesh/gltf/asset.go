@@ -14,11 +14,6 @@ import (
 	nt3dmesh "nimbleterminal.dev/nt3d/mesh"
 )
 
-type vertexOrigin struct {
-	index uint32
-	back  bool
-}
-
 type cachedMeshPiece struct {
 	shared   *nt3d.SharedGeometry
 	geometry *nt3d.Geometry
@@ -418,38 +413,34 @@ func (d *gltfDecoder) sceneAsset() error {
 					origins := temp.sources[oi]
 					for _, mt := range morphs {
 						out := nt3d.MorphTarget{}
-						for _, o := range origins {
+						for _, src := range origins {
 							if len(mt.Positions) > 0 {
-								if int(o.index) >= len(mt.Positions) {
+								if int(src) >= len(mt.Positions) {
 									return fmt.Errorf("nt3dmesh: short morph target")
 								}
-								out.Positions = append(out.Positions, mt.Positions[o.index])
+								out.Positions = append(out.Positions, mt.Positions[src])
 							}
 							if len(mt.Normals) > 0 {
-								if int(o.index) >= len(mt.Normals) {
+								if int(src) >= len(mt.Normals) {
 									return fmt.Errorf("nt3dmesh: short morph normal")
 								}
-								v := mt.Normals[o.index]
-								if o.back {
-									v = v.Scale(-1)
-								}
-								out.Normals = append(out.Normals, v)
+								out.Normals = append(out.Normals, mt.Normals[src])
 							}
 							if len(mt.Tangents) > 0 && len(g.Tangents) > 0 {
-								if int(o.index) >= len(mt.Tangents) {
+								if int(src) >= len(mt.Tangents) {
 									return fmt.Errorf("nt3dmesh: short morph tangent")
 								}
-								out.Tangents = append(out.Tangents, mt.Tangents[o.index])
+								out.Tangents = append(out.Tangents, mt.Tangents[src])
 							}
 						}
 						def.Morphs = append(def.Morphs, out)
 					}
 					if sk != nil {
-						for _, o := range origins {
-							if int(o.index) >= len(influences) {
+						for _, src := range origins {
+							if int(src) >= len(influences) {
 								return fmt.Errorf("nt3dmesh: short skin attributes")
 							}
-							def.Influences = append(def.Influences, influences[o.index])
+							def.Influences = append(def.Influences, influences[src])
 						}
 					}
 				}

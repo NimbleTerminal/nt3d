@@ -131,7 +131,9 @@ type hookPipelineKind int
 
 const (
 	hookPipeOpaque hookPipelineKind = iota
+	hookPipeOpaqueDouble
 	hookPipeCutout
+	hookPipeCutoutDouble
 	hookPipeBlendBack
 	hookPipeBlendFront
 	hookPipeOutlineOpaque
@@ -168,19 +170,21 @@ func hookCreasePipeKind(creaseKind int) hookPipelineKind {
 }
 
 type gpuHookSampleSet struct {
-	opaque     *wgpu.RenderPipeline
-	cutout     *wgpu.RenderPipeline
-	blends     [2]*wgpu.RenderPipeline
-	outlines   [3]*wgpu.RenderPipeline
-	creases    [3]*wgpu.RenderPipeline
-	oit        *wgpu.RenderPipeline
-	oitOutline *wgpu.RenderPipeline
-	oitCrease  *wgpu.RenderPipeline
+	opaque       *wgpu.RenderPipeline
+	opaqueDouble *wgpu.RenderPipeline
+	cutout       *wgpu.RenderPipeline
+	cutoutDouble *wgpu.RenderPipeline
+	blends       [2]*wgpu.RenderPipeline
+	outlines     [3]*wgpu.RenderPipeline
+	creases      [3]*wgpu.RenderPipeline
+	oit          *wgpu.RenderPipeline
+	oitOutline   *wgpu.RenderPipeline
+	oitCrease    *wgpu.RenderPipeline
 }
 
 func (s *gpuHookSampleSet) release() {
 	for _, p := range []*wgpu.RenderPipeline{
-		s.opaque, s.cutout, s.blends[0], s.blends[1],
+		s.opaque, s.opaqueDouble, s.cutout, s.cutoutDouble, s.blends[0], s.blends[1],
 		s.outlines[0], s.outlines[1], s.outlines[2],
 		s.creases[0], s.creases[1], s.creases[2],
 		s.oit, s.oitOutline, s.oitCrease,
@@ -204,7 +208,7 @@ type gpuHookProgram struct {
 	pinned  bool   // Explicit GPUSession.Warm keeps the program compiled across idle stretches.
 	shader  *wgpu.ShaderModule
 	samples [2]gpuHookSampleSet
-	shadows [2]*wgpu.RenderPipeline
+	shadows [4]*wgpu.RenderPipeline
 }
 
 func (p *gpuHookProgram) release() {
@@ -453,6 +457,18 @@ func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram,
 				Fragment:     &wgpu.FragmentState{Module: prog.shader, EntryPoint: "fs_texture", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}},
 			})
 		}
+	case hookPipeOpaqueDouble:
+		if s.opaqueDouble == nil {
+			s.opaqueDouble, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
+				Label:        "hook double-sided textured mesh",
+				Layout:       g.hookLayout,
+				Vertex:       wgpu.VertexState{Module: prog.shader, EntryPoint: "vs_texture"},
+				Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
+				DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
+				Multisample:  ms,
+				Fragment:     &wgpu.FragmentState{Module: prog.shader, EntryPoint: "fs_texture", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}},
+			})
+		}
 	case hookPipeCutout:
 		if s.cutout == nil {
 			s.cutout, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
@@ -460,6 +476,18 @@ func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram,
 				Layout:       g.hookLayout,
 				Vertex:       wgpu.VertexState{Module: prog.shader, EntryPoint: "vs_texture"},
 				Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeBack},
+				DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
+				Multisample:  ms,
+				Fragment:     &wgpu.FragmentState{Module: prog.shader, EntryPoint: "fs_cutout", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}},
+			})
+		}
+	case hookPipeCutoutDouble:
+		if s.cutoutDouble == nil {
+			s.cutoutDouble, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
+				Label:        "hook double-sided cutout mesh",
+				Layout:       g.hookLayout,
+				Vertex:       wgpu.VertexState{Module: prog.shader, EntryPoint: "vs_texture"},
+				Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
 				DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
 				Multisample:  ms,
 				Fragment:     &wgpu.FragmentState{Module: prog.shader, EntryPoint: "fs_cutout", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}},
@@ -545,21 +573,30 @@ func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram,
 	return err
 }
 
-func (g *gpuRenderer) ensureHookShadowPipeline(dev *wgpu.Device, prog *gpuHookProgram, cutout bool) error {
+func (g *gpuRenderer) ensureHookShadowPipeline(dev *wgpu.Device, prog *gpuHookProgram, cutout, doubleSided bool) error {
 	g.shared.mu.Lock()
 	defer g.shared.mu.Unlock()
 	slot, fragment := 0, ""
 	if cutout {
 		slot, fragment = 1, "fs_shadow_cutout"
 	}
+	cull := gputypes.CullModeBack
+	if doubleSided {
+		slot += 2
+		cull = gputypes.CullModeNone
+	}
 	if prog.shadows[slot] != nil {
 		return nil
 	}
+	label := "hook vs_shadow_texture" + fragment
+	if doubleSided {
+		label += " double"
+	}
 	d := &wgpu.RenderPipelineDescriptor{
-		Label:        "hook vs_shadow_texture" + fragment,
+		Label:        label,
 		Layout:       g.hookLayout,
 		Vertex:       wgpu.VertexState{Module: prog.shader, EntryPoint: "vs_shadow_texture"},
-		Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeBack},
+		Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull},
 		DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
 		Multisample:  gputypes.DefaultMultisampleState(),
 	}
@@ -706,17 +743,21 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, activeDraws []int)
 			}
 		} else {
 			cutout := geom.Material != nil && geom.Material.cutout()
-			if cutout {
-				if err := g.ensureHookPipeline(dev, prog, hookPipeCutout); err != nil {
-					return err
-				}
-			} else {
-				if err := g.ensureHookPipeline(dev, prog, hookPipeOpaque); err != nil {
-					return err
-				}
+			double := geom.Material.doubleSided()
+			kind := hookPipeOpaque
+			switch {
+			case cutout && double:
+				kind = hookPipeCutoutDouble
+			case cutout:
+				kind = hookPipeCutout
+			case double:
+				kind = hookPipeOpaqueDouble
+			}
+			if err := g.ensureHookPipeline(dev, prog, kind); err != nil {
+				return err
 			}
 			if g.shadowActive && !d.transmitting() {
-				if err := g.ensureHookShadowPipeline(dev, prog, cutout); err != nil {
+				if err := g.ensureHookShadowPipeline(dev, prog, cutout, double); err != nil {
 					return err
 				}
 			}
@@ -807,8 +848,12 @@ func (g *gpuRenderer) hookPipelineFor(geom *Geometry, kind hookPipelineKind) *wg
 	switch kind {
 	case hookPipeOpaque:
 		return s.opaque
+	case hookPipeOpaqueDouble:
+		return s.opaqueDouble
 	case hookPipeCutout:
 		return s.cutout
+	case hookPipeCutoutDouble:
+		return s.cutoutDouble
 	case hookPipeBlendBack:
 		return s.blends[0]
 	case hookPipeBlendFront:

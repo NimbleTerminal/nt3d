@@ -16,6 +16,7 @@ const (
 	opaqueFaces = iota // Front faces, opaque: the usual pass.
 	backFaces
 	frontFaces
+	bothFaces // Both sides, opaque, negating normals and tangent handedness on back faces.
 )
 
 // blendOrder lists the drawn geometries with transparent triangles or

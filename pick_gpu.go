@@ -150,9 +150,10 @@ type gpuPicker struct {
 	idView    *wgpu.TextureView
 	depthView *wgpu.TextureView
 	// Meshes, boxes (and GPU boxes), points; textured meshes and
-	// cutouts, made with the textured layout.
-	mesh, box, point, texture, cutout *wgpu.RenderPipeline
-	mapStarts                         int // MapAsync calls, for tests.
+	// cutouts, made with the textured layout, plus lazy double-sided variants.
+	mesh, box, point, texture, cutout       *wgpu.RenderPipeline
+	meshDouble, textureDouble, cutoutDouble *wgpu.RenderPipeline
+	mapStarts                               int // MapAsync calls, for tests.
 }
 
 // pending is the number of picks queued or in flight.
@@ -471,6 +472,28 @@ func (s *GPUSession) encodePicks(enc *wgpu.CommandEncoder, f Frame, target GPUTa
 // pixels[i] for columns[i]), and the copy of each column into its slot.
 func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int, pixels [][2]int) error {
 	g, p := &s.g, &s.picks
+	var needMeshDouble, needTexDouble, needCutDouble bool
+	for _, d := range g.draws {
+		fd := &f.Draws[d.index]
+		geom := &fd.Geometry
+		if geom.Billboard != nil || fd.transparent() || geom.Displacement != nil || !geom.Material.doubleSided() {
+			continue
+		}
+		if mapped(*geom) {
+			if d.geom.batches[slotTextured].count > 0 && p.texture != nil {
+				if geom.Material != nil && geom.Material.cutout() && !fd.transmitting() {
+					needCutDouble = true
+				} else {
+					needTexDouble = true
+				}
+			}
+		} else if d.geom.batches[slotMesh].count > 0 {
+			needMeshDouble = true
+		}
+	}
+	if err := p.ensureDoublePipelines(s.dev, g, needMeshDouble, needTexDouble, needCutDouble); err != nil {
+		return err
+	}
 	pass, err := g.beginRenderPass(enc, &wgpu.RenderPassDescriptor{
 		Label:                  "nt3d pick",
 		ColorAttachments:       []wgpu.RenderPassColorAttachment{{View: p.idView, LoadOp: gputypes.LoadOpClear, StoreOp: gputypes.StoreOpStore}},
@@ -506,14 +529,25 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 				pass.DrawIndirect(d.set.gpuBoxes.args, uint64(GPUBoxIndirectBytes*(1+col)))
 				continue
 			}
+			double := geom.Material.doubleSided()
 			if b := d.geom.batches[slotMesh]; b.count > 0 && !mapped(*geom) {
-				setPipeline(p.mesh)
+				if double {
+					setPipeline(p.meshDouble)
+				} else {
+					setPipeline(p.mesh)
+				}
 				pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: first})
 			}
 			if b := d.geom.batches[slotTextured]; b.count > 0 && mapped(*geom) && p.texture != nil {
 				if geom.Material != nil && geom.Material.cutout() && !fd.transmitting() {
-					setPipeline(p.cutout)
+					if double {
+						setPipeline(p.cutoutDouble)
+					} else {
+						setPipeline(p.cutout)
+					}
+				} else if double {
+					setPipeline(p.textureDouble)
 				} else {
 					setPipeline(p.texture)
 				}
@@ -623,6 +657,40 @@ func (s *GPUSession) ensurePicks() (err error) {
 	return nil
 }
 
+func (p *gpuPicker) ensureDoublePipelines(dev *wgpu.Device, g *gpuRenderer, needMesh, needTex, needCutout bool) error {
+	makePipe := func(dst **wgpu.RenderPipeline, layout *wgpu.PipelineLayout, vertex, fragment string) error {
+		if *dst != nil {
+			return nil
+		}
+		var err error
+		*dst, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
+			Label: "nt3d pick double " + vertex + " " + fragment, Layout: layout,
+			Vertex:       wgpu.VertexState{Module: g.shader, EntryPoint: vertex},
+			Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
+			DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
+			Multisample:  gputypes.DefaultMultisampleState(),
+			Fragment:     &wgpu.FragmentState{Module: g.shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: gputypes.TextureFormatRGBA32Uint, WriteMask: gputypes.ColorWriteMaskAll}}},
+		})
+		return err
+	}
+	if needMesh {
+		if err := makePipe(&p.meshDouble, g.layout, "vs_pick_mesh", "fs_pick"); err != nil {
+			return err
+		}
+	}
+	if needTex && g.textureLayout != nil {
+		if err := makePipe(&p.textureDouble, g.textureLayout, "vs_pick_texture", "fs_pick"); err != nil {
+			return err
+		}
+	}
+	if needCutout && g.textureLayout != nil {
+		if err := makePipe(&p.cutoutDouble, g.textureLayout, "vs_pick_texture", "fs_pick_cutout"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // close waits for every map in flight to finish (Device.Poll(PollWait), so
 // no mapping outlives its buffer), unmaps and releases the slots, and
 // releases the targets and pipelines. Queued and undelivered picks are
@@ -645,7 +713,7 @@ func (p *gpuPicker) close(dev *wgpu.Device) {
 		}
 		*slot = pickSlot{}
 	}
-	for _, pl := range []*wgpu.RenderPipeline{p.mesh, p.box, p.point, p.texture, p.cutout} {
+	for _, pl := range []*wgpu.RenderPipeline{p.mesh, p.meshDouble, p.box, p.point, p.texture, p.textureDouble, p.cutout, p.cutoutDouble} {
 		if pl != nil {
 			pl.Release()
 		}

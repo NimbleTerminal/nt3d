@@ -100,6 +100,7 @@ func (b *meshBVH) build(g *Geometry, centroids []nt3dmath.Vec3, lo, hi int) int3
 // corners) are passed through, as at a cutout's gaps.
 func (b *meshBVH) nearest(g *Geometry, r nt3dmath.Ray, skip func(tri int, u, w float32) bool) (int, float32, bool) {
 	probe := r.Probe()
+	twoSided := g.Material.doubleSided()
 	best, found := float32(math.Inf(1)), -1
 	stack := make([]int32, 1, 64)
 	for len(stack) > 0 {
@@ -112,7 +113,7 @@ func (b *meshBVH) nearest(g *Geometry, r nt3dmath.Ray, skip func(tri int, u, w f
 		if node.count > 0 {
 			for _, t := range b.tris[node.start : node.start+node.count] {
 				i := 3 * int(t)
-				if d, u, w, ok := rayTriangle(r, g.Vertices[g.Indices[i]].Position, g.Vertices[g.Indices[i+1]].Position, g.Vertices[g.Indices[i+2]].Position); ok && d < best && (skip == nil || !skip(int(t), u, w)) {
+				if d, u, w, ok := rayTriangleSided(r, g.Vertices[g.Indices[i]].Position, g.Vertices[g.Indices[i+1]].Position, g.Vertices[g.Indices[i+2]].Position, twoSided); ok && d < best && (skip == nil || !skip(int(t), u, w)) {
 					best, found = d, int(t)
 				}
 			}

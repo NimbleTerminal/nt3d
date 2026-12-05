@@ -77,13 +77,6 @@ move to Done with their commit; git history has the details.
      `EXT_mesh_features`).
 - [ ] **Exact 3MF painting**: painted faces are approximated per face today;
   exact rendering means subdividing them.
-- [ ] **Double-sided glTF materials without copying faces**: `nt3d/mesh/gltf`
-  adds every triangle again facing the other way for `doubleSided` materials.
-  Blender exports most materials double-sided by default, so a whole imported
-  kit doubles in triangles, memory and vertex work, and the doubled faces count
-  against the loader's face budget. A per-material cull-none pipeline (GPU) and
-  no-cull rasterisation (software) would halve that. `Model.Triangles()` should
-  probably report authored as well as drawn triangles.
 
 ## Assets and licensing
 
@@ -178,6 +171,15 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **Double-sided glTF materials without copying faces**: `Material.DoubleSided`
+  draws, lights, shadows, and picks both sides of triangle meshes via lazy
+  `CullModeNone` + `@builtin(front_facing)` WebGPU pipelines and two-sided
+  software, wireframe, and BVH ray paths while keeping `SharedGeometry`
+  instancing intact; `nt3d/mesh/gltf` sets `Material.DoubleSided` instead of
+  duplicating reversed faces (including across `KHR_materials_variants`),
+  halving vertex/index memory and `Options.MaxTriangles` budget usage, while
+  `Model.Triangles()` and `Model.DrawnTriangles()` report authored and drawn
+  triangle counts.
 - **Gaussian clouds blend splat by splat across clouds**: every untextured
   Gaussian cloud of a frame is keyed as one slot, so overlapping clouds, such
   as the tiles of a streamed capture, blend in depth order where they meet.

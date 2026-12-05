@@ -107,6 +107,14 @@ type Material struct {
 	// taps, which would average it thin again.
 	Alpha     AlphaMode
 	Threshold float32
+	// DoubleSided draws both sides of every triangle, negating its normal
+	// and tangent handedness on back faces so they light as seen from
+	// behind, and casting shadows and answering picks from both sides. The
+	// zero value culls back faces (except on AlphaTransparent, which draws
+	// back faces before front faces). It is chosen by pipeline state, so
+	// Scene.ApplyMaterial preserves uploaded GPU mesh buffers and
+	// SharedGeometry instancing.
+	DoubleSided bool
 
 	// Phong is the highlight and reflection of a ShadePhong material.
 	Phong PhongStyle
@@ -287,8 +295,9 @@ func (m *Material) unlit() bool { return m != nil && m.Shading == ShadeUnlit }
 func (m *Material) cutout() bool {
 	return m != nil && (m.Alpha == AlphaCutout || m.Alpha == AlphaEdgeOn)
 }
-func (m *Material) edgeOn() bool  { return m != nil && m.Alpha == AlphaEdgeOn }
-func (m *Material) blended() bool { return m != nil && m.Alpha == AlphaTransparent }
+func (m *Material) edgeOn() bool      { return m != nil && m.Alpha == AlphaEdgeOn }
+func (m *Material) blended() bool     { return m != nil && m.Alpha == AlphaTransparent }
+func (m *Material) doubleSided() bool { return m != nil && m.DoubleSided }
 
 // HoldoutStyle is how an AlphaHoldout surface, which draws no color and
 // hides what is behind it, writes its depth. It is an error on a material

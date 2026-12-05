@@ -29,7 +29,7 @@ fn pointOutput(vi:u32,packed:u32)->Out {
  } else if lodScale>1.0 {
   r=min(r,32.0);
  }
- o.clip=vec4<f32>(o.clip.xy+corner*r*2.0/u.viewport.xy*o.clip.w,o.clip.zw);o.uv=corner;o.point=1.0;o.cut=c.a;return o;
+ o.clip=vec4<f32>(o.clip.xy+corner*r*2.0/u.viewport.xy*o.clip.w,o.clip.zw);o.uv=corner;o.flags.x=1.0;o.cut=c.a;return o;
 }
 @vertex fn vs_point(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return pointOutput(vi,ii);}
 @vertex fn vs_point_sorted(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return pointOutput(vi,order[run.start+ii]);}
@@ -42,7 +42,7 @@ fn meshOutput(vi:u32,ii:u32,side:f32)->Out {let p=items[vi];let bc=instanceBaseC
 @vertex fn vs_mesh_back(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return meshOutput(vi,ii,-1.0);}
 @vertex fn vs_holdout(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {
  let p=items[vi];let inst=instances[ii];
- var o:Out;o.uv=vec2<f32>(0.0);o.point=0.0;o.color=vec4<f32>(0.0);
+ var o:Out;o.uv=vec2<f32>(0.0);o.flags=vec4<f32>(0.0);o.color=vec4<f32>(0.0);
  if inst.normal[3][3]==0.0 {o.clip=vec4<f32>(0.0,0.0,2.0,1.0);return o;}
  var wp=(inst.world*vec4<f32>(p.a.xyz,1.0)).xyz;
  let off=inst.absorption.x;
@@ -76,7 +76,7 @@ fn clipStroke(a:vec4<f32>,b:vec4<f32>)->StrokeClip {
 // mixes between vertices.
 fn strokeOutput(vi:u32,a:vec4<f32>,b:vec4<f32>,ca:vec4<f32>,cb:vec4<f32>,width:f32,head:f32,bias:f32,wa:vec3<f32>,wb:vec3<f32>)->Out {
  let s=clipStroke(a,b);
- var o:Out;o.uv=vec2<f32>(0.0);o.point=0.0;o.color=ca;
+ var o:Out;o.uv=vec2<f32>(0.0);o.flags=vec4<f32>(0.0);o.color=ca;
  o.clip=vec4<f32>(0.0,0.0,2.0,1.0);
  if s.visible==0u {return o;}
  let pa=s.a.xy/s.a.w*u.viewport.xy*0.5;
@@ -148,7 +148,7 @@ fn creaseOutput(vi:u32,ii:u32)->Out {
   o.uv=mix(uva,uvb,param);
   o.cut=alpha;
   o.color.a=alpha;
-  o.repeat=select(0.0,1.0,(flags&1u)!=0u && inst.normal[3].z>0.5);
+  o.flags.y=select(0.0,1.0,(flags&1u)!=0u && inst.normal[3].z>0.5);
  }
  return o;
 }
@@ -156,7 +156,7 @@ fn creaseOutput(vi:u32,ii:u32)->Out {
 @vertex fn vs_arrow(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {
  let a=items[ii];return strokeOutput(vi,clipPosition(a.a.xyz,a.color.w),clipPosition(a.b.xyz,a.color.w),a.color,a.color,a.a.w,a.b.w,0.0,worldPosition(a.a.xyz,a.color.w),worldPosition(a.b.xyz,a.color.w));
 }
-@vertex fn vs_ui(@builtin(vertex_index) vi:u32)->Out {let p=items[vi];var o:Out;let x=p.a.x/u.viewport.x*2.0-1.0;let y=1.0-p.a.y/u.viewport.y*2.0;o.clip=vec4<f32>(x,y,0.0,1.0);o.color=vec4<f32>(decode(p.color.rgb),p.color.a);o.uv=vec2<f32>(0.0);o.point=0.0;return o;}
+@vertex fn vs_ui(@builtin(vertex_index) vi:u32)->Out {let p=items[vi];var o:Out;let x=p.a.x/u.viewport.x*2.0-1.0;let y=1.0-p.a.y/u.viewport.y*2.0;o.clip=vec4<f32>(x,y,0.0,1.0);o.color=vec4<f32>(decode(p.color.rgb),p.color.a);o.uv=vec2<f32>(0.0);o.flags=vec4<f32>(0.0);return o;}
 fn boxOutput(vi:u32,ii:u32)->Out {
 var corners=array<vec3<f32>,36>(vec3<f32>(0.0,0.0,0.0),vec3<f32>(0.0,1.0,0.0),vec3<f32>(1.0,1.0,0.0),vec3<f32>(0.0,0.0,0.0),vec3<f32>(1.0,1.0,0.0),vec3<f32>(1.0,0.0,0.0),vec3<f32>(0.0,0.0,1.0),vec3<f32>(1.0,0.0,1.0),vec3<f32>(1.0,1.0,1.0),vec3<f32>(0.0,0.0,1.0),vec3<f32>(1.0,1.0,1.0),vec3<f32>(0.0,1.0,1.0),vec3<f32>(0.0,0.0,0.0),vec3<f32>(1.0,0.0,0.0),vec3<f32>(1.0,0.0,1.0),vec3<f32>(0.0,0.0,0.0),vec3<f32>(1.0,0.0,1.0),vec3<f32>(0.0,0.0,1.0),vec3<f32>(0.0,1.0,0.0),vec3<f32>(0.0,1.0,1.0),vec3<f32>(1.0,1.0,1.0),vec3<f32>(0.0,1.0,0.0),vec3<f32>(1.0,1.0,1.0),vec3<f32>(1.0,1.0,0.0),vec3<f32>(0.0,0.0,0.0),vec3<f32>(0.0,0.0,1.0),vec3<f32>(0.0,1.0,1.0),vec3<f32>(0.0,0.0,0.0),vec3<f32>(0.0,1.0,1.0),vec3<f32>(0.0,1.0,0.0),vec3<f32>(1.0,0.0,0.0),vec3<f32>(1.0,1.0,0.0),vec3<f32>(1.0,1.0,1.0),vec3<f32>(1.0,0.0,0.0),vec3<f32>(1.0,1.0,1.0),vec3<f32>(1.0,0.0,1.0));
 var normals=array<vec3<f32>,6>(vec3<f32>(0.0,0.0,-1.0),vec3<f32>(0.0,0.0,1.0),vec3<f32>(0.0,-1.0,0.0),vec3<f32>(0.0,1.0,0.0),vec3<f32>(-1.0,0.0,0.0),vec3<f32>(1.0,0.0,0.0));
@@ -164,7 +164,8 @@ var normals=array<vec3<f32>,6>(vec3<f32>(0.0,0.0,-1.0),vec3<f32>(0.0,0.0,1.0),ve
 let p=items[ii];var o=output(p.a.xyz+corners[vi]*p.b.xyz,normals[vi/6u],p.color);o.spec=vec2<f32>(0.0);return o;}
 // Overlays are flat screen rectangles: no highlight, no fog.
 @fragment fn fs_overlay(o:Out)->@location(0) vec4<f32> {return o.color;}
-@fragment fn fs_main(o:Out)->@location(0) vec4<f32> {if o.point>0.0 && dot(o.uv,o.uv)>1.0 {discard;} return vec4<f32>(finish(o,o.color.rgb),o.color.a);}
+@fragment fn fs_main(o:Out)->@location(0) vec4<f32> {if o.flags.x>0.0 && dot(o.uv,o.uv)>1.0 {discard;} return vec4<f32>(finish(o,o.color.rgb),o.color.a);}
+@fragment fn fs_mesh_double(@builtin(front_facing) front:bool,oIn:Out)->@location(0) vec4<f32> {var o=oIn;if !front {o.normal=-o.normal;}return vec4<f32>(finish(o,o.color.rgb),o.color.a);}
 // Blended points: alpha (cut) times, for soft points, (1-r²)², r the
 // distance from the center over the radius. Alpha points fog as surfaces
 // do; additive ones fade out with fog instead, adding less.

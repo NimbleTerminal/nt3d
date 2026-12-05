@@ -62,13 +62,14 @@ func newWireDepth(f Frame, cols, rows int) *wireDepth {
 		m := f.Matrix.Mul(inst.world())
 		inverse, _ := inst.world().InverseAffine()
 		normals := inverse.Transpose()
+		double := g.Material.doubleSided()
 		for i := 0; i+2 < len(g.Indices); i += 3 {
-			d.triangle(gi, &m, &normals, verts[g.Indices[i]].Position, verts[g.Indices[i+1]].Position, verts[g.Indices[i+2]].Position)
+			d.triangle(gi, double, &m, &normals, verts[g.Indices[i]].Position, verts[g.Indices[i+1]].Position, verts[g.Indices[i+2]].Position)
 		}
 		for _, b := range g.Boxes {
 			v := boxVertices(b)
 			for j := 0; j < len(v); j += 3 {
-				d.triangle(gi, &m, &normals, v[j].Position, v[j+1].Position, v[j+2].Position)
+				d.triangle(gi, false, &m, &normals, v[j].Position, v[j+1].Position, v[j+2].Position)
 			}
 		}
 	}
@@ -102,14 +103,14 @@ func (d *wireDepth) linear(value float32) float32 {
 
 // triangle records a local-space triangle's front face, if it has one, cut
 // at the near plane as the renderers cut it.
-func (d *wireDepth) triangle(gi int, m, normals *nt3dmath.Mat4, a, b, c nt3dmath.Vec3) {
+func (d *wireDepth) triangle(gi int, doubleSided bool, m, normals *nt3dmath.Mat4, a, b, c nt3dmath.Vec3) {
 	var corners [3]clipCorner
 	for k, p := range [3]nt3dmath.Vec3{a, b, c} {
 		corners[k].x, corners[k].y, corners[k].z, corners[k].w = m.Transform(p)
 	}
 	n := lazyNormal{a: a, b: b, c: c, normals: normals}
 	if corners[0].z >= 0 && corners[1].z >= 0 && corners[2].z >= 0 {
-		if d.fill(gi, &corners[0], &corners[1], &corners[2], &n) {
+		if d.fill(gi, doubleSided, &corners[0], &corners[1], &corners[2], &n) {
 			d.faces[gi]++
 		}
 		return
@@ -118,7 +119,7 @@ func (d *wireDepth) triangle(gi int, m, normals *nt3dmath.Mat4, a, b, c nt3dmath
 	polygon := clipNear(corners, &storage)
 	front := false
 	for k := 1; k+1 < len(polygon); k++ {
-		if d.fill(gi, &polygon[0], &polygon[k], &polygon[k+1], &n) {
+		if d.fill(gi, doubleSided, &polygon[0], &polygon[k], &polygon[k+1], &n) {
 			front = true
 		}
 	}
@@ -144,7 +145,7 @@ func (l *lazyNormal) get() nt3dmath.Vec3 {
 
 // fill rasterizes a clip-space triangle past the near plane, reporting
 // whether it faces the viewer.
-func (d *wireDepth) fill(gi int, a, b, c *clipCorner, normal *lazyNormal) bool {
+func (d *wireDepth) fill(gi int, doubleSided bool, a, b, c *clipCorner, normal *lazyNormal) bool {
 	if a.w <= 0 || b.w <= 0 || c.w <= 0 {
 		return false
 	}
@@ -153,7 +154,14 @@ func (d *wireDepth) fill(gi int, a, b, c *clipCorner, normal *lazyNormal) bool {
 		sx[k], sy[k], q[k] = (p.x/p.w+1)*float32(d.w)*.5, (1-p.y/p.w)*float32(d.h)*.5, d.value(p.z, p.w)
 	}
 	area := (sx[1]-sx[0])*(sy[2]-sy[0]) - (sy[1]-sy[0])*(sx[2]-sx[0])
-	if area >= -1e-9 {
+	back := false
+	if doubleSided && area > 1e-9 {
+		sx[1], sx[2] = sx[2], sx[1]
+		sy[1], sy[2] = sy[2], sy[1]
+		q[1], q[2] = q[2], q[1]
+		area = -area
+		back = true
+	} else if area >= -1e-9 {
 		return false // Back-facing or degenerate: counter-clockwise faces turn clockwise with Y down.
 	}
 	d.area[gi] += -area / 2 / (wireSubX * wireSubY)
@@ -170,7 +178,11 @@ func (d *wireDepth) fill(gi int, a, b, c *clipCorner, normal *lazyNormal) bool {
 			}
 			i := y*d.w + x
 			if depth := d.linear(u*q[0] + v*q[1] + t*q[2]); depth < d.depth[i] {
-				d.depth[i], d.normal[i], d.owner[i] = depth, normal.get(), int32(gi)
+				n := normal.get()
+				if back {
+					n = n.Scale(-1)
+				}
+				d.depth[i], d.normal[i], d.owner[i] = depth, n, int32(gi)
 			}
 		}
 	}

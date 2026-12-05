@@ -16,7 +16,7 @@ fn mapOutput(vi:u32,ii:u32,side:f32)->Out {
   pos=d.position;norm=d.normal;
  }
  let bc=instanceBaseColor(ii);
- var o=output(pos,norm*side,vec4<f32>(tint,f32(ii)));o.color=vec4<f32>(o.color.rgb*bc.rgb,o.color.a);o.uv=uv;o.optics.w=f32(ii)+1.0;o.cut=p.color.x*bc.a;o.normalStrength=p.color.w;o.normalUV=vec4<f32>(o.uv,vec2<f32>(0.0));o.rect.x=select(0.0,1.0,(flags&32u)!=0u);
+ var o=output(pos,norm*side,vec4<f32>(tint,f32(ii)));o.color=vec4<f32>(o.color.rgb*bc.rgb,o.color.a);o.uv=uv;o.optics.w=f32(ii)+1.0;o.cut=p.color.x*bc.a;o.flags.w=p.color.w;o.normalUV=vec4<f32>(o.uv,vec2<f32>(0.0));o.rect.x=select(0.0,1.0,(flags&32u)!=0u);
  // The extension record carries the normal map's coordinates and the
  // vertex's tangent frame: turned by the world matrix (not the normal
  // matrix: tangents turn as positions do), its handedness in w, negated
@@ -28,9 +28,9 @@ fn mapOutput(vi:u32,ii:u32,side:f32)->Out {
  if instances[ii].normal[0].w>0.5 {o.spec=vec2<f32>(0.0);}
  // Image textures repeat through their samplers; procedural ones (flagged in
  // the instance record) are drawn each frame, clamped, and wrapped by hand.
- o.repeat=select(0.0,1.0,(flags&1u)!=0u && instances[ii].normal[3].z>0.5);
+ o.flags.y=select(0.0,1.0,(flags&1u)!=0u && instances[ii].normal[3].z>0.5);
  // A procedural cutout samples full size: its device chain averages alpha.
- o.full=select(0.0,1.0,instances[ii].normal[3].z>0.5);
+ o.flags.z=select(0.0,1.0,instances[ii].normal[3].z>0.5);
  // Edge-on cutouts fade out as the surface turns to face the viewer.
  if (flags&2u)!=0u && dot(norm,norm)>0.0 {
   let inst=instances[ii];
@@ -83,7 +83,7 @@ fn sampleEmissive(uv:vec2<f32>,gx:vec2<f32>,gy:vec2<f32>)->vec3<f32> {
 // bitangent), or, for a mesh without one, in a per-triangle basis from the
 // screen derivatives of position and texture coordinate.
 fn surfaceNormal(o:Out,gx:vec2<f32>,gy:vec2<f32>,px:vec3<f32>,py:vec3<f32>)->vec3<f32> {
- if o.normalStrength==0.0 || dot(o.normal,o.normal)==0.0 {return o.normal;}
+ if o.flags.w==0.0 || dot(o.normal,o.normal)==0.0 {return o.normal;}
  let n=normalize(o.normal);
  // (A select inside the product miscompiles to Metal; the sign is a branch.)
  var sign=1.0;if o.tangent.w<0.0 {sign=-1.0;}
@@ -105,7 +105,7 @@ fn surfaceNormal(o:Out,gx:vec2<f32>,gy:vec2<f32>,px:vec3<f32>,py:vec3<f32>)->vec
   sample=mix(normalFlowTap(o.normalUV.xy-flow*a,gx,gy,o.rect.x),normalFlowTap(o.normalUV.xy-flow*b,gx,gy,o.rect.x),weight);
  }else{sample=normalFlowTap(o.normalUV.xy,gx,gy,o.rect.x);}
  sample=sample*2.0-1.0;
- let result=tangent*sample.x*o.normalStrength+bitangent*sample.y*o.normalStrength+n*sample.z;
+ let result=tangent*sample.x*o.flags.w+bitangent*sample.y*o.flags.w+n*sample.z;
  if dot(result,result)<1e-12 {return o.normal;}
  return normalize(result);
 }
@@ -123,10 +123,12 @@ fn evalMaterialHook(o:Out,n:vec3<f32>,workRGB:vec3<f32>,alpha:f32,gx:vec2<f32>,g
  let m=nt3d_material(o.world,unitN,viewAt(o.world),o.uv,gx,gy,vec4<f32>(workingToLinear(workRGB),alpha));
  return vec4<f32>(mapColor(m.rgb),m.a);
 }
-@fragment fn fs_texture(o:Out)->@location(0) vec4<f32> {
+@fragment fn fs_texture(@builtin(front_facing) front:bool,oIn:Out)->@location(0) vec4<f32> {
+ var o=oIn;var side=1.0;if !front {side=-1.0;}
+ o.normal*=side;o.tangent.w*=side;
  let gx=dpdx(o.uv);let gy=dpdy(o.uv);
  let n=surfaceNormal(o,dpdx(o.normalUV.xy),dpdy(o.normalUV.xy),dpdx(o.world),dpdy(o.world));
- let t=sampleMap(o.uv,gx,gy,o.repeat);
+ let t=sampleMap(o.uv,gx,gy,o.flags.y);
  var base=mapColor(t.rgb)*o.color.rgb;
  if nt3dHasMaterial {base=evalMaterialHook(o,n,base,t.a,gx,gy).rgb;}
  let orm=sampleORM(o.uv,gx,gy);
@@ -136,7 +138,7 @@ fn evalMaterialHook(o:Out,n:vec3<f32>,workRGB:vec3<f32>,alpha:f32,gx:vec2<f32>,g
 // Transparent materials blend by the texture's alpha times the vertex's.
 @fragment fn fs_blend_texture(o:Out)->@location(0) vec4<f32> {
  let gx=dpdx(o.uv);let gy=dpdy(o.uv);
- let t=sampleMap(o.uv,gx,gy,o.repeat);
+ let t=sampleMap(o.uv,gx,gy,o.flags.y);
  let n=surfaceNormal(o,dpdx(o.normalUV.xy),dpdy(o.normalUV.xy),dpdx(o.world),dpdy(o.world));
  var base=mapColor(t.rgb)*o.color.rgb;
  var alpha=t.a*o.cut;
@@ -149,11 +151,13 @@ fn evalMaterialHook(o:Out,n:vec3<f32>,workRGB:vec3<f32>,alpha:f32,gx:vec2<f32>,g
 // opaque. An image cutout is uploaded with its coverage-preserving chain,
 // sampled trilinearly (its sampler has no anisotropy), so distance does
 // not average the cut away; a procedural one samples full size.
-@fragment fn fs_cutout(o:Out)->@location(0) vec4<f32> {
+@fragment fn fs_cutout(@builtin(front_facing) front:bool,oIn:Out)->@location(0) vec4<f32> {
+ var o=oIn;var side=1.0;if !front {side=-1.0;}
+ o.normal*=side;o.tangent.w*=side;
  let gx=dpdx(o.uv);let gy=dpdy(o.uv);
  let n=surfaceNormal(o,dpdx(o.normalUV.xy),dpdy(o.normalUV.xy),dpdx(o.world),dpdy(o.world));
- let k=1.0-o.full;
- let t=sampleMap(o.uv,gx*k,gy*k,o.repeat);
+ let k=1.0-o.flags.z;
+ let t=sampleMap(o.uv,gx*k,gy*k,o.flags.y);
  var base=mapColor(t.rgb)*o.color.rgb;
  var alpha=t.a;
  if nt3dHasMaterial {let m=evalMaterialHook(o,n,base,alpha,gx,gy);base=m.rgb;alpha=m.a;}

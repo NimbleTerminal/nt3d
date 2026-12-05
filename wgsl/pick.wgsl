@@ -19,7 +19,7 @@ fn pickOut(o:Out,vi:u32,slot:u32,kind:u32,index:u32,datum:u32)->PickOut {
  let p=u.picks[(vi>>28u)&7u];
  var r:PickOut;
  r.clip=vec4<f32>((o.clip.x-p.x*o.clip.w)*p.z,(o.clip.y-p.y*o.clip.w)*p.w,o.clip.z,o.clip.w);
- r.uv=o.uv;r.cut=o.cut;r.repeat=o.repeat;r.full=o.full;
+ r.uv=o.uv;r.cut=o.cut;r.repeat=o.flags.y;r.full=o.flags.z;
  r.id=vec4<u32>(min(u32(instances[slot].normal[3][3]),0xFFFFFFu)|(kind<<24u),index,datum,0u);
  return r;
 }

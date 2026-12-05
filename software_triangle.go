@@ -94,7 +94,7 @@ func (pass *softwareMeshPass) drawTriangle(m, world, normals *nt3dmath.Mat4, ver
 	// Most triangles lie wholly past the near plane: cull those facing
 	// away before lighting them.
 	whole := corners[0].z >= 0 && corners[1].z >= 0 && corners[2].z >= 0
-	if whole && (min(corners[0].w, corners[1].w, corners[2].w) <= 0 || facing(&corners[0], &corners[1], &corners[2]) == back) {
+	if whole && (min(corners[0].w, corners[1].w, corners[2].w) <= 0 || side != bothFaces && facing(&corners[0], &corners[1], &corners[2]) == back) {
 		return
 	}
 	unlit, textured := material.unlit(), material != nil && material.Texture != nil
@@ -168,9 +168,21 @@ type softwareTriangle struct {
 
 func (pass *softwareMeshPass) raster(a, b, c *clipCorner, material *Material, side int, mapped bool) {
 	screen := projectTriangle(a, b, c, pass.frame.Width, pass.frame.Height)
-	back := side == backFaces || side < 0
-	if back && screen.area <= .000001 || !back && screen.area >= -.000001 {
-		return
+	if side == bothFaces {
+		if screen.area > -.000001 && screen.area < .000001 {
+			return
+		}
+		if screen.area > 0 {
+			ca, cb, cc := *a, *b, *c
+			ca.normal, cb.normal, cc.normal = ca.normal.Scale(-1), cb.normal.Scale(-1), cc.normal.Scale(-1)
+			ca.tangentW, cb.tangentW, cc.tangentW = -ca.tangentW, -cb.tangentW, -cc.tangentW
+			a, b, c = &ca, &cb, &cc
+		}
+	} else {
+		back := side == backFaces || side < 0
+		if back && screen.area <= .000001 || !back && screen.area >= -.000001 {
+			return
+		}
 	}
 	tri := softwareTriangle{screenTriangle: screen, pass: pass, a: a, b: b, c: c, material: material}
 	tri.prepare(side, mapped)

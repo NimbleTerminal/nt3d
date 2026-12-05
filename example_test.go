@@ -684,3 +684,34 @@ func ExampleFrame_StatsInto() {
 	fmt.Println("scene:", scene.GeometryCount(), "drawn:", stats.DrawnInstances, "hidden:", hidden, "culled:", culled)
 	// Output: scene: 3 drawn: 1 hidden: 1 culled: 1
 }
+
+// Material.DoubleSided draws, lights, shadows, and picks both sides of a
+// single-sheet mesh without duplicating its triangles.
+func ExampleMaterial_doubleSided() {
+	sheet := nt3d.Geometry{
+		Vertices: []nt3d.Vertex{
+			{Position: nt3dmath.Vec3{X: -1, Z: -1}, Normal: nt3dmath.Vec3{Y: -1}, Color: color.RGBA{R: 60, G: 190, B: 110, A: 255}},
+			{Position: nt3dmath.Vec3{X: 1, Z: -1}, Normal: nt3dmath.Vec3{Y: -1}, Color: color.RGBA{R: 60, G: 190, B: 110, A: 255}},
+			{Position: nt3dmath.Vec3{X: 1, Z: 1}, Normal: nt3dmath.Vec3{Y: -1}, Color: color.RGBA{R: 60, G: 190, B: 110, A: 255}},
+			{Position: nt3dmath.Vec3{X: -1, Z: 1}, Normal: nt3dmath.Vec3{Y: -1}, Color: color.RGBA{R: 60, G: 190, B: 110, A: 255}},
+		},
+		Indices:  []uint32{0, 1, 2, 0, 2, 3},
+		Material: &nt3d.Material{Shading: nt3d.ShadePBR, DoubleSided: true, PBR: nt3d.PBRStyle{Roughness: 0.6}},
+	}
+	scene := nt3d.NewScene()
+	_, _ = scene.SetGeometry("canopy", sheet)
+
+	backCam := nt3d.DefaultCamera()
+	backCam.Projection = nt3d.Perspective
+	backCam.Distance = 2.5
+	backCam.Elevation = 0
+	backCam.Azimuth = 90 // View from +Y into the sheet's back face.
+
+	frame, err := scene.Frame(backCam, 32, 32)
+	if err != nil {
+		log.Fatal(err)
+	}
+	hit := scene.Pick(backCam, frame, 16.5, 17.5, 0)
+	fmt.Println("triangles:", frame.Stats().Triangles, "picked back face:", hit != nil && hit.Name == "canopy")
+	// Output: triangles: 2 picked back face: true
+}

@@ -232,3 +232,25 @@ func TestGPUBoxLayoutsMatchTheShaders(t *testing.T) {
 		t.Errorf("the clamp shader does not loop %q, or gpuBoxArgsBytes (%d) is not %d draws of %d bytes", loop, gpuBoxArgsBytes, 1+maxPicks, GPUBoxIndirectBytes)
 	}
 }
+
+// WebGPU browsers cap total fragment input variables at 16 by default, counting
+// @builtin(front_facing) alongside user-defined @location varyings, so every
+// inter-stage struct in the scene shader keeps at most 15 @location fields.
+func TestWGSLInterStageLocationsFitBrowserLimit(t *testing.T) {
+	layout := parseWGSLLayout(sceneShaderSource() + "\n" + pickShader)
+	for _, name := range []string{"Out", "ShadowOut", "PickOut", "SkyOut"} {
+		body, ok := layout.structs[name]
+		if !ok {
+			t.Fatalf("missing WGSL struct %s", name)
+		}
+		locations := 0
+		for _, field := range splitFields(body) {
+			if strings.Contains(field, "@location(") {
+				locations++
+			}
+		}
+		if locations > 15 {
+			t.Errorf("WGSL struct %s declares %d @location varyings; at most 15 fit beside @builtin(front_facing) under WebGPU's 16-variable limit", name, locations)
+		}
+	}
+}

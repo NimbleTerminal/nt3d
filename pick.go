@@ -150,9 +150,10 @@ func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, 
 			}
 		} else if len(g.Indices) >= 3 && rayHitsMeshBounds(localRay, g.Bounds) {
 			verts := displacedVertices(&g, inst.world())
+			twoSided := g.Material.doubleSided()
 			for j := 0; j+2 < len(g.Indices); j += 3 {
 				a, b, c := verts[g.Indices[j]].Position, verts[g.Indices[j+1]].Position, verts[g.Indices[j+2]].Position
-				if t, u, w, ok := rayTriangle(localRay, a, b, c); ok && !cutAt(&g, j/3, u, w) {
+				if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) {
 					set(TrianglePrimitive, j/3, j/3, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
 				}
 			}
@@ -204,23 +205,32 @@ func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, 
 // It returns the ray parameter of the hit and its barycentric weights toward
 // b and c.
 func rayTriangle(r nt3dmath.Ray, a, b, c nt3dmath.Vec3) (t, u, w float32, ok bool) {
+	return rayTriangleSided(r, a, b, c, false)
+}
+
+func rayTriangleSided(r nt3dmath.Ray, a, b, c nt3dmath.Vec3, twoSided bool) (t, u, w float32, ok bool) {
 	edge1, edge2 := b.Sub(a), c.Sub(a)
 	p := r.Direction.Cross(edge2)
 	det := edge1.Dot(p)
-	if det <= 1e-8 {
+	if twoSided {
+		if det > -1e-8 && det < 1e-8 {
+			return 0, 0, 0, false
+		}
+	} else if det <= 1e-8 {
 		return 0, 0, 0, false
 	}
+	invDet := 1 / det
 	v := r.Origin.Sub(a)
-	u = v.Dot(p) / det
+	u = v.Dot(p) * invDet
 	if u < 0 || u > 1 {
 		return 0, 0, 0, false
 	}
 	q := v.Cross(edge1)
-	w = r.Direction.Dot(q) / det
+	w = r.Direction.Dot(q) * invDet
 	if w < 0 || u+w > 1 {
 		return 0, 0, 0, false
 	}
-	t = edge2.Dot(q) / det
+	t = edge2.Dot(q) * invDet
 	return t, u, w, t >= 0
 }
 
@@ -548,6 +558,7 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 			}
 		} else if len(g.Indices) >= 3 && rayHitsMeshBounds(localRay, g.Bounds) {
 			verts := displacedVertices(&g, inst.world())
+			twoSided := g.Material.doubleSided()
 			matchedGPU := false
 			if gpuOK && len(g.Indices)/3 >= bvhLinear && !transparent(&g) {
 				localHit := inv.Point(gpuWorld)
@@ -569,7 +580,7 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 							max(a.Z, max(b.Z, c.Z)) < minZ || min(a.Z, min(b.Z, c.Z)) > maxZ {
 							continue
 						}
-						if t, u, w, ok := rayTriangle(localRay, a, b, c); ok && !cutAt(&g, j/3, u, w) {
+						if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) {
 							set(TrianglePrimitive, j/3, j/3, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
 						}
 					}
@@ -581,7 +592,7 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 			if !matchedGPU {
 				for j := 0; j+2 < len(g.Indices); j += 3 {
 					a, b, c := verts[g.Indices[j]].Position, verts[g.Indices[j+1]].Position, verts[g.Indices[j+2]].Position
-					if t, u, w, ok := rayTriangle(localRay, a, b, c); ok && !cutAt(&g, j/3, u, w) {
+					if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) {
 						set(TrianglePrimitive, j/3, j/3, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
 					}
 				}

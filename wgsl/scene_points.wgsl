@@ -93,7 +93,7 @@ fn gaussianSHColor(index:u32,world:vec3<f32>)->vec3<f32> {
  let world=vec3<f32>(bitcast<f32>(compactAxes[at]),bitcast<f32>(compactAxes[at+1u]),bitcast<f32>(compactAxes[at+2u]));
  let rg=unpack2x16float(compactAxes[at+4u]);let ba=unpack2x16float(compactAxes[at+5u]);
  let ab=unpack2x16float(compactAxes[at+6u]);let cb=unpack2x16float(compactAxes[at+7u]);
- var o:Out;o.uv=corners[vi];o.point=1.0;o.world=world;o.cut=ba.y;
+ var o:Out;o.uv=corners[vi];o.flags=vec4<f32>(1.0,0.0,0.0,0.0);o.world=world;o.cut=ba.y;
  o.color=vec4<f32>(decode(posterizePoint(vec3<f32>(rg.x,rg.y,ba.x),cb.y)),1.0);
  o.optics=vec4<f32>(0.0,0.0,bitcast<f32>(compactAxes[at+3u]),0.0);
  let center=u.matrix*vec4<f32>(world,1.0);

@@ -375,7 +375,11 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		}
 		if !transparent(&f.Draws[gi].Geometry) && !transmitting(&f.Draws[gi].Geometry) {
 			verts := displacedVertices(&g, world)
-			mesh.drawMesh(&local.Matrix, &world, &normals, &g, verts, g.Material, opaqueFaces)
+			faceSide := opaqueFaces
+			if g.Material.doubleSided() {
+				faceSide = bothFaces
+			}
+			mesh.drawMesh(&local.Matrix, &world, &normals, &g, verts, g.Material, faceSide)
 		}
 		for _, b := range g.Boxes {
 			v := boxVertices(b)
@@ -585,7 +589,11 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			m := f.Matrix.Mul(world)
 			inv, _ := world.InverseAffine()
 			normals := inv.Transpose()
-			mesh.drawMesh(&m, &world, &normals, g, verts, g.Material, opaqueFaces)
+			faceSide := opaqueFaces
+			if g.Material.doubleSided() {
+				faceSide = bothFaces
+			}
+			mesh.drawMesh(&m, &world, &normals, g, verts, g.Material, faceSide)
 		}
 		for pos := range f.Draws {
 			gi := f.drawIndex(pos)
