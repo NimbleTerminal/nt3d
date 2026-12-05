@@ -83,21 +83,23 @@ type gpuBatch struct {
 }
 
 type scenePipelineSet struct {
-	pipelines             [slotPipelines]*wgpu.RenderPipeline
-	meshDoublePipeline    *wgpu.RenderPipeline
-	holdoutPipeline       *wgpu.RenderPipeline
-	holdoutDoublePipeline *wgpu.RenderPipeline
-	blendPipelines        [2]*wgpu.RenderPipeline
-	pointBlends           [2][4]*wgpu.RenderPipeline // by blend, then shape; [0][resolvedSplats] draws the shared slot's resolved splats
-	dropPipeline          *wgpu.RenderPipeline
-	outlinePipelines      [9]*wgpu.RenderPipeline
-	texturePipeline       *wgpu.RenderPipeline
-	textureDoublePipeline *wgpu.RenderPipeline
-	cutoutPipeline        *wgpu.RenderPipeline
-	cutoutDoublePipeline  *wgpu.RenderPipeline
-	textureBlends         [2]*wgpu.RenderPipeline
-	spritePipelines       [3]*wgpu.RenderPipeline
-	environmentPipeline   *wgpu.RenderPipeline
+	pipelines               [slotPipelines]*wgpu.RenderPipeline
+	meshDoublePipeline      *wgpu.RenderPipeline
+	holdoutPipeline         *wgpu.RenderPipeline
+	holdoutDoublePipeline   *wgpu.RenderPipeline
+	blendPipelines          [2]*wgpu.RenderPipeline
+	pointBlends             [2][4]*wgpu.RenderPipeline // by blend, then shape; [0][resolvedSplats] draws the shared slot's resolved splats
+	dropPipeline            *wgpu.RenderPipeline
+	outlinePipelines        [9]*wgpu.RenderPipeline
+	texturePipeline         *wgpu.RenderPipeline
+	textureDoublePipeline   *wgpu.RenderPipeline
+	cutoutPipeline          *wgpu.RenderPipeline
+	cutoutDoublePipeline    *wgpu.RenderPipeline
+	textureBlends           [2]*wgpu.RenderPipeline
+	spritePipelines         [3]*wgpu.RenderPipeline
+	gpuPointIndexedPipeline *wgpu.RenderPipeline
+	gpuPointAddIndexed      [2]*wgpu.RenderPipeline
+	environmentPipeline     *wgpu.RenderPipeline
 }
 
 func (ps *scenePipelineSet) release() {
@@ -111,6 +113,7 @@ func (ps *scenePipelineSet) release() {
 		ps.cutoutDoublePipeline,
 		ps.texturePipeline,
 		ps.textureDoublePipeline,
+		ps.gpuPointIndexedPipeline,
 	} {
 		if p != nil {
 			p.Release()
@@ -124,6 +127,7 @@ func (ps *scenePipelineSet) release() {
 		ps.outlinePipelines[:],
 		ps.textureBlends[:],
 		ps.spritePipelines[:],
+		ps.gpuPointAddIndexed[:],
 	) {
 		if p != nil {
 			p.Release()
@@ -717,70 +721,72 @@ type gpuRenderer struct {
 	// order from their run of it (binding 6, at a dynamic offset). zeros
 	// stands in for unsorted points' order and fills binding 1 (see setup);
 	// zeroRun stands in for the run table, an empty run at offset 0.
-	pointBindLayout  *wgpu.BindGroupLayout
-	pointLayout      *wgpu.PipelineLayout
-	spriteLayout     *wgpu.PipelineLayout
-	spritePipelines  [3]*wgpu.RenderPipeline
-	pointBlends      [2][4]*wgpu.RenderPipeline
-	zeros, zeroRun   *wgpu.Buffer
-	textures         map[textureKey]*gpuTexture // Image textures, by addressing.
-	procedural       map[proceduralKey]*proceduralTexture
-	materialBinds    map[materialBindKey]*wgpu.BindGroup
-	geometries       map[geometryKey]*gpuGeometry
-	texRetireSeq     map[uint64]uint64
-	geomRetireSeq    map[uint64]uint64
-	sceneLiveSeen    map[uint64]*sceneLiveSet
-	nodes            []*gpuGeometry // By frame geometry index.
-	activeGeomNodes  []*gpuGeometry
-	prevGeomNodes    []*gpuGeometry
-	drawnScratch     []bool
-	activeDraws      []int
-	uniformScratch   []byte
-	groupPool        []geomGroup
-	groupsScratch    []*geomGroup
-	byGroupKey       map[geomGroupKey]*geomGroup
-	groupOfScratch   []*geomGroup
-	groupBounds      []nt3dmath.AABB
-	groupBounded     []int8
-	transformScratch []transformState
-	transformBytes   []byte
-	draws            []gpuDraw   // The frame's draws of geometry.
-	blendDraw        map[int]int // A transparent frame geometry's draw.
-	sortedRuns       []sortedRun // The frame's alpha point slots, resolved once, in plan order.
-	runOffsets       []uint32    // Each slice's run offset for each slot, one dynamic offset apiece.
-	meshScratch      []byte      // Reusable encoding scratch for in-place mesh updates.
-	flowScratch      []UV        // Reusable vertex flow scratch for in-place mesh updates.
-	uploadSeenGroups map[uploadSetGroup]bool
-	uploadWantSets   map[geometryKey]int
-	uploadCountedTex map[sharedTexDataKey]bool
-	uploadCountGeom  map[geometryKey]uint8
-	gpuMipScratch    gpuMipScratch
-	gpuTimer         sessionGPUTimer
-	statsScratch     StatsScratch
-	lastStats        FrameStats
-	textureUploads   uint64
-	mu               sync.Mutex
-	closed           bool
-	warming          bool // True during GPUSession.Warm so warmed hook programs stay pinned.
-	stagingUpload    bool // True during Upload, Warm, UploadTexture, UploadSharedGeometry.
-	measureTimings   bool // Set by GPU benchmarks to time Encode sub-stages without per-frame overhead in production.
-	lastTimings      gpuEncodeTimings
-	initErr          error
-	r                *gpuimage.Renderer
-	shader           *wgpu.ShaderModule
-	dev              *wgpu.Device // The device of the frame being encoded, for pipelines made as they are first drawn with.
-	pipelineErr      error        // The first such pipeline that could not be made this frame.
-	bindLayout       *wgpu.BindGroupLayout
-	layout           *wgpu.PipelineLayout
-	uniform          *wgpu.Buffer
-	transforms       *wgpu.Buffer
-	pipelines        [slotPipelines]*wgpu.RenderPipeline
-	batches          [7]gpuBatch // points, triangles, boxes, lines, overlays, dynamic lines, arrows
-	uploads          uint64
-	target           sceneTarget
-	post             gpuPost
-	oit              gpuOITTarget
-	depthPick        gpuDepthPicker
+	pointBindLayout     *wgpu.BindGroupLayout
+	pointLayout         *wgpu.PipelineLayout
+	spriteLayout        *wgpu.PipelineLayout
+	spritePipelines     [3]*wgpu.RenderPipeline
+	gpuPointIndexedPipe *wgpu.RenderPipeline
+	gpuPointAddIndexed  [2]*wgpu.RenderPipeline
+	pointBlends         [2][4]*wgpu.RenderPipeline
+	zeros, zeroRun      *wgpu.Buffer
+	textures            map[textureKey]*gpuTexture // Image textures, by addressing.
+	procedural          map[proceduralKey]*proceduralTexture
+	materialBinds       map[materialBindKey]*wgpu.BindGroup
+	geometries          map[geometryKey]*gpuGeometry
+	texRetireSeq        map[uint64]uint64
+	geomRetireSeq       map[uint64]uint64
+	sceneLiveSeen       map[uint64]*sceneLiveSet
+	nodes               []*gpuGeometry // By frame geometry index.
+	activeGeomNodes     []*gpuGeometry
+	prevGeomNodes       []*gpuGeometry
+	drawnScratch        []bool
+	activeDraws         []int
+	uniformScratch      []byte
+	groupPool           []geomGroup
+	groupsScratch       []*geomGroup
+	byGroupKey          map[geomGroupKey]*geomGroup
+	groupOfScratch      []*geomGroup
+	groupBounds         []nt3dmath.AABB
+	groupBounded        []int8
+	transformScratch    []transformState
+	transformBytes      []byte
+	draws               []gpuDraw   // The frame's draws of geometry.
+	blendDraw           map[int]int // A transparent frame geometry's draw.
+	sortedRuns          []sortedRun // The frame's alpha point slots, resolved once, in plan order.
+	runOffsets          []uint32    // Each slice's run offset for each slot, one dynamic offset apiece.
+	meshScratch         []byte      // Reusable encoding scratch for in-place mesh updates.
+	flowScratch         []UV        // Reusable vertex flow scratch for in-place mesh updates.
+	uploadSeenGroups    map[uploadSetGroup]bool
+	uploadWantSets      map[geometryKey]int
+	uploadCountedTex    map[sharedTexDataKey]bool
+	uploadCountGeom     map[geometryKey]uint8
+	gpuMipScratch       gpuMipScratch
+	gpuTimer            sessionGPUTimer
+	statsScratch        StatsScratch
+	lastStats           FrameStats
+	textureUploads      uint64
+	mu                  sync.Mutex
+	closed              bool
+	warming             bool // True during GPUSession.Warm so warmed hook programs stay pinned.
+	stagingUpload       bool // True during Upload, Warm, UploadTexture, UploadSharedGeometry.
+	measureTimings      bool // Set by GPU benchmarks to time Encode sub-stages without per-frame overhead in production.
+	lastTimings         gpuEncodeTimings
+	initErr             error
+	r                   *gpuimage.Renderer
+	shader              *wgpu.ShaderModule
+	dev                 *wgpu.Device // The device of the frame being encoded, for pipelines made as they are first drawn with.
+	pipelineErr         error        // The first such pipeline that could not be made this frame.
+	bindLayout          *wgpu.BindGroupLayout
+	layout              *wgpu.PipelineLayout
+	uniform             *wgpu.Buffer
+	transforms          *wgpu.Buffer
+	pipelines           [slotPipelines]*wgpu.RenderPipeline
+	batches             [7]gpuBatch // points, triangles, boxes, lines, overlays, dynamic lines, arrows
+	uploads             uint64
+	target              sceneTarget
+	post                gpuPost
+	oit                 gpuOITTarget
+	depthPick           gpuDepthPicker
 	// deviceLimit is the most bytes one storage binding on the device holds,
 	// the smaller of its binding and buffer limits, read at setup; a geometry
 	// past it is refused at upload. Zero before setup. Tests lower it.
@@ -798,9 +804,10 @@ type gpuRenderer struct {
 	// session marks a GPUSession's renderer, on the host's device, the
 	// only one that samples external textures' views and draws GPU boxes.
 	session bool
-	// The pass that clamps GPU box draws' counts (see clampGPUBoxes).
-	boxClampLayout   *wgpu.BindGroupLayout
-	boxClampPipeline *wgpu.ComputePipeline
+	// The pass that clamps GPU box and GPU point draws' counts.
+	boxClampLayout     *wgpu.BindGroupLayout
+	boxClampPipeline   *wgpu.ComputePipeline
+	pointClampPipeline *wgpu.ComputePipeline
 }
 
 // deviceBinding is the bytes one storage binding may hold on a device with
@@ -1310,6 +1317,9 @@ func (g *gpuRenderer) encodeWithDrawn(dev *wgpu.Device, encoder *wgpu.CommandEnc
 	if err = g.clampGPUBoxes(encoder); err != nil {
 		return err
 	}
+	if err = g.clampGPUPoints(encoder); err != nil {
+		return err
+	}
 	if err = g.encodeSort(dev, encoder, f, &g.plan, &g.lod); err != nil {
 		return err
 	}
@@ -1536,7 +1546,9 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 				for slice := range blendSlices {
 					if len(g.plan.bySlice[slice]) > 0 {
 						for _, index := range g.plan.bySlice[slice] {
-							g.drawBlended(pass, f, g.draws[g.blendDraw[index]])
+							if di, ok := g.blendDraw[index]; ok {
+								g.drawBlended(pass, f, g.draws[di])
+							}
 						}
 						last = nil
 					}
@@ -1577,6 +1589,11 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 				fd := &f.Draws[d.index]
 				geom := &fd.Geometry
 				for _, i := range geometrySlots {
+					if i == slotPoint && d.set.gpuPoints != nil && !fd.blendedPoints() {
+						g.drawGPUPoints(pass, f, d, false)
+						curPipe = nil
+						continue
+					}
 					if i == slotBox && d.set.gpuBoxes != nil {
 						g.drawGPUBoxes(pass, d)
 						curPipe = nil
@@ -1668,14 +1685,20 @@ func (g *gpuRenderer) drawBlended(pass *wgpu.RenderPassEncoder, f Frame, d gpuDr
 			g.drawCrease(pass, f, d)
 		}
 	}
-	if fd.blendedPoints() && geom.PointStyle.Blend == AdditiveBlend && d.geom.batches[slotPoint].count > 0 {
-		if geom.PointStyle.Texture != nil {
-			g.drawSprite(pass, f, d)
+	if fd.blendedPoints() && geom.PointStyle.Blend == AdditiveBlend {
+		if d.set.gpuPoints != nil {
+			g.drawGPUPoints(pass, f, d, true)
 			return
 		}
-		g.setScenePipeline(pass, g.pointBlendPipeline(1, int(geom.PointStyle.Shape)))
-		pass.SetBindGroup(0, d.set.binds[slotPoint], noRunOffset)
-		pass.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: d.geom.batches[slotPoint].count})
+		if d.geom.batches[slotPoint].count > 0 {
+			if geom.PointStyle.Texture != nil {
+				g.drawSprite(pass, f, d)
+				return
+			}
+			g.setScenePipeline(pass, g.pointBlendPipeline(1, int(geom.PointStyle.Shape)))
+			pass.SetBindGroup(0, d.set.binds[slotPoint], noRunOffset)
+			pass.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: d.geom.batches[slotPoint].count})
+		}
 	}
 }
 
@@ -1751,21 +1774,23 @@ func (g *gpuRenderer) multisample() gputypes.MultisampleState {
 
 func (g *gpuRenderer) currentPipelineSet() scenePipelineSet {
 	return scenePipelineSet{
-		pipelines:             g.pipelines,
-		meshDoublePipeline:    g.meshDoublePipeline,
-		holdoutPipeline:       g.holdoutPipeline,
-		holdoutDoublePipeline: g.holdoutDoublePipeline,
-		blendPipelines:        g.blendPipelines,
-		pointBlends:           g.pointBlends,
-		dropPipeline:          g.dropPipeline,
-		outlinePipelines:      g.outlinePipelines,
-		texturePipeline:       g.texturePipeline,
-		textureDoublePipeline: g.textureDoublePipeline,
-		cutoutPipeline:        g.cutoutPipeline,
-		cutoutDoublePipeline:  g.cutoutDoublePipeline,
-		textureBlends:         g.textureBlends,
-		spritePipelines:       g.spritePipelines,
-		environmentPipeline:   g.environmentPipeline,
+		pipelines:               g.pipelines,
+		meshDoublePipeline:      g.meshDoublePipeline,
+		holdoutPipeline:         g.holdoutPipeline,
+		holdoutDoublePipeline:   g.holdoutDoublePipeline,
+		blendPipelines:          g.blendPipelines,
+		pointBlends:             g.pointBlends,
+		dropPipeline:            g.dropPipeline,
+		outlinePipelines:        g.outlinePipelines,
+		texturePipeline:         g.texturePipeline,
+		textureDoublePipeline:   g.textureDoublePipeline,
+		cutoutPipeline:          g.cutoutPipeline,
+		cutoutDoublePipeline:    g.cutoutDoublePipeline,
+		textureBlends:           g.textureBlends,
+		spritePipelines:         g.spritePipelines,
+		gpuPointIndexedPipeline: g.gpuPointIndexedPipe,
+		gpuPointAddIndexed:      g.gpuPointAddIndexed,
+		environmentPipeline:     g.environmentPipeline,
 	}
 }
 
@@ -1784,6 +1809,8 @@ func (g *gpuRenderer) applyPipelineSet(ps scenePipelineSet) {
 	g.cutoutDoublePipeline = ps.cutoutDoublePipeline
 	g.textureBlends = ps.textureBlends
 	g.spritePipelines = ps.spritePipelines
+	g.gpuPointIndexedPipe = ps.gpuPointIndexedPipeline
+	g.gpuPointAddIndexed = ps.gpuPointAddIndexed
 	g.environmentPipeline = ps.environmentPipeline
 }
 
@@ -1920,6 +1947,7 @@ func (g *gpuRenderer) releaseResources() {
 	}
 	g.gpuMipScratch.release()
 	g.releaseExternals()
+	g.releaseGPUPointClamp()
 	g.releaseGPUBoxClamp()
 	if g.environmentBind != nil {
 		g.environmentBind.Release()

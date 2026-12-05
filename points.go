@@ -118,7 +118,9 @@ func validPointRadius(units PointUnits, r float32) bool {
 
 // blendedPoints reports whether a geometry's points blend, drawn after
 // everything opaque.
-func blendedPoints(g *Geometry) bool { return len(g.Points) > 0 && g.PointStyle.Blend != OpaqueBlend }
+func blendedPoints(g *Geometry) bool {
+	return (len(g.Points) > 0 || g.GPUPoints != nil) && g.PointStyle.Blend != OpaqueBlend
+}
 
 // pointRadius is a point's radius on screen, in render pixels, with the
 // point at clip w, in a frame drawn at scale times its pixel sizes (a

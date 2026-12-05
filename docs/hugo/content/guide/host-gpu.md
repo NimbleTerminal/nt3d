@@ -98,6 +98,30 @@ id, err := scene.SetGeometry("boxes", nt3d.Geometry{GPUBoxes: gb})
 
 **Bind groups.** A session keeps each GPU box draw's bind groups (the scene's, over `Records`, and the clamp pass's, over `Indirect`) with the draw's instance set, keyed by the buffers and capacity, made again when they change and otherwise reused. Replaced groups, and those of a draw that is gone, are released by the next `Encode`, after the frame that used them was submitted (see [Lifetimes](#lifetimes)).
 
+## GPU points
+
+`Geometry.GPUPoints` draws `HardPoint` or `SoftPoint` discs (`PixelUnits` or `WorldUnits`, `OpaqueBlend` or `AdditiveBlend`, optional `ToonBands`) straight from caller-owned GPU buffers on a `GPUSession`—either unindexed from a 20-byte point record buffer and an indirect count, or indexed through a `u32` selection buffer such as [`nt3dclod.GPU`](../clustering/#on-the-gpu)'s `Items()` and `Indirect()` buffers, with no readback to the CPU.
+
+```go
+raw, err := nt3d.EncodeGPUPointRecords(nil, points, nt3d.PixelUnits)
+// Write raw into ptRecords once; or write GPUPointRecord structs from a compute shader.
+
+gp := &nt3d.GPUPoints{
+    Records:       ptRecords,     // BufferUsageStorage; at least Capacity·GPUPointRecordBytes (20) bytes
+    Items:         clod.Items(),  // optional BufferUsageStorage u32 index buffer
+    Indirect:      clod.Indirect(),
+    Capacity:      len(points),
+    ItemsCapacity: len(points),   // required when Items != nil
+    Bounds:        bounds,
+}
+_, err = scene.SetGeometry("cloud", nt3d.Geometry{
+    PointStyle: nt3d.PointStyle{Shape: nt3d.SoftPoint, Units: nt3d.PixelUnits},
+    GPUPoints:  gp,
+})
+```
+
+**Records and clamping.** Each record is `GPUPointRecordBytes` (20) bytes: `x, y, z` (`f32`), `radius` (`f32`, positive in `1..32` for `PixelUnits` or `-worldRadius` for `WorldUnits`), and `color` (`u32`, `R | G<<8 | B<<16 | A<<24` in sRGB). `EncodeGPUPointRecords` packs a `[]Point` slice on the CPU, and `GPUPointRecordWGSL` declares `struct GPUPointRecord` and `pack_gpu_point(pos, radius, rgba_srgb)` for host compute shaders. Before the scene pass, a small compute pass writes `{6, min(instanceCount, limit), 0, 0}` into an nt3d-owned indirect buffer (with `limit = Capacity` when `Items == nil` and `min(Capacity, ItemsCapacity)` otherwise, plus per-column pick indirect slots for `OpaqueBlend`), and the indexed vertex shaders also discard any `Items[i] >= Capacity`. `Validate` checks buffer sizes, `BufferUsageStorage`, `1 ≤ Capacity ≤ GPUPointLimit()` (`16,777,216`, matching `MaxPointIndex` and `nt3dclod.MaxItems`), finite bounds, and unsupported point features (`GaussianPoint`, sprite `Texture`, `AlphaBlend`), returning `ErrGPUPoints`. `OpaqueBlend` GPU points participate in asynchronous [GPU picking](#gpu-picking), reporting `PointPrimitive` and the selected point record index in both `GPUHit.Index` and `GPUHit.Datum`.
+
 ## GPU picking
 
 `Scene.Pick` ray-casts on the CPU and cannot see GPU boxes, whose records only the GPU holds. A session's GPU pick asks the frame itself: it draws the frame's pickable geometry again, for one pixel, into IDs and depth, and reads that pixel back asynchronously.

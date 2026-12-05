@@ -37,6 +37,7 @@ type app struct {
 	host    *nt3dhost.Host
 	runner  *gallery.Runner
 	session *nt3d.GPUSession
+	extras  *hostGPUExtras
 	current int // The demo the runner is of, or -1.
 	variant int
 	began   time.Time
@@ -140,12 +141,28 @@ func (a *app) begin(demo int) error {
 		_ = runner.Close()
 		return err
 	}
+	if name == "cloud" {
+		ex, err := newHostGPUExtras(a.host.Device())
+		if err != nil {
+			_ = session.Close()
+			_ = runner.Close()
+			return err
+		}
+		a.extras = ex
+	}
 	a.runner, a.session = runner, session
 	return nil
 }
 
 // encode draws the demo into the frame.
 func (a *app) encode(f *nt3dhost.Frame) error {
+	if a.extras != nil {
+		if !a.extras.drawn {
+			return a.extras.encodeOnce(a.session, f)
+		}
+		_ = a.session.MarkSubmitted()
+		_ = a.session.PollPick()
+	}
 	a.runner.SetViewportSize(f.Size.Width, f.Size.Height)
 	a.runner.Step(max(f.Step.Seconds(), 1.0/60))
 	frame, err := a.runner.Frame(a.runner.Camera(), f.Size.Width, f.Size.Height)
@@ -184,6 +201,10 @@ func (a *app) close() {
 	if a.session != nil {
 		_ = a.session.Close()
 		a.session = nil
+	}
+	if a.extras != nil {
+		a.extras.release()
+		a.extras = nil
 	}
 	if a.runner != nil {
 		_ = a.runner.Close()

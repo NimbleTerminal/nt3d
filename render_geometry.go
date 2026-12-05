@@ -55,8 +55,10 @@ type manualSignature struct {
 	drop        DropShadow
 	// The caller's buffers, capacity and bounds, by value: a caller may
 	// make the GPUBoxes anew each frame over the same buffers.
-	gpuBoxes    GPUBoxes
-	hasGPUBoxes bool
+	gpuBoxes     GPUBoxes
+	hasGPUBoxes  bool
+	gpuPoints    GPUPoints
+	hasGPUPoints bool
 }
 
 func manualSig(geom Geometry) manualSignature {
@@ -85,6 +87,9 @@ func manualSig(geom Geometry) manualSignature {
 	}
 	if geom.GPUBoxes != nil {
 		sig.gpuBoxes, sig.hasGPUBoxes = *geom.GPUBoxes, true
+	}
+	if geom.GPUPoints != nil {
+		sig.gpuPoints, sig.hasGPUPoints = *geom.GPUPoints, true
 	}
 	return sig
 }
@@ -325,8 +330,9 @@ type instanceSet struct {
 	// generation it was made in, or the stand-ins.
 	order, runs *wgpu.Buffer
 	generation  uint64
-	// gpuBoxes is the set's GPU box draw, for a geometry with GPUBoxes.
-	gpuBoxes *gpuBoxDraw
+	// gpuBoxes and gpuPoints hold the set's GPU indirect draws.
+	gpuBoxes  *gpuBoxDraw
+	gpuPoints *gpuPointDraw
 }
 
 func (s *instanceSet) release() {
@@ -343,6 +349,7 @@ func (s *instanceSet) release() {
 		s.transform.Release()
 	}
 	s.gpuBoxes.release()
+	s.gpuPoints.release()
 }
 
 // Two matrices, outline color/width, two optical parameter vectors, two toon
@@ -832,7 +839,7 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []i
 	for slot, i := range activeDraws {
 		d := &f.Draws[i]
 		geom, st := d.Geometry, &d.state
-		if geom.GPUBoxes != nil && !g.session {
+		if (geom.GPUBoxes != nil || geom.GPUPoints != nil) && !g.session {
 			continue
 		}
 		key := frameGeometryKey(f, i)
@@ -970,6 +977,14 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []i
 			set.gpuBoxes.release()
 			set.gpuBoxes = nil
 		}
+		if geom.GPUPoints != nil {
+			if err := g.bindGPUPoints(dev, set, geom.GPUPoints); err != nil {
+				return err
+			}
+		} else if set.gpuPoints != nil {
+			set.gpuPoints.release()
+			set.gpuPoints = nil
+		}
 		if err := g.writeTransforms(dev, set, f, grp.members); err != nil {
 			return err
 		}
@@ -1009,7 +1024,7 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []i
 			continue
 		}
 		keep := max(1, node.warmSets)
-		if node.sets[0].gpuBoxes != nil {
+		if node.sets[0].gpuBoxes != nil || node.sets[0].gpuPoints != nil {
 			keep = 0
 		}
 		if keep > len(node.sets) {
@@ -1096,7 +1111,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 	for pos := range f.Draws {
 		i := f.drawIndex(pos)
 		d := &f.Draws[i]
-		if d.Geometry.GPUBoxes != nil {
+		if d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil {
 			continue
 		}
 		k := frameGeometryKey(f, i)
@@ -1171,7 +1186,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 			}
 		}
 		wantSets := max(1, len(node.sets)+wantSetsPerKey[key]-node.warmSets)
-		if geom.GPUBoxes == nil && len(node.sets) < wantSets {
+		if geom.GPUBoxes == nil && geom.GPUPoints == nil && len(node.sets) < wantSets {
 			return true
 		}
 		if geom.Outline.Width > 0 && geom.Outline.Crease > 0 && st.indexCount(geom) >= 3 && st.posed == nil && geom.Displacement == nil {
@@ -1231,7 +1246,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 			}
 			return itemBytes, err
 		}
-		if geom.GPUBoxes == nil {
+		if geom.GPUBoxes == nil && geom.GPUPoints == nil {
 			wantTotal := max(1, node.used+wantSetsPerKey[key])
 			if wantTotal > node.warmSets {
 				savedUsed := node.used
@@ -1292,7 +1307,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 	for pos := range f.Draws {
 		i := f.drawIndex(pos)
 		d := &f.Draws[i]
-		if d.Geometry.GPUBoxes != nil {
+		if d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil {
 			continue
 		}
 		key := frameGeometryKey(f, i)
@@ -1485,7 +1500,7 @@ func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingI
 	for pos := range f.Draws {
 		i := f.drawIndex(pos)
 		d := &f.Draws[i]
-		if d.Geometry.GPUBoxes != nil {
+		if d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil {
 			continue
 		}
 		k := frameGeometryKey(f, i)
@@ -1620,7 +1635,7 @@ func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingI
 				needs = true
 			}
 		}
-		if geom.GPUBoxes == nil {
+		if geom.GPUBoxes == nil && geom.GPUPoints == nil {
 			curSets, warmSets, curUsed := 0, 0, 0
 			if node != nil {
 				curSets, warmSets, curUsed = len(node.sets), node.warmSets, node.used
@@ -1646,7 +1661,7 @@ func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingI
 	for pos := range f.Draws {
 		i := f.drawIndex(pos)
 		d := &f.Draws[i]
-		if d.Geometry.GPUBoxes != nil {
+		if d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil {
 			continue
 		}
 		inspectItem(frameGeometryKey(f, i), &d.Geometry, &d.state)

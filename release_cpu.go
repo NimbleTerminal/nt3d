@@ -400,13 +400,13 @@ func (d *Draw) transmitting() bool {
 	return d.Geometry.Material != nil && d.Geometry.Material.Transmission.Amount > 0 && d.indexCount() > 0
 }
 func (d *Draw) blendedPoints() bool {
-	return d.pointCount() > 0 && d.Geometry.PointStyle.Blend != OpaqueBlend
+	return (d.pointCount() > 0 || d.Geometry.GPUPoints != nil) && d.Geometry.PointStyle.Blend != OpaqueBlend
 }
 func (d *Draw) creased() bool {
 	return d.Geometry.Outline.Width > 0 && d.Geometry.Outline.Crease > 0 && d.indexCount() >= 3
 }
 func (d *Draw) hasPrimitives() bool {
-	return d.vertexCount() > 0 || d.boxCount() > 0 || d.lineCount() > 0 || d.arrowCount() > 0 || d.pointCount() > 0 || d.Geometry.GPUBoxes != nil
+	return d.vertexCount() > 0 || d.boxCount() > 0 || d.lineCount() > 0 || d.arrowCount() > 0 || d.pointCount() > 0 || d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil
 }
 func (d *Draw) triangles() int {
 	tris := d.boxCount() * 12
@@ -550,6 +550,11 @@ func (s *Scene) HeldCPUBytes() int64 {
 func validateReleasedFrameGeometry(g Geometry, st *geometryState) error {
 	if g.GPUBoxes != nil {
 		if err := validateGPUBoxGeometry(&g); err != nil {
+			return err
+		}
+	}
+	if g.GPUPoints != nil {
+		if err := validateGPUPointGeometry(&g); err != nil {
 			return err
 		}
 	}

@@ -39,6 +39,8 @@ func scenePipelineCount(s *GPUSession) int {
 		count(set.texturePipeline, set.textureDoublePipeline, set.cutoutPipeline, set.cutoutDoublePipeline)
 		count(set.textureBlends[:]...)
 		count(set.spritePipelines[:]...)
+		count(set.gpuPointIndexedPipeline)
+		count(set.gpuPointAddIndexed[:]...)
 	}
 	count(sh.shadowPipelines[:]...)
 	return n

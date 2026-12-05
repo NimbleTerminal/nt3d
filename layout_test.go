@@ -233,6 +233,28 @@ func TestGPUBoxLayoutsMatchTheShaders(t *testing.T) {
 	}
 }
 
+// GPU points share PointRecord's 20-byte packed layout and clamp draw counts
+// into nine indirect draw tuples (scene + eight GPU pick columns).
+func TestGPUPointLayoutsMatchTheShaders(t *testing.T) {
+	record := parseWGSLLayout(GPUPointRecordWGSL)
+	pt, _, err := parseWGSLLayout(sceneShaderSource()).sizeAlign("PointRecord")
+	check(t, err)
+	if size, _, err := record.sizeAlign("GPUPointRecord"); err != nil || size != GPUPointRecordBytes || size != pt {
+		t.Errorf("GPUPointRecord is %d bytes (%v), GPUPointRecordBytes is %d, and PointRecord is %d", size, err, GPUPointRecordBytes, pt)
+	}
+	clamp := parseWGSLLayout(gpuPointClampShader)
+	if size, _, err := clamp.sizeAlign("Params"); err != nil || size != gpuPointParamsBytes {
+		t.Errorf("the point clamp shader's Params is %d bytes (%v), and Go writes %d", size, err, gpuPointParamsBytes)
+	}
+	if GPUPointIndirectBytes != 4*4 {
+		t.Errorf("GPUPointIndirectBytes is %d, want 16", GPUPointIndirectBytes)
+	}
+	loop := fmt.Sprintf("k <= %du;", maxPicks)
+	if !strings.Contains(gpuPointClampShader, loop) || gpuPointArgsBytes != GPUPointIndirectBytes*(1+maxPicks) {
+		t.Errorf("the point clamp shader does not loop %q, or gpuPointArgsBytes (%d) is not %d draws of %d bytes", loop, gpuPointArgsBytes, 1+maxPicks, GPUPointIndirectBytes)
+	}
+}
+
 // WebGPU browsers cap total fragment input variables at 16 by default, counting
 // @builtin(front_facing) alongside user-defined @location varyings, so every
 // inter-stage struct in the scene shader keeps at most 15 @location fields.

@@ -74,6 +74,10 @@ func (g Geometry) Clone() Geometry {
 		b := *g.GPUBoxes // The value, not the caller's struct; the buffers are shared.
 		g.GPUBoxes = &b
 	}
+	if g.GPUPoints != nil {
+		p := *g.GPUPoints
+		g.GPUPoints = &p
+	}
 	return g
 }
 
@@ -111,6 +115,10 @@ func geometryBoundsPair(g Geometry) (padded, rest nt3dmath.AABB) {
 		rest.Include(g.GPUBoxes.Bounds.Min)
 		rest.Include(g.GPUBoxes.Bounds.Max)
 	}
+	if g.GPUPoints != nil && g.GPUPoints.Bounds.IsValid() {
+		rest.Include(g.GPUPoints.Bounds.Min)
+		rest.Include(g.GPUPoints.Bounds.Max)
+	}
 	padded = rest
 	if mesh.IsValid() {
 		rest.Include(mesh.Min)
@@ -130,6 +138,9 @@ func Clip(g Geometry, b nt3dmath.AABB) (Geometry, error) {
 	}
 	if g.GPUBoxes != nil {
 		return Geometry{}, fmt.Errorf("%w: GPU boxes cannot be clipped on the CPU", ErrGPUBoxes)
+	}
+	if g.GPUPoints != nil {
+		return Geometry{}, fmt.Errorf("%w: GPU points cannot be clipped on the CPU", ErrGPUPoints)
 	}
 	if !b.IsValid() || !finiteVec(b.Min) || !finiteVec(b.Max) || b.Min.X > b.Max.X || b.Min.Y > b.Max.Y || b.Min.Z > b.Max.Z {
 		return Geometry{}, errBounds

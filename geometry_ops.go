@@ -25,6 +25,9 @@ func TransformGeometry(g Geometry, m nt3dmath.Mat4) (Geometry, error) {
 	if g.GPUBoxes != nil {
 		return Geometry{}, fmt.Errorf("%w: GPU boxes cannot be transformed on the CPU; transform their node", ErrGPUBoxes)
 	}
+	if g.GPUPoints != nil {
+		return Geometry{}, fmt.Errorf("%w: GPU points cannot be transformed on the CPU; transform their node", ErrGPUPoints)
+	}
 	if len(g.Boxes) != 0 && (m[1] != 0 || m[2] != 0 || m[4] != 0 || m[6] != 0 || m[8] != 0 || m[9] != 0) {
 		return Geometry{}, errors.New("nt3d: boxes accept only scale and translation")
 	}
@@ -125,6 +128,9 @@ func MergeGeometry(gs ...Geometry) (Geometry, error) {
 	for _, g := range gs {
 		if g.GPUBoxes != nil {
 			return Geometry{}, fmt.Errorf("%w: GPU boxes cannot be merged", ErrGPUBoxes)
+		}
+		if g.GPUPoints != nil {
+			return Geometry{}, fmt.Errorf("%w: GPU points cannot be merged", ErrGPUPoints)
 		}
 	}
 	gs, err := unifySHPalettes(gs)

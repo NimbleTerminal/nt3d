@@ -57,6 +57,14 @@ func MeshTriangleLimit() int { return BindingLimit() / 48 / 3 }
 // its device's binding limit (see GPUBoxes).
 func GPUBoxLimit() uint32 { return MaxBindingLimit / GPUBoxRecordBytes }
 
+// GPUPointLimit is the most point records GPUPoints.Capacity or
+// GPUPoints.ItemsCapacity may name: MaxPointIndex (which equals
+// nt3dclod.MaxItems and fits MaxBindingLimit). A GPUSession also checks the
+// session device's binding limit at Encode (see GPUPoints).
+func GPUPointLimit() uint32 {
+	return uint32(min(uint64(MaxPointIndex), uint64(MaxBindingLimit)/GPUPointRecordBytes))
+}
+
 // MeshIndexLimit is the most indices, and vertices, one geometry's mesh
 // holds at the current limit: MaxMeshIndices by default.
 func MeshIndexLimit() int { return 3 * MeshTriangleLimit() }

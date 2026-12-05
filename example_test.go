@@ -390,6 +390,8 @@ var (
 	hostDevice      *wgpu.Device
 	hostView        *wgpu.TextureView // A compute shader's output, RGBA8Unorm, 256×256.
 	hostRecords     *wgpu.Buffer      // Storage: Capacity·GPUBoxRecordBytes.
+	hostPtRecords   *wgpu.Buffer      // Storage: Capacity·GPUPointRecordBytes.
+	hostPtItems     *wgpu.Buffer      // Storage: selected uint32 indices (e.g. nt3dclod.GPU.Items()).
 	hostIndirect    *wgpu.Buffer      // Storage: the count at word 1.
 	hostTarget      nt3d.GPUTarget    // The swapchain view's target this frame.
 	hostSubmit      = func(*wgpu.CommandEncoder) error { return nil }
@@ -714,4 +716,34 @@ func ExampleMaterial_doubleSided() {
 	hit := scene.Pick(backCam, frame, 16.5, 17.5, 0)
 	fmt.Println("triangles:", frame.Stats().Triangles, "picked back face:", hit != nil && hit.Name == "canopy")
 	// Output: triangles: 2 picked back face: true
+}
+
+// GPUPoints draws unindexed or indexed points (such as nt3dclod.GPU's Items and
+// Indirect buffers) straight from caller-owned GPU buffers on a GPUSession,
+// clamping the indirect instance count to min(Capacity, ItemsCapacity) on the GPU.
+func ExampleGeometry_gpuPoints() {
+	raw, err := nt3d.EncodeGPUPointRecords(nil, []nt3d.Point{
+		{Position: nt3dmath.Vec3{X: 1, Y: 2, Z: 3}, Radius: 2, Color: color.RGBA{255, 180, 90, 255}},
+	}, nt3d.PixelUnits)
+	if err != nil {
+		log.Fatal(err)
+	}
+	_ = raw // Upload once to hostPtRecords with device.Queue().WriteBuffer.
+
+	var bounds nt3dmath.AABB
+	bounds.Include(nt3dmath.Vec3{})
+	bounds.Include(nt3dmath.Vec3{X: 100, Y: 100, Z: 20})
+	gp := &nt3d.GPUPoints{
+		Records:       hostPtRecords,
+		Items:         hostPtItems, // Optional: omit to draw Records[0..count] directly.
+		Indirect:      hostIndirect,
+		Capacity:      100_000,
+		ItemsCapacity: 100_000,
+		Bounds:        bounds,
+	}
+	// When host buffers are non-nil, gp.Validate() checks sizes, usages, and bounds.
+	_ = nt3d.Geometry{
+		PointStyle: nt3d.PointStyle{Shape: nt3d.SoftPoint, Units: nt3d.PixelUnits},
+		GPUPoints:  gp,
+	}
 }

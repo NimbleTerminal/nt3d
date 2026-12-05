@@ -151,9 +151,9 @@ type gpuPicker struct {
 	depthView *wgpu.TextureView
 	// Meshes, boxes (and GPU boxes), points; textured meshes and
 	// cutouts, made with the textured layout, plus lazy double-sided variants.
-	mesh, box, point, texture, cutout       *wgpu.RenderPipeline
-	meshDouble, textureDouble, cutoutDouble *wgpu.RenderPipeline
-	mapStarts                               int // MapAsync calls, for tests.
+	mesh, box, point, pointIndexed, texture, cutout *wgpu.RenderPipeline
+	meshDouble, textureDouble, cutoutDouble         *wgpu.RenderPipeline
+	mapStarts                                       int // MapAsync calls, for tests.
 }
 
 // pending is the number of picks queued or in flight.
@@ -347,6 +347,8 @@ func (slot *pickSlot) decode(h *GPUHit) error {
 	g := &d.Geometry
 	h.Hit, h.Node, h.Name, h.Data, h.Primitive, h.Index, h.Depth = true, d.Node, d.Name, d.Data, kind, int(index), depth
 	switch {
+	case kind == PointPrimitive && g.GPUPoints != nil:
+		h.Datum = int(datum)
 	case kind == PointPrimitive && int(index) < len(g.Points):
 		h.Datum = g.Points[index].Datum
 	case kind == BoxPrimitive && g.GPUBoxes != nil:
@@ -472,10 +474,13 @@ func (s *GPUSession) encodePicks(enc *wgpu.CommandEncoder, f Frame, target GPUTa
 // pixels[i] for columns[i]), and the copy of each column into its slot.
 func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int, pixels [][2]int) error {
 	g, p := &s.g, &s.picks
-	var needMeshDouble, needTexDouble, needCutDouble bool
+	var needMeshDouble, needTexDouble, needCutDouble, needPointIndexed bool
 	for _, d := range g.draws {
 		fd := &f.Draws[d.index]
 		geom := &fd.Geometry
+		if d.set.gpuPoints != nil && d.set.gpuPoints.indexed && !fd.blendedPoints() {
+			needPointIndexed = true
+		}
 		if geom.Billboard != nil || fd.transparent() || geom.Displacement != nil || !geom.Material.doubleSided() {
 			continue
 		}
@@ -491,7 +496,7 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 			needMeshDouble = true
 		}
 	}
-	if err := p.ensureDoublePipelines(s.dev, g, needMeshDouble, needTexDouble, needCutDouble); err != nil {
+	if err := p.ensureDoublePipelines(s.dev, g, needMeshDouble, needTexDouble, needCutDouble, needPointIndexed); err != nil {
 		return err
 	}
 	pass, err := g.beginRenderPass(enc, &wgpu.RenderPassDescriptor{
@@ -527,6 +532,18 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 				setPipeline(p.box)
 				pass.SetBindGroup(0, d.set.gpuBoxes.bind, nil)
 				pass.DrawIndirect(d.set.gpuBoxes.args, uint64(GPUBoxIndirectBytes*(1+col)))
+				continue
+			}
+			if d.set.gpuPoints != nil {
+				if !fd.blendedPoints() {
+					if d.set.gpuPoints.indexed {
+						setPipeline(p.pointIndexed)
+					} else {
+						setPipeline(p.point)
+					}
+					pass.SetBindGroup(0, d.set.gpuPoints.bind, noRunOffset)
+					pass.DrawIndirect(d.set.gpuPoints.args, uint64(GPUPointIndirectBytes*(1+col)))
+				}
 				continue
 			}
 			double := geom.Material.doubleSided()
@@ -657,7 +674,7 @@ func (s *GPUSession) ensurePicks() (err error) {
 	return nil
 }
 
-func (p *gpuPicker) ensureDoublePipelines(dev *wgpu.Device, g *gpuRenderer, needMesh, needTex, needCutout bool) error {
+func (p *gpuPicker) ensureDoublePipelines(dev *wgpu.Device, g *gpuRenderer, needMesh, needTex, needCutout, needPointIndexed bool) error {
 	makePipe := func(dst **wgpu.RenderPipeline, layout *wgpu.PipelineLayout, vertex, fragment string) error {
 		if *dst != nil {
 			return nil
@@ -688,6 +705,11 @@ func (p *gpuPicker) ensureDoublePipelines(dev *wgpu.Device, g *gpuRenderer, need
 			return err
 		}
 	}
+	if needPointIndexed {
+		if err := makePipe(&p.pointIndexed, g.pointLayout, "vs_pick_point_indexed", "fs_pick_point"); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -713,7 +735,7 @@ func (p *gpuPicker) close(dev *wgpu.Device) {
 		}
 		*slot = pickSlot{}
 	}
-	for _, pl := range []*wgpu.RenderPipeline{p.mesh, p.meshDouble, p.box, p.point, p.texture, p.textureDouble, p.cutout, p.cutoutDouble} {
+	for _, pl := range []*wgpu.RenderPipeline{p.mesh, p.meshDouble, p.box, p.point, p.pointIndexed, p.texture, p.textureDouble, p.cutout, p.cutoutDouble} {
 		if pl != nil {
 			pl.Release()
 		}

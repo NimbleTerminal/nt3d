@@ -33,6 +33,11 @@ fn pointOutput(vi:u32,packed:u32)->Out {
 }
 @vertex fn vs_point(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return pointOutput(vi,ii);}
 @vertex fn vs_point_sorted(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return pointOutput(vi,order[run.start+ii]);}
+@vertex fn vs_gpu_point_indexed(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {
+ let packed=order[ii];let idx=packed & 0xFFFFFFu;
+ if idx>=run.count {var o:Out;o.clip=vec4<f32>(0.0,0.0,2.0,1.0);return o;}
+ return pointOutput(vi,packed);
+}
 // END_POINT_ONLY
 // Mesh records carry opacity in a.w: one, unless the mesh is transparent.
 // Transparent meshes also draw their back faces, lit as seen from behind.

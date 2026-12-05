@@ -48,17 +48,30 @@ Each level applies to clusters nearer than its `Range`; the last level has no ra
 
 ## On the GPU
 
-The same rules run in WebGPU compute, for a draw path that keeps its items on the device:
+The same rules run in WebGPU compute, and feed [`Geometry.GPUPoints`](../host-gpu/#gpu-points) on a `GPUSession` without reading the selection back to the CPU:
 
 ```go
+raw, err := nt3d.EncodeGPUPointRecords(nil, points, nt3d.PixelUnits)
+// Upload raw once into ptRecords (BufferUsageStorage | BufferUsageCopyDst).
+
 g, err := nt3dclod.NewGPU(dev)
-err = g.Upload(dev, set)                              // When set.Revision() changed.
-err = g.Encode(dev, encoder, view, levels, 6)         // Three compute passes.
-// Bind g.Items() (u32 indices) and draw with g.Indirect() (DrawIndirect arguments).
-sel, err := g.Read(ctx, dev, view, levels)           // Or read the selection back.
+err = g.Upload(dev, set)                      // When set.Revision() changed.
+err = g.Encode(dev, encoder, view, levels, 6) // Three compute passes, before session.Encode.
+
+_, err = scene.SetGeometry("cloud", nt3d.Geometry{
+    PointStyle: nt3d.PointStyle{Shape: nt3d.SoftPoint, Units: nt3d.PixelUnits},
+    GPUPoints: &nt3d.GPUPoints{
+        Records:       ptRecords,
+        Items:         g.Items(),
+        Indirect:      g.Indirect(),
+        Capacity:      len(points),
+        ItemsCapacity: len(points),
+        Bounds:        bounds,
+    },
+})
 ```
 
-Three passes cull and level each cluster, lay their items out with a prefix sum, and copy the indices into a compact buffer, writing the item count into indirect draw arguments with the vertex count each item draws. nt3d's renderer does not consume these buffers yet (see the roadmap), so a consumer brings its own device and draw path; `Read` serves tests and CPU consumers. The GPU and CPU agree except where rounding moves a cluster across a plane or a range boundary, which the agreement test tolerates and nothing else.
+Three passes cull and level each cluster, lay their items out with a prefix sum, and copy the selected `u32` indices into `g.Items()`, writing the item count into `g.Indirect()`. `GPUSession.Encode` clamps that count on the GPU and draws the selected records directly; `g.Read(ctx, dev, view, levels)` remains available for tests and CPU consumers. The GPU and CPU agree except where rounding moves a cluster across a plane or a range boundary, which the agreement test tolerates and nothing else.
 
 ## Gaussian clouds
 

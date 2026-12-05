@@ -12,7 +12,13 @@ func overhang(g *Geometry, st *geometryState) float32 {
 	if st.lineCount(g) > 0 {
 		r = max(r, lineWidth(g.LineWidth))
 	}
-	if g.PointStyle.Units == WorldUnits && st.pointCount(g) > 0 {
+	if g.GPUPoints != nil {
+		if g.PointStyle.Units == WorldUnits {
+			r = max(r, MaxPointPixels)
+		} else {
+			r = max(r, 32)
+		}
+	} else if g.PointStyle.Units == WorldUnits && st.pointCount(g) > 0 {
 		r = max(r, MaxPointPixels) // As far as a world radius reaches on screen.
 	} else if st.cpuReleased() && len(g.Points) == 0 {
 		r = max(r, st.maxPointRadius)

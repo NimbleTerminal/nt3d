@@ -18,19 +18,21 @@ import (
 type scenePipe int
 
 const (
-	pipeSlot          scenePipe = 0                                   // Plus the slot: slotPipelines of them.
-	pipeMeshDouble              = pipeSlot + scenePipe(slotPipelines) // Double-sided untextured meshes.
-	pipeHoldout                 = pipeMeshDouble + 1                  // Depth-only occluders.
-	pipeHoldoutDouble           = pipeHoldout + 1                     // Double-sided depth-only occluders.
-	pipeBlend                   = pipeHoldoutDouble + 1               // Plus the side: transparent meshes' back faces, then front.
-	pipePoint                   = pipeBlend + 2                       // Plus blend*4 + shape: blended points.
-	pipeDrop                    = pipePoint + 8                       // Drop shadows.
-	pipeTexture                 = pipeDrop + 1                        // Opaque textured meshes.
-	pipeTextureDouble           = pipeTexture + 1                     // Double-sided opaque textured meshes.
-	pipeCutout                  = pipeTextureDouble + 1               // Cutout textured meshes.
-	pipeCutoutDouble            = pipeCutout + 1                      // Double-sided cutout textured meshes.
-	pipeTextureBlend            = pipeCutoutDouble + 1                // Plus the side: transparent textured meshes' back faces, then front.
-	pipeSprite                  = pipeTextureBlend + 2                // Plus blend: opaque, alpha, or additive sprites.
+	pipeSlot               scenePipe = 0                                   // Plus the slot: slotPipelines of them.
+	pipeMeshDouble                   = pipeSlot + scenePipe(slotPipelines) // Double-sided untextured meshes.
+	pipeHoldout                      = pipeMeshDouble + 1                  // Depth-only occluders.
+	pipeHoldoutDouble                = pipeHoldout + 1                     // Double-sided depth-only occluders.
+	pipeBlend                        = pipeHoldoutDouble + 1               // Plus the side: transparent meshes' back faces, then front.
+	pipePoint                        = pipeBlend + 2                       // Plus blend*4 + shape: blended points.
+	pipeDrop                         = pipePoint + 8                       // Drop shadows.
+	pipeTexture                      = pipeDrop + 1                        // Opaque textured meshes.
+	pipeTextureDouble                = pipeTexture + 1                     // Double-sided opaque textured meshes.
+	pipeCutout                       = pipeTextureDouble + 1               // Cutout textured meshes.
+	pipeCutoutDouble                 = pipeCutout + 1                      // Double-sided cutout textured meshes.
+	pipeTextureBlend                 = pipeCutoutDouble + 1                // Plus the side: transparent textured meshes' back faces, then front.
+	pipeSprite                       = pipeTextureBlend + 2                // Plus blend: opaque, alpha, or additive sprites.
+	pipeGPUPointIndexed              = pipeSprite + 3                      // Opaque GPU points indexed through Items.
+	pipeGPUPointAddIndexed           = pipeGPUPointIndexed + 1             // Plus shape (HardPoint, SoftPoint): additive GPU points indexed through Items.
 )
 
 // scene is where the set keeps the pipeline id names.
@@ -60,8 +62,12 @@ func (ps *scenePipelineSet) scene(id scenePipe) **wgpu.RenderPipeline {
 		return &ps.cutoutDoublePipeline
 	case id < pipeSprite:
 		return &ps.textureBlends[id-pipeTextureBlend]
+	case id < pipeGPUPointIndexed:
+		return &ps.spritePipelines[id-pipeSprite]
+	case id == pipeGPUPointIndexed:
+		return &ps.gpuPointIndexedPipeline
 	}
-	return &ps.spritePipelines[id-pipeSprite]
+	return &ps.gpuPointAddIndexed[id-pipeGPUPointAddIndexed]
 }
 
 // createScenePipeline makes the pipeline id names, at a sample count.
@@ -123,15 +129,21 @@ func (g *gpuRenderer) createScenePipeline(dev *wgpu.Device, id scenePipe, ms gpu
 	case id < pipeSprite:
 		side := int(id - pipeTextureBlend)
 		return blendPipelineMS(dev, g.textureLayout, g.shader, [2]string{"vs_texture_back", "vs_texture"}[side], "fs_blend_texture", side, ms)
+	case id < pipeGPUPointIndexed:
+		switch id - pipeSprite {
+		case 0:
+			return dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{Label: "opaque sprites", Layout: g.spriteLayout, Vertex: wgpu.VertexState{Module: g.shader, EntryPoint: "vs_sprite"}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: ms, Fragment: &wgpu.FragmentState{Module: g.shader, EntryPoint: "fs_sprite", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}}})
+		case 1:
+			return pointPipelineMS(dev, g.spriteLayout, g.shader, "vs_sprite_sorted", "fs_sprite_alpha", false, ms)
+		default:
+			return pointPipelineMS(dev, g.spriteLayout, g.shader, "vs_sprite", "fs_sprite_add", true, ms)
+		}
+	case id == pipeGPUPointIndexed:
+		return dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{Label: "indexed GPU points", Layout: g.pointLayout, Vertex: wgpu.VertexState{Module: g.shader, EntryPoint: "vs_gpu_point_indexed"}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: ms, Fragment: &wgpu.FragmentState{Module: g.shader, EntryPoint: "fs_main", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}}})
 	}
-	switch id - pipeSprite {
-	case 0:
-		return dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{Label: "opaque sprites", Layout: g.spriteLayout, Vertex: wgpu.VertexState{Module: g.shader, EntryPoint: "vs_sprite"}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: ms, Fragment: &wgpu.FragmentState{Module: g.shader, EntryPoint: "fs_sprite", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}}})
-	case 1:
-		return pointPipelineMS(dev, g.spriteLayout, g.shader, "vs_sprite_sorted", "fs_sprite_alpha", false, ms)
-	default:
-		return pointPipelineMS(dev, g.spriteLayout, g.shader, "vs_sprite", "fs_sprite_add", true, ms)
-	}
+	shape := int(id - pipeGPUPointAddIndexed)
+	fragment := [2]string{"fs_point_add", "fs_point_add_soft"}[shape]
+	return pointPipelineMS(dev, g.pointLayout, g.shader, "vs_gpu_point_indexed", fragment, true, ms)
 }
 
 // scenePipeline is the pipeline id names at the frame's sample count, made
@@ -222,6 +234,20 @@ func (g *gpuRenderer) spriteScenePipeline(blend int) *wgpu.RenderPipeline {
 		return p
 	}
 	return g.scenePipeline(pipeSprite + scenePipe(blend))
+}
+
+func (g *gpuRenderer) gpuPointIndexedPipeline() *wgpu.RenderPipeline {
+	if p := g.gpuPointIndexedPipe; p != nil {
+		return p
+	}
+	return g.scenePipeline(pipeGPUPointIndexed)
+}
+
+func (g *gpuRenderer) gpuPointAddIndexedPipeline(shape int) *wgpu.RenderPipeline {
+	if p := g.gpuPointAddIndexed[shape]; p != nil {
+		return p
+	}
+	return g.scenePipeline(pipeGPUPointAddIndexed + scenePipe(shape))
 }
 
 // shadowScenePipeline draws untextured meshes (0, or 4 double-sided), boxes

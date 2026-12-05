@@ -168,6 +168,10 @@ type Geometry struct {
 	// a GPUSession only (see GPUBoxes). A geometry with them holds nothing
 	// else, and its bounds include GPUBoxes.Bounds.
 	GPUBoxes *GPUBoxes
+	// GPUPoints optionally draws points straight from caller-owned GPU point,
+	// item-index (such as nt3dclod.GPU.Items), and indirect buffers through a
+	// GPUSession only (see GPUPoints).
+	GPUPoints *GPUPoints
 	// KeepCPU opts out of CPU slice release when a GPUSession has
 	// SetReleaseCPU(true), keeping CPU vertex, index, and primitive arrays for
 	// nodes that are picked with Scene.Pick / Scene.TryPick or rendered in
@@ -278,6 +282,11 @@ func validateGeometry(g Geometry) error { return validateGeometryCert(g, false) 
 func validateGeometryCert(g Geometry, certifiedMesh bool) error {
 	if g.GPUBoxes != nil {
 		if err := validateGPUBoxGeometry(&g); err != nil {
+			return err
+		}
+	}
+	if g.GPUPoints != nil {
+		if err := validateGPUPointGeometry(&g); err != nil {
 			return err
 		}
 	}
