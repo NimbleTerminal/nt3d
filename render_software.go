@@ -480,7 +480,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 				continue
 			}
 			rasterCreaseStroke(local, a.pos, b.pos, width, lineBias, func(x, y int, z, wt float32) {
-				uv := UV{a.uv.U*(1-wt) + b.uv.U*wt, a.uv.V*(1-wt) + b.uv.V*wt}
+				uv := materialUV(g.Material, UV{a.uv.U*(1-wt) + b.uv.U*wt, a.uv.V*(1-wt) + b.uv.V*wt})
 				wp := wa.Add(wb.Sub(wa).Scale(wt))
 				texAlpha := float32(1)
 				if hasTex {

@@ -152,7 +152,7 @@ func buildShadowFace(f *Frame, drawn []bool, view shadowView) *shadowMap {
 				wp := world.Point(vertices[i].Position)
 				c.x, c.y, c.z, c.w = m.matrix.Transform(wp)
 				if len(uv) > 0 {
-					c.uv = uv[i]
+					c.uv = materialUV(material, uv[i])
 				}
 				if shaderCut {
 					c.world = wp

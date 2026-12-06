@@ -67,6 +67,10 @@ func cpuReleasedNodeError(id NodeID, name string) error {
 	return cpuReleasedResourceError(id, name, "geometry", nil, nil)
 }
 
+func cpuReleasedNodeSharedError(id NodeID, name string, sg *SharedGeometry) error {
+	return cpuReleasedResourceError(id, name, "geometry", nil, sg)
+}
+
 func cpuReleasedTextureError(id NodeID, name string, tex *Texture) error {
 	return cpuReleasedResourceError(id, name, "texture", tex, nil)
 }
@@ -75,7 +79,7 @@ func cpuReleasedDrawError(d *Draw) error {
 	if d == nil {
 		return ErrCPUReleased
 	}
-	return cpuReleasedResourceError(d.Node, d.Name, "geometry", nil, nil)
+	return cpuReleasedResourceError(d.Node, d.Name, "geometry", nil, d.state.shared)
 }
 
 type sharedCleanupState struct {
@@ -119,7 +123,7 @@ func runReleasedTextureCleanup(c releasedTexCleanup) {
 type cpuGeometryStore struct {
 	mu            sync.Mutex
 	targets       []*sceneGeometry
-	keepCPU       bool
+	keepCPU       atomic.Bool
 	released      atomic.Bool
 	owner         atomic.Pointer[gpuShared]
 	sharedCleanup *sharedCleanupState
@@ -166,17 +170,10 @@ func initCPUGeometryStore(sg *sceneGeometry, shared bool) *cpuGeometryStore {
 		int64(len(g.Boxes))*int64(unsafe.Sizeof(Box{})) +
 		int64(len(g.Lines))*int64(unsafe.Sizeof(Vertex{})) +
 		int64(len(g.Arrows))*int64(unsafe.Sizeof(Arrow{}))
-	var targets []*sceneGeometry
 	sg.cpuShared = shared
-	if !g.KeepCPU {
-		targets = []*sceneGeometry{sg}
-		sg.cpuSlot = 0
-	} else {
-		sg.cpuSlot = -1
-	}
+	sg.cpuSlot = 0
 	store := &cpuGeometryStore{
-		targets:       targets,
-		keepCPU:       g.KeepCPU,
+		targets:       []*sceneGeometry{sg},
 		bytes:         bytes,
 		nVertices:     len(g.Vertices),
 		nIndices:      len(g.Indices),
@@ -190,6 +187,7 @@ func initCPUGeometryStore(sg *sceneGeometry, shared bool) *cpuGeometryStore {
 		hasLightMapUV: len(g.LightMapUV) == len(g.Vertices) && len(g.Vertices) > 0,
 		hasTangents:   len(g.Tangents) > 0,
 	}
+	store.keepCPU.Store(g.KeepCPU)
 	sg.cpu = store
 	return store
 }
@@ -202,7 +200,7 @@ func cloneSceneGeometry(src *sceneGeometry) *sceneGeometry {
 	cp := *src
 	cp.cpuShared = false
 	cp.cpuSlot = -1
-	if store := cp.cpu; store != nil && !store.keepCPU {
+	if store := cp.cpu; store != nil {
 		store.mu.Lock()
 		if store.released.Load() {
 			zeroGeometrySlices(&cp)
@@ -220,7 +218,7 @@ func cloneSceneGeometry(src *sceneGeometry) *sceneGeometry {
 }
 
 func unregisterSceneGeometry(sg *sceneGeometry) {
-	if sg == nil || sg.cpuShared || sg.cpu == nil || sg.cpu.keepCPU {
+	if sg == nil || sg.cpuShared || sg.cpu == nil || sg.cpu.released.Load() {
 		return
 	}
 	store := sg.cpu
@@ -287,11 +285,11 @@ func zeroGeometrySlices(sg *sceneGeometry) int64 {
 }
 
 func (store *cpuGeometryStore) release(shared *gpuShared) {
-	if store == nil || shared == nil || store.keepCPU || store.bytes == 0 || store.released.Load() {
+	if store == nil || shared == nil || store.keepCPU.Load() || store.bytes == 0 || store.released.Load() {
 		return
 	}
 	store.mu.Lock()
-	if store.released.Load() {
+	if store.released.Load() || store.keepCPU.Load() {
 		store.mu.Unlock()
 		return
 	}
@@ -416,6 +414,38 @@ func (d *Draw) triangles() int {
 		tris += d.vertexCount() / 3
 	}
 	return tris
+}
+
+// SetKeepCPU controls whether sg retains its CPU vertex, index, UV, and
+// tangent slices even when uploaded by a GPUSession with SetReleaseCPU(true).
+// Call it on shared meshes created by decoders such as nt3dmesh.Decode when a
+// node sharing sg is picked on the CPU (Scene.Pick / Scene.TryPick), cloned via
+// Geometry(), deformed from CPU base vertices, or rendered in software.
+func (sg *SharedGeometry) SetKeepCPU(keep bool) {
+	if sg != nil && sg.geometry.cpu != nil {
+		sg.geometry.cpu.keepCPU.Store(keep)
+	}
+}
+
+// KeepCPU reports whether sg opts out of GPUSession CPU copy release.
+func (sg *SharedGeometry) KeepCPU() bool {
+	return sg != nil && sg.geometry.cpu != nil && sg.geometry.cpu.keepCPU.Load()
+}
+
+// HasCPU reports whether sg currently holds its CPU triangle mesh slices
+// (false for nil shared geometries or after a GPUSession with
+// SetReleaseCPU(true) has released them).
+func (sg *SharedGeometry) HasCPU() bool {
+	if sg == nil || sg.geometry.cpuReleased() {
+		return false
+	}
+	if store := sg.geometry.cpu; store != nil {
+		store.mu.Lock()
+		ok := !store.released.Load() && len(sg.geometry.Vertices) > 0 && len(sg.geometry.Indices) > 0
+		store.mu.Unlock()
+		return ok
+	}
+	return len(sg.geometry.Vertices) > 0 && len(sg.geometry.Indices) > 0
 }
 
 // SetKeepCPU controls whether t retains its CPU pixel and mipmap buffers even

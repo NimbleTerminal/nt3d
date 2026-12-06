@@ -7,15 +7,15 @@ struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>,
  let b=boxOutput(vi&0x0fffffffu,ii);var o:ShadowOut;o.clip=u.pointShadows[vi>>28u]*vec4<f32>(b.world,1.0);return o;
 }
 @vertex fn vs_shadow_texture(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->ShadowOut {
- let p=items[vi&0x0fffffffu];let inst=instances[ii];let uv=vec2<f32>(p.a.w,p.b.w);
+ let p=items[vi&0x0fffffffu];let inst=instances[ii];let rawUV=vec2<f32>(p.a.w,p.b.w);
  var pos=p.a.xyz;var norm=p.b.xyz;
  if nt3dHasDisplace {
-  let d=nt3d_displace(pos,norm,(inst.world*vec4<f32>(pos,1.0)).xyz,uv);
+  let d=nt3d_displace(pos,norm,(inst.world*vec4<f32>(pos,1.0)).xyz,rawUV);
   pos=d.position;norm=d.normal;
  }
  let world=(inst.world*vec4<f32>(pos,1.0)).xyz;
  var o:ShadowOut;o.clip=u.pointShadows[vi>>28u]*vec4<f32>(world,1.0);
- o.uv=uv;o.cut=p.color.x;o.world=world;
+ o.uv=instanceUV(rawUV,ii);o.cut=p.color.x;o.world=world;
  let flags=u32(p.color.y);
  o.repeat=select(0.0,1.0,(flags&1u)!=0u && inst.normal[3].z>0.5);
  if nt3dHasMaterial {

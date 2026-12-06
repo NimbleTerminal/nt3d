@@ -10,7 +10,7 @@ clouds that overlap, such as the neighboring tiles of a streamed capture,
 now blend splat by splat where they meet, and a 3D Tiles scene asks again
 for a tile whose load failed.
 
-Nothing that compiled against v0.14.0 stops compiling. Five behaviours
+Nothing that compiled against v0.14.0 stops compiling. Six behaviours
 change: overlapping Gaussian clouds draw in a corrected order (a frame with
 one cloud draws the picture it did); double-sided glTF materials now set
 `Material.DoubleSided` instead of copying reversed triangles into geometry,
@@ -20,9 +20,11 @@ triangles, with `Model.DrawnTriangles()` reporting two-sided drawn counts; see
 so `Settle` waits those retries out; a tile of an implicit 3D Tiles tree
 with no content stops refining once its error is within the threshold, so
 such a tree whose empty root has an error shows nothing from far enough off
-(explicit tilesets are unchanged); and `HTTP.Fetch` reports a status as a
+(explicit tilesets are unchanged); `HTTP.Fetch` reports a status as a
 `*nt3dtiles3d.StatusError` whose text leaves out the URL's query and
-fragment (see [Fixed](#fixed)).
+fragment (see [Fixed](#fixed)); and `nt3d-serve` now listens on
+`127.0.0.1:8443` by default unless `-addr` overrides it (`task serve-tls`
+still passes `-addr :8443` for phones on the network).
 
 | New | Where | In short |
 | --- | --- | --- |
@@ -40,8 +42,9 @@ fragment (see [Fixed](#fixed)).
 | Pruned zero-alloc frames | `Scene.FrameInto`, `StillFrameInto`, `Frame.DrawOrder`, `Frame.Omitted`, `Frame.StatsInto` | Reuse `[]Draw` and `StatsScratch` buffers with zero allocations, prune hidden/culled nodes, and reorder draws by index |
 | Ahead-of-time GPU upload | `Scene.UploadFrame`, `UploadFrameWith`, `GPUSession.Upload`, `UploadStats`, `UploadRemaining`, `Environment.Prefilter` | Stage hidden/off-screen or standalone GPU assets within a byte budget and prefilter specular IBL ahead of time |
 | Dynamic textures & mipmap options | `NewTextureWithOptions`, `TextureOptions`, `Texture.Update` | Update texture pixels in place with optional `NoMipmaps` or GPU-generated mipmaps and transient CPU upload mips |
-| Releasing CPU copies & GPU timing | `GPUSession.SetReleaseCPU`, `CPUReleasedError`, `Scene.HeldCPUBytes`, `GPUSession.SetGPUTiming` | Free scene CPU meshes and textures after GPU upload, reclaiming VRAM when the Go value is collected (when the session closes, on TinyGo), with structured errors and optional GPU pass timing |
+| Releasing CPU copies & GPU timing | `GPUSession.SetReleaseCPU`, `SharedGeometry.SetKeepCPU`, `CPUReleasedError`, `Scene.HeldCPUBytes`, `GPUSession.SetGPUTiming` | Free scene CPU meshes and textures after GPU upload, reclaiming VRAM when the Go value is collected (when the session closes, on TinyGo), with structured errors and optional GPU pass timing |
 | Double-sided materials | `Material.DoubleSided`, `Model.DrawnTriangles` | Two-sided GPU and software shading, shadows, and picking without duplicating `doubleSided` glTF faces |
+| Per-instance UV transform | `Material.UV`, `UVStyle`, `Scene.SetNodeUV`, `NodeUV`, `ApplyUV` | Scroll and scale texture coordinates per node in software and WebGPU without re-uploading mesh buffers or breaking `SharedGeometry` instancing |
 | GPU points | `Geometry.GPUPoints`, `EncodeGPUPointRecords`, `GPUPointRecordWGSL` | Points drawn straight from host or `nt3dclod.GPU` item and indirect buffers, clamped and picked on the GPU |
 | glTF & 3D Tiles metadata | `EXT_mesh_features`, `EXT_structural_metadata`, `Schema.DecodePropertyTable`, `Tile.FeaturesAt` | Pickable per-feature IDs, binary property tables, property textures, and property attributes in glTF and streamed 3D Tiles |
 | Patched splat LOD | `GaussianCloud` | Base and patch `Clusters` retained across `Insert` / `Remove` without cloning the base cloud |
@@ -68,7 +71,9 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 
 - Dynamic textures and mipmap options (`TextureOptions`, `NewTextureWithOptions`, `NewNormalMapWithOptions`, `NewORMMapWithOptions`, `Texture.Update`, `Texture.HasCPU`): `NewTexture`, `NewNormalMap`, and `NewORMMap` now build CPU mip levels transiently during GPU upload without retaining the mip pyramid in Go RAM unless sampled in software. `TextureOptions{NoMipmaps, GPUMipmaps, KeepCPU}` opts into single-level textures or GPU-generated mipmap chains, and `Texture.Update(img)` replaces a standard texture's pixels in place without recreating materials, `*wgpu.Texture` handles, or bind groups (`0 allocs/op` for `*image.RGBA` and `*image.NRGBA` when `NoMipmaps` or `GPUMipmaps` is set).
 
-- Releasing CPU copies and GPU pass timing (`GPUSession.SetReleaseCPU`, `ReleaseCPU`, `ReleasedCPUBytes`, `SetSkipReleasedCPU`, `SkipReleasedCPU`, `CPUReleasedError`, `Scene.HeldCPUBytes`, `Geometry.KeepCPU`, `Texture.SetKeepCPU`, `Scene.TryPick`, `ErrCPUReleased`, `GPUSession.HasGPUTiming`, `SetGPUTiming`, `GPUTimes`, `GPUPassTimes`): opting into `session.SetReleaseCPU(true)` frees scene-owned CPU vertex/index/attribute slices and texture pixel/mip chains once GPU upload succeeds, shared across `session.NewView()` sessions (including shared static crease buffers on creased-outline meshes) and leaving other scenes in the same process untouched. Unuploaded hidden or off-screen nodes keep their CPU data until uploaded; `Geometry.KeepCPU` (`true` by default on `water.BuildWaveTiles`) and `Texture.SetKeepCPU(true)` (as well as flow-map textures) retain CPU copies where needed; full `SetNodePoints` updates continue to work after CPU release, and topology-retaining `SetNodeVertices` / `SetNodeVerticesWithTangents` updates continue on nodes that initialized the incremental mesh update before release; CPU-released `*Texture` and `*SharedGeometry` values removed from a `Scene` stay usable if re-added while reachable in Go and reclaim their VRAM on garbage collection (via `runtime.AddCleanup`; TinyGo has no such hook, so that memory is reclaimed when the `GPUSession` closes) or explicit `ReleaseTexture` / `ReleaseSharedGeometry`; and any operation needing released CPU data returns a `*CPUReleasedError` (`Node`, `Name`, `Resource`, `Texture`, `Shared`) unwrapping to `ErrCPUReleased` (or skips unuploadable draws when `SetSkipReleasedCPU(true)` is set). Native sessions whose adapter supports `FeatureTimestampQuery` also expose opt-in asynchronous GPU pass timing via `HasGPUTiming()`, `SetGPUTiming(bool)`, and `GPUTimes()`.
+- Releasing CPU copies and GPU pass timing (`GPUSession.SetReleaseCPU`, `ReleaseCPU`, `ReleasedCPUBytes`, `SetSkipReleasedCPU`, `SkipReleasedCPU`, `CPUReleasedError`, `Scene.HeldCPUBytes`, `Geometry.KeepCPU`, `SharedGeometry.SetKeepCPU`, `SharedGeometry.KeepCPU`, `SharedGeometry.HasCPU`, `Texture.SetKeepCPU`, `Scene.TryPick`, `ErrCPUReleased`, `GPUSession.HasGPUTiming`, `SetGPUTiming`, `GPUTimes`, `GPUPassTimes`): opting into `session.SetReleaseCPU(true)` frees scene-owned CPU vertex/index/attribute slices and texture pixel/mip chains once GPU upload succeeds, shared across `session.NewView()` sessions (including shared static crease buffers on creased-outline meshes) and leaving other scenes in the same process untouched. Unuploaded hidden or off-screen nodes keep their CPU data until uploaded; `Geometry.KeepCPU` (`true` by default on `water.BuildWaveTiles`), `SharedGeometry.SetKeepCPU(true)` (for shared meshes already constructed by decoders such as `nt3dmesh.Decode`), and `Texture.SetKeepCPU(true)` (as well as flow-map textures) retain CPU copies where needed; full `SetNodePoints` updates continue to work after CPU release, and topology-retaining `SetNodeVertices` / `SetNodeVerticesWithTangents` updates continue on nodes that initialized the incremental mesh update before release; CPU-released `*Texture` and `*SharedGeometry` values removed from a `Scene` stay usable if re-added while reachable in Go and reclaim their VRAM on garbage collection (via `runtime.AddCleanup`; TinyGo has no such hook, so that memory is reclaimed when the `GPUSession` closes) or explicit `ReleaseTexture` / `ReleaseSharedGeometry`; and any operation needing released CPU data returns a `*CPUReleasedError` (`Node`, `Name`, `Resource`, `Texture`, `Shared`) unwrapping to `ErrCPUReleased` (or skips unuploadable draws when `SetSkipReleasedCPU(true)` is set). Native sessions whose adapter supports `FeatureTimestampQuery` also expose opt-in asynchronous GPU pass timing via `HasGPUTiming()`, `SetGPUTiming(bool)`, and `GPUTimes()`.
+
+- Per-instance UV offset and scale (`Material.UV`, `UVStyle`, `Scene.SetNodeUV`, `Scene.NodeUV`, `Scene.ApplyUV`): shifts and scales `Geometry.UV` per draw (`u' = u*ScaleU + OffsetU`, `v' = v*ScaleV + OffsetV`, with zero scale defaulting to `1`) in the GPU `Instance` record and software rasterizer across albedo, ORM, emissive, hook, cutout shadow, cutout crease, CPU/GPU picking, and shared normal-map coordinates (preserving independent `Geometry.NormalUV` and `Geometry.LightMapUV`), so scrolling signs and tiled panels animate each frame with zero mesh re-uploads and without detaching `SharedGeometry` instancing.
 
 ### WebXR
 
@@ -155,6 +160,9 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 - **A long press is reported when a second finger arrives after the hold,** and that finger starts a pinch only once it moves past the slop, including when the long press was already reported by a tick.
 - **`device.py` prefers a connected device.** A paired iPad no longer outranks a connected iPhone, and `--device` will not select a match whose tunnel is down.
 - **`SetGPUTiming` returns the error when the timestamp query set cannot be created.** It was reported as success while timing stayed off.
+- **`cmd/nt3d-serve` binds loopback (`127.0.0.1:8443`) by default.** Running `nt3d-serve` without `-addr` no longer exposes `.` and `/report` on all network interfaces; pass `-addr :8443` (as `task serve-tls` does) to reach it from another device.
+- **`nt3dclod.GPU.Read` returns its readback command buffer to the device pool.** `Read` now releases the command buffer if `Submit` fails and calls `dev.FreeCommandBuffer` once `staging.Map` completes.
+- **iOS `Frame.Insets` keeps corner-radius and top-bar occlusion insets consistent across orientations.** `HostApp.swift` applies vertical `effectiveRadius` padding only when horizontal safe-area insets do not already clear the rounded corners, attributes active top-bar `.occlusion` pills to `Top` rather than the nearer side edge, and refreshes metrics alongside and after rotation transitions.
 
 ### Faster
 

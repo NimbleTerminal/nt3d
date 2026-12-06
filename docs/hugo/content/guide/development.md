@@ -149,7 +149,7 @@ The list is posted when the walk ends, about twenty seconds in desktop Chrome. `
 
 What Safari on an iPhone made of them is in `docs/performance/phone-shaders.md`.
 
-`DIR`, `ADDR` and `REPORT` change what is served, where, and the report file. Any page can use the channel: `POST` one JSON value of up to 1 MB to `/report`. The server behind the task is `cmd/nt3d-serve`, which serves plain HTTP when given no certificate; that is enough for a browser on the same machine. `task canvas` runs the same app in a native window, where the mouse makes the gestures.
+`DIR`, `ADDR` and `REPORT` change what is served, where, and the report file. Any page can use the channel: `POST` one JSON value of up to 1 MB to `/report`. The server behind the task is `cmd/nt3d-serve`, which binds `127.0.0.1:8443` and serves plain HTTP when given no `-addr` or certificate (`task serve-tls` passes `-addr :8443` so phones on the local network can reach it). `task canvas` runs the same app in a native window, where the mouse makes the gestures.
 
 ## Recording the demos
 

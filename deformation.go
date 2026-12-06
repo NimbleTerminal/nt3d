@@ -62,7 +62,7 @@ func (s *Scene) SetDeformation(id NodeID, d Deformation) error {
 		return fmt.Errorf("nt3d: deformation requires single-mesh geometry")
 	}
 	if n.geometry.cpuReleased() {
-		return cpuReleasedNodeError(id, n.Name)
+		return cpuReleasedNodeSharedError(id, n.Name, n.shared)
 	}
 	count := len(n.geometry.Vertices)
 	if len(d.Weights) != 0 && len(d.Weights) != len(d.Morphs) {

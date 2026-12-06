@@ -69,8 +69,8 @@ func (pass *softwareMeshPass) drawTriangle(m, world, normals *nt3dmath.Mat4, ver
 		}
 		corners[k].x, corners[k].y, corners[k].z, corners[k].w = m.Transform(vertices[i].Position)
 		if len(uv) > 0 {
-			corners[k].uv = uv[i]
-			corners[k].normalUV = uv[i]
+			corners[k].uv = materialUV(material, uv[i])
+			corners[k].normalUV = corners[k].uv
 			corners[k].flow = materialFlow(material, uv[i])
 		}
 		if len(lightMapUV) > 0 {
@@ -82,9 +82,19 @@ func (pass *softwareMeshPass) drawTriangle(m, world, normals *nt3dmath.Mat4, ver
 		if len(tangents) > 0 {
 			// Tangents turn with positions, not as normals do; a back
 			// face's negated normal turns the handedness instead.
-			corners[k].tangent, corners[k].tangentW = world.Direction(tangents[i].Direction), tangents[i].W
+			tDir, tW := tangents[i].Direction, tangents[i].W
+			if len(normalUV) == 0 && material != nil && material.UV != (UVStyle{}) {
+				su, sv := material.UV.scale()
+				if su < 0 {
+					tDir = tDir.Scale(-1)
+				}
+				if su*sv < 0 {
+					tW = -tW
+				}
+			}
+			corners[k].tangent, corners[k].tangentW = world.Direction(tDir), tW
 			if side == backFaces {
-				corners[k].tangentW = -tangents[i].W
+				corners[k].tangentW = -corners[k].tangentW
 			}
 		}
 		if hull {

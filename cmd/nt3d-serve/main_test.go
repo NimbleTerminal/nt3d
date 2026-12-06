@@ -5,10 +5,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,5 +119,28 @@ func TestMethodsAreHeldToTheirPaths(t *testing.T) {
 	}
 	if rec, _ := serve(t, http.MethodPost, "/app.wasm", "{}"); rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST /app.wasm: status %d", rec.Code)
+	}
+}
+
+// Without -addr, nt3d-serve binds loopback only so serving "." or /report on a
+// developer laptop does not expose the working tree to the local network unless
+// -addr :8443 is passed deliberately.
+func TestDefaultAddrListensOnLoopbackOnly(t *testing.T) {
+	host, port, err := net.SplitHostPort(defaultAddr)
+	if err != nil {
+		t.Fatalf("SplitHostPort(%q): %v", defaultAddr, err)
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		t.Fatalf("defaultAddr %q host %q is not a loopback address", defaultAddr, host)
+	}
+	if port != "8443" {
+		t.Fatalf("defaultAddr %q port = %q, want 8443", defaultAddr, port)
+	}
+	if got := addresses("http", defaultAddr); !slices.Equal(got, []string{"http://127.0.0.1:8443/"}) {
+		t.Fatalf("addresses(http, defaultAddr) = %v, want [http://127.0.0.1:8443/]", got)
+	}
+	if got := addresses("https", ":8443"); len(got) == 0 || got[0] != "https://localhost:8443/" {
+		t.Fatalf("addresses(https, :8443) = %v, want https://localhost:8443/ first", got)
 	}
 }

@@ -276,7 +276,7 @@ func (g *gpuRenderer) prepareCreases(dev *wgpu.Device, f Frame) error {
 					g.shared.skippedReleasedCPU.Add(1)
 					continue
 				}
-				return cpuReleasedResourceError(fd.Node, fd.Name, "crease", nil, nil)
+				return cpuReleasedResourceError(fd.Node, fd.Name, "crease", nil, fd.state.shared)
 			}
 			verts := geom.Vertices
 			if disp.active {

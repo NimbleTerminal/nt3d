@@ -665,3 +665,65 @@ func TestGPUSessionTimingLifecycle(t *testing.T) {
 		t.Fatalf("expected zero GPUTimes() after SetGPUTiming(false), got %+v", session.GPUTimes())
 	}
 }
+
+// SharedGeometry.SetKeepCPU(true) retains CPU mesh slices on a GPUSession with
+// SetReleaseCPU(true) even when set after NewSharedGeometry, while unkept
+// SharedGeometries release their CPU copy and report CPUReleasedError.Shared on
+// an unrelated GPUSession.
+func TestGPUSharedGeometrySetKeepCPUAndCPUReleasedErrorShared(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+	session.SetReleaseCPU(true)
+
+	cube, err := BuildCuboid(Cuboid{Size: nt3dmath.Vec3{X: 1, Y: 1, Z: 1}, Color: color.RGBA{R: 210, G: 90, B: 60, A: 255}})
+	check(t, err)
+	keptSG, err := NewSharedGeometry(cube)
+	check(t, err)
+	keptSG.SetKeepCPU(true) // Called after creation, as on assets returned by nt3dmesh.Decode.
+
+	releasedSG, err := NewSharedGeometry(cube)
+	check(t, err)
+
+	s := NewScene()
+	keptID, err := s.SetShared("kept-shared", keptSG)
+	check(t, err)
+	check(t, s.SetTransform(keptID, nt3dmath.Translation(nt3dmath.Vec3{X: -0.8})))
+	relID, err := s.SetShared("released-shared", releasedSG)
+	check(t, err)
+	check(t, s.SetTransform(relID, nt3dmath.Translation(nt3dmath.Vec3{X: 0.8})))
+
+	cam := DefaultCamera()
+	f, err := s.StillFrame(cam, 64, 64)
+	check(t, err)
+	if _, err := session.RenderToImage(f); err != nil {
+		t.Fatalf("session.RenderToImage failed: %v", err)
+	}
+	if !keptSG.HasCPU() {
+		t.Fatal("keptSG lost CPU mesh slices despite SetKeepCPU(true)")
+	}
+	if releasedSG.HasCPU() {
+		t.Fatal("releasedSG retained CPU mesh slices despite KeepCPU() == false")
+	}
+
+	// Unrelated GPUSession can upload keptSG, and fails on releasedSG with ce.Shared == releasedSG!
+	other, err := NewGPUSession(dev)
+	check(t, err)
+	defer other.Close()
+	if _, err := other.UploadSharedGeometry(keptSG); err != nil {
+		t.Fatalf("other.UploadSharedGeometry(keptSG) failed: %v", err)
+	}
+	_, upErr := other.UploadSharedGeometry(releasedSG)
+	var ce *CPUReleasedError
+	if !errors.As(upErr, &ce) || ce.Shared != releasedSG {
+		t.Fatalf("other.UploadSharedGeometry(releasedSG) = %v (%+v), want *CPUReleasedError with Shared == releasedSG", upErr, ce)
+	}
+	fAfter, err := s.StillFrame(cam, 64, 64)
+	check(t, err)
+	_, renErr := other.RenderToImage(fAfter)
+	ce = nil
+	if !errors.As(renErr, &ce) || ce.Node != relID || ce.Shared != releasedSG {
+		t.Fatalf("other.RenderToImage = %v (%+v), want *CPUReleasedError with Node=%d Shared=releasedSG", renErr, ce, relID)
+	}
+}

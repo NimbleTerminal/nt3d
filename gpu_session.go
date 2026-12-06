@@ -465,7 +465,7 @@ func (s *GPUSession) ReleaseTexture(tex *Texture) {
 // UploadSharedGeometry uploads sg onto the GPU ahead of time without requiring
 // a scene node and pins it on s (shared across NewView sessions) until
 // ReleaseSharedGeometry(sg) is called or the last view of s closes. When
-// s.ReleaseCPU() is enabled and !sg.geometry.KeepCPU, sg's CPU mesh arrays are
+// s.ReleaseCPU() is enabled and !sg.KeepCPU(), sg's CPU mesh arrays are
 // released once uploaded.
 func (s *GPUSession) UploadSharedGeometry(sg *SharedGeometry) (uploadedBytes int64, err error) {
 	s.g.mu.Lock()

@@ -5,6 +5,7 @@ package nt3d
 import (
 	"image"
 	"image/color"
+	"math"
 	"testing"
 
 	nt3dmath "nimbleterminal.dev/nt3d/math"
@@ -391,6 +392,7 @@ func TestMaterialRulesAreSharedByGeometryAndMaterial(t *testing.T) {
 		"emissive":      {Emission: EmissionStyle{Intensity: -1}},
 		"occlusion":     {Shading: ShadePBR, PBR: PBRStyle{OcclusionStrength: 2}},
 		"clearcoat":     {Shading: ShadePBR, PBR: PBRStyle{Clearcoat: ClearcoatStyle{Amount: 2}}},
+		"uv offset":     {UV: UVStyle{OffsetU: float32(math.NaN())}},
 	} {
 		want := validateMaterial(&m)
 		if want == nil {

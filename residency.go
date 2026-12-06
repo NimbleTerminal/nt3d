@@ -445,10 +445,12 @@ func (s *Scene) uploadFrame(dst []Draw, scratch *UploadScratch, opts UploadOptio
 					} else {
 						key = geometryKey{node: id, revision: lk.geometryRevision}
 					}
+					stExtra := lk.geometry.geometryState
+					stExtra.shared = lk.shared
 					extra = append(extra, lodUploadItem{
 						key:   key,
 						geom:  lk.geometry.Geometry,
-						state: lk.geometry.geometryState,
+						state: stExtra,
 						node:  id,
 						name:  n.Name,
 					})
@@ -461,6 +463,7 @@ func (s *Scene) uploadFrame(dst []Draw, scratch *UploadScratch, opts UploadOptio
 					}
 					world := s.worldRelative(id, f.Origin)
 					st := lvl.geometry.geometryState
+					st.shared = lvl.shared
 					st.certifiedWorld = world
 					st.hasCertifiedWorld = true
 					out = append(out, Draw{
@@ -482,6 +485,7 @@ func (s *Scene) uploadFrame(dst []Draw, scratch *UploadScratch, opts UploadOptio
 				}
 				world := s.worldRelative(id, f.Origin)
 				st := n.geometry.geometryState
+				st.shared = n.shared
 				st.certifiedWorld = world
 				st.hasCertifiedWorld = true
 				out = append(out, Draw{

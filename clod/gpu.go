@@ -293,11 +293,14 @@ func (g *GPU) Read(ctx context.Context, dev *wgpu.Device, v View, levels []Level
 		return nil, err
 	}
 	if _, err := dev.Queue().Submit(commands); err != nil {
+		commands.Release()
 		return nil, err
 	}
 	if err := staging.Map(ctx, wgpu.MapModeRead, 0, size); err != nil {
+		dev.FreeCommandBuffer(commands)
 		return nil, err
 	}
+	dev.FreeCommandBuffer(commands)
 	defer staging.Unmap()
 	mapped, err := staging.MappedRange(0, size)
 	if err != nil {

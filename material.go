@@ -89,6 +89,9 @@ type Material struct {
 	Repeat   bool
 	FullSize bool
 	Tint     bool
+	// UV shifts and scales Geometry.UV per instance before sampling maps,
+	// without re-encoding or re-uploading the mesh; see UVStyle.
+	UV UVStyle
 	// BaseColor multiplies the surface's base sRGB color, and on an
 	// AlphaTransparent material scales opacity by BaseColor.A / 255. The
 	// zero value leaves vertex and texture colors unchanged, so opaque black
@@ -401,8 +404,11 @@ func checkMaterial(m *Material, hasUV bool) error {
 	if m.Holdout != (HoldoutStyle{}) && m.Alpha != AlphaHoldout {
 		return errors.New("nt3d: Holdout requires AlphaHoldout")
 	}
-	if m.Alpha == AlphaHoldout && (m.Shading != ShadeUnlit || m.Texture != nil || m.Shader != nil || m.Emission != (EmissionStyle{}) || m.Normal != (NormalStyle{}) || m.LightMap != nil) {
+	if m.Alpha == AlphaHoldout && (m.Shading != ShadeUnlit || m.Texture != nil || m.UV != (UVStyle{}) || m.Shader != nil || m.Emission != (EmissionStyle{}) || m.Normal != (NormalStyle{}) || m.LightMap != nil) {
 		return errors.New("nt3d: AlphaHoldout requires an untextured ShadeUnlit material")
+	}
+	if err := m.UV.validate(); err != nil {
+		return err
 	}
 	// A group that belongs to another lighting model is a mistake, not a
 	// switch: it would otherwise be ignored without a word.
@@ -732,7 +738,7 @@ func (s *Scene) ApplyMaterial(root NodeID, m *Material) error {
 				cand := *lg
 				cand.Material = cloneMaterial(m)
 				if (m != nil && m.Normal.Map != nil && !lg.cpu.hasTangents) || !storedVertexMaterialEqual(lg, &cand) {
-					return cpuReleasedNodeError(id, n.Name)
+					return cpuReleasedNodeSharedError(id, n.Name, n.lod[i].shared)
 				}
 			}
 			continue
@@ -744,7 +750,7 @@ func (s *Scene) ApplyMaterial(root NodeID, m *Material) error {
 		cand := *old
 		cand.Material = cloneMaterial(m)
 		if (m != nil && m.Normal.Map != nil && !old.cpu.hasTangents) || !storedVertexMaterialEqual(old, &cand) {
-			return cpuReleasedNodeError(id, n.Name)
+			return cpuReleasedNodeSharedError(id, n.Name, n.shared)
 		}
 	}
 

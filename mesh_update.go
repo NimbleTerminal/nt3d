@@ -90,7 +90,7 @@ func (s *Scene) SetNodeVertices(id NodeID, vertices []Vertex, bounds nt3dmath.AA
 		return fmt.Errorf("nt3d: SetNodeVertices requires an existing indexed mesh with the same vertex count")
 	}
 	if n.geometry.cpuReleased() && len(n.geometry.Indices) == 0 {
-		return cpuReleasedNodeError(id, n.Name)
+		return cpuReleasedNodeSharedError(id, n.Name, n.shared)
 	}
 	oldVerts := n.geometry.vertexCount(&n.geometry.Geometry)
 	if len(n.geometry.Indices) == 0 || len(vertices) != oldVerts {

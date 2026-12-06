@@ -247,7 +247,7 @@ func cutAt(g *Geometry, tri int, u, w float32) bool {
 		i := 3 * tri
 		a, b, c := g.UV[g.Indices[i]], g.UV[g.Indices[i+1]], g.UV[g.Indices[i+2]]
 		s := 1 - u - w
-		uv = UV{s*a.U + u*b.U + w*c.U, s*a.V + u*b.V + w*c.V}
+		uv = materialUV(m, UV{s*a.U + u*b.U + w*c.U, s*a.V + u*b.V + w*c.V})
 	}
 	// Sampled full size and compared against the threshold itself, so a
 	// click goes through where the picture does. A far-off pixel is drawn

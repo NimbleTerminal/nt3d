@@ -747,3 +747,60 @@ func ExampleGeometry_gpuPoints() {
 		GPUPoints:  gp,
 	}
 }
+
+// SetNodeUV scrolls or scales texture coordinates per node without touching or
+// re-uploading its geometry, so shared ticker tapes or marquee signs can scroll
+// independently each frame.
+func ExampleScene_SetNodeUV() {
+	img := image.NewNRGBA(image.Rect(0, 0, 16, 4))
+	for y := 0; y < 4; y++ {
+		for x := 0; x < 8; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 255, A: 255})
+			img.SetNRGBA(x+8, y, color.NRGBA{B: 255, A: 255})
+		}
+	}
+	tex, _ := nt3d.NewTextureWithOptions(img, nt3d.TextureOptions{NoMipmaps: true})
+
+	signMesh, _ := nt3d.BuildCuboid(nt3d.Cuboid{
+		Size:  nt3dmath.Vec3{X: 2, Y: 0.2, Z: 2},
+		Color: color.RGBA{R: 255, G: 255, B: 255, A: 255},
+		Material: &nt3d.Material{
+			Shading: nt3d.ShadeUnlit,
+			Texture: tex,
+			Repeat:  true,
+			UV:      nt3d.UVStyle{ScaleU: 0.25}, // Show well inside one color band at a time.
+		},
+	})
+	shared, _ := nt3d.NewSharedGeometry(signMesh)
+	scene := nt3d.NewScene()
+	sign, _ := scene.SetShared("ticker", shared)
+
+	cam := nt3d.DefaultCamera()
+	cam.Azimuth = 90
+	cam.Elevation = 0
+	renderer := nt3d.NewSoftwareRenderer()
+	defer renderer.Close()
+
+	frame0, _ := scene.StillFrame(cam, 16, 16)
+	img0, _ := renderer.Render(frame0)
+	_ = scene.SetNodeUV(sign, nt3d.UVStyle{OffsetU: 0.5, ScaleU: 0.25})
+	frame1, _ := scene.StillFrame(cam, 16, 16)
+	img1, _ := renderer.Render(frame1)
+
+	fmt.Println("before:", rgba(img0, 8, 8), "after:", rgba(img1, 8, 8))
+	// Output: before: {255 0 0 255} after: {0 0 255 255}
+}
+
+// SetKeepCPU retains a SharedGeometry's CPU triangle arrays after creation —
+// for example on shared meshes decoded by nt3dmesh.Decode — so CPU picking,
+// Geometry() clones, and software rendering keep working under
+// GPUSession.SetReleaseCPU(true).
+func ExampleSharedGeometry_SetKeepCPU() {
+	shared, err := nt3d.NewSharedGeometry(ball(color.RGBA{R: 180, G: 200, B: 220, A: 255}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	shared.SetKeepCPU(true)
+	fmt.Println("keep CPU:", shared.KeepCPU(), "has CPU:", shared.HasCPU(), "clone keep CPU:", shared.Geometry().KeepCPU)
+	// Output: keep CPU: true has CPU: true clone keep CPU: true
+}

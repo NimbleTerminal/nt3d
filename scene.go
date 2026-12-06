@@ -610,7 +610,19 @@ func NewSharedGeometry(in Geometry) (*SharedGeometry, error) {
 func (sg *SharedGeometry) Bounds() nt3dmath.AABB { return sg.geometry.Bounds }
 
 // Geometry returns a detached copy of the shared triangle mesh.
-func (sg *SharedGeometry) Geometry() Geometry { return sg.geometry.Geometry.Clone() }
+func (sg *SharedGeometry) Geometry() Geometry {
+	if sg == nil {
+		return Geometry{}
+	}
+	if store := sg.geometry.cpu; store != nil {
+		store.mu.Lock()
+		out := sg.geometry.Geometry.Clone()
+		out.KeepCPU = store.keepCPU.Load()
+		store.mu.Unlock()
+		return out
+	}
+	return sg.geometry.Geometry.Clone()
+}
 
 // SetShared makes a named node show shared geometry, creating the node
 // under Root if there is none, as SetGeometry does.

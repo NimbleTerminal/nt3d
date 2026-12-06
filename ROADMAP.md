@@ -126,9 +126,16 @@ move to Done with their commit; git history has the details.
   of `examples/splats` on an iPhone grew the process footprint by the same
   amount per frame at 25 and at 14 frames a second, while the Go heap held
   steady (`docs/performance/iphone-native.md`). That is about 12 MB a minute
-  at 120 Hz. Find which per-frame Metal object outlives its frame: an
-  autorelease pool around the host's frame callback, or a texture view or
-  command buffer `gogpu/wgpu` keeps.
+  at 120 Hz. Causes found (2026-12-06) in `gogpu/wgpu` v0.35.6's Metal HAL:
+  `Queue.Present` (`internal/hal/metal/queue.go`) calls
+  `newBudgetedCommandBuffer` (which retains `MTLCommandBuffer`) and commits it
+  without calling `Release(cmdBuffer)` (unlike `WriteBuffer`, `WriteTexture`,
+  and `WaitIdle`), leaking one Objective-C `MTLCommandBuffer` (~1.65 KB) per
+  presented frame; and the three Objective-C completion block trampolines in
+  `internal/hal/metal/objc.go` (`getCompletedHandlerBlockInvoke`,
+  `getFrameCompletionBlockInvoke`, `getGPUCompletionBlockInvoke`) call
+  `blockPtrToID.Load` instead of `blockPtrToID.LoadAndDelete`, retaining two
+  `sync.Map` entries per `Queue.Submit`. Fix both upstream in `gogpu/wgpu`.
 - [ ] **Waits of 100 to 190 ms between frames in a page** were recorded on
   an iPhone, an iPad and in desktop Chrome with `examples/canvas`, and are
   still unexplained, but narrower: not Go's garbage collector (measured on

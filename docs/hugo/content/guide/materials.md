@@ -32,6 +32,7 @@ Everything else is a group, one per feature, and a group left zero is off:
 | `Transmission` | `TransmissionStyle` | Seeing the scene behind through the surface |
 | `Toon` | `ToonStyle` | Banded shading |
 | `Holdout` | `HoldoutStyle` | How an `AlphaHoldout` surface writes its depth |
+| `UV` | `UVStyle` | Per-instance texture-coordinate offset and scale |
 
 A group's type is always its field's name with `Style` after it. The texture, `Repeat`, `Tint`, `BaseColor`, `Threshold`, `DoubleSided`, `LightMap`, and `Shader` are fields of the material itself.
 
@@ -47,6 +48,7 @@ Three rules hold throughout:
 
 - **Repeat.** With `Material.Repeat`, texture coordinates outside 0 to 1 wrap around, and filtering blends across the seams, so a texture made to tile shows none. Otherwise they clamp to the edge. The OBJ, PLY, and 3MF readers set it, since those formats tile by default.
 - **BaseColor.** `Material.BaseColor` multiplies surface albedo (and scales `AlphaTransparent` opacity by `BaseColor.A / 255`) from per-instance uniforms without re-encoding mesh vertices or detaching `SharedGeometry`; the zero value leaves vertex and texture colors unchanged.
+- **UV.** `Material.UV` (`UVStyle{OffsetU, OffsetV, ScaleU, ScaleV}`, where a zero scale means `1`) shifts and scales `Geometry.UV` per instance (`u' = u*ScaleU + OffsetU`, `v' = v*ScaleV + OffsetV`) across albedo, ORM, emissive, hook, cutout shadow, cutout crease, CPU/GPU picking, and shared normal maps (leaving independent `Geometry.NormalUV` and `Geometry.LightMapUV` untouched). `Scene.SetNodeUV`, `Scene.NodeUV`, and `Scene.ApplyUV` update scrolling signs or tiled panels each frame without re-uploading mesh buffers or breaking `SharedGeometry` instancing.
 - **Tint.** `Material.Tint` multiplies the texture by the vertex colors.
 - **DoubleSided.** `Material.DoubleSided` disables back-face culling and negates shading normals and tangent handedness on back faces in both WebGPU (`CullModeNone` + `@builtin(front_facing)`) and software, casting shadows and answering CPU/GPU picks from both sides without duplicating mesh vertices or indices. Because it is selected by pipeline state, `Scene.ApplyMaterial` and `Scene.SetMaterialVariant` toggle it without re-encoding GPU mesh buffers or breaking `SharedGeometry` instancing.
 - **Unlit.** `ShadeUnlit` shows colors as they are, ignoring the light.

@@ -372,11 +372,13 @@ final class BannerUITests: XCTestCase {
         XCTAssertLessThan(landRight, 100, "landscape right inset inflated: \(landText)")
         XCTAssertEqual(min(landLeft, landRight), 0, "unobstructed side edge added layoutMargins: \(landText)")
 
-        // Rotate to landscapeRight and verify insets stay bounded on all four edges.
+        // Rotate to landscapeRight and verify insets stay bounded and clear top/bottom chrome.
         device.orientation = .landscapeRight
-        Thread.sleep(forTimeInterval: 0.4)
+        Thread.sleep(forTimeInterval: 0.5)
         let lrText = byID.label
+        XCTAssertGreaterThanOrEqual(number(after: "top=", in: lrText), 20, "landscapeRight top inset did not clear status bar: \(lrText)")
         XCTAssertLessThan(number(after: "top=", in: lrText), 400, "landscapeRight top inset inflated: \(lrText)")
+        XCTAssertGreaterThanOrEqual(number(after: "bottom=", in: lrText), 18, "landscapeRight bottom inset did not clear grabber/home bar: \(lrText)")
         XCTAssertLessThan(number(after: "bottom=", in: lrText), 400, "landscapeRight bottom inset inflated: \(lrText)")
         XCTAssertLessThan(number(after: "left=", in: lrText), 400, "landscapeRight left inset inflated: \(lrText)")
         XCTAssertLessThan(number(after: "right=", in: lrText), 400, "landscapeRight right inset inflated: \(lrText)")
@@ -387,12 +389,15 @@ final class BannerUITests: XCTestCase {
         expectation(for: pudPred, evaluatedWith: byID)
         waitForExpectations(timeout: 10)
         let pudText = byID.label
+        XCTAssertGreaterThanOrEqual(number(after: "top=", in: pudText), 20, "portraitUpsideDown top inset did not clear status bar: \(pudText)")
         XCTAssertLessThan(number(after: "bottom=", in: pudText), 400, "portraitUpsideDown bottom inset inflated: \(pudText)")
 
         device.orientation = .portrait
         let portPred = NSPredicate(format: "label CONTAINS %@", "orient=portrait")
         expectation(for: portPred, evaluatedWith: byID)
         waitForExpectations(timeout: 10)
+        let portText = byID.label
+        XCTAssertGreaterThanOrEqual(number(after: "top=", in: portText), 20, "portrait top inset did not clear status bar: \(portText)")
 
         // Background via Home button and reactivate; verify zero return Step.
         device.press(.home)

@@ -5,14 +5,16 @@
 // debugger to. A phone gives a page WebGPU only over HTTPS, so pass a
 // certificate and key the device trusts:
 //
-//	nt3d-serve -dir dist/canvas -cert cert.pem -key key.pem
+//	nt3d-serve -dir dist/canvas -addr :8443 -cert cert.pem -key key.pem
 //
 // Files are served uncached, .wasm as application/wasm and .webmanifest as
 // application/manifest+json. A page sends
 // what it observed as JSON in a POST to /report, and each report is appended
 // to the -report file as one line: when it arrived, the address and browser
-// that sent it, and the report itself. Without -cert and -key it serves
-// plain HTTP, which is enough for a browser on this machine.
+// that sent it, and the report itself. By default it listens on
+// 127.0.0.1:8443, and without -cert and -key it serves plain HTTP, which is
+// enough for a browser on this machine; pass -addr :8443 to reach it from
+// another device on the network.
 package main
 
 import (
@@ -33,6 +35,9 @@ import (
 
 // maxReportBytes is the largest report recorded.
 const maxReportBytes = 1 << 20
+
+// defaultAddr binds loopback only unless -addr overrides it.
+const defaultAddr = "127.0.0.1:8443"
 
 // reportLine is one line of the report file.
 type reportLine struct {
@@ -127,7 +132,7 @@ func addresses(scheme, addr string) []string {
 
 func main() {
 	dir := flag.String("dir", ".", "directory to serve")
-	addr := flag.String("addr", ":8443", "address to listen on")
+	addr := flag.String("addr", defaultAddr, "address to listen on (use :8443 for other devices on the network)")
 	cert := flag.String("cert", "", "TLS certificate file (PEM); with -key, serves HTTPS")
 	key := flag.String("key", "", "TLS private key file (PEM)")
 	report := flag.String("report", "reports.jsonl", "file that reports posted to /report are appended to")

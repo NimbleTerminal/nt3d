@@ -354,8 +354,9 @@ func (s *instanceSet) release() {
 
 // Two matrices, outline color/width, two optical parameter vectors, two toon
 // vectors (shade tint + rim, bands + softness), PBR parameters, emissive +
-// dielectric specular color, clearcoat + base-color multiplier, and sheen.
-const instanceRecordSize = 272
+// dielectric specular color, clearcoat + base-color multiplier, sheen, and UV
+// scale/offset.
+const instanceRecordSize = 288
 
 // transformState is what an instance's transform record holds.
 type transformState struct {
@@ -364,6 +365,7 @@ type transformState struct {
 	coat                              [4]float32
 	sheen                             [4]float32
 	emissive                          [4]float32
+	uv                                [4]float32
 	outline                           OutlineStyle
 	toon                              ToonStyle // Zero unless a lit mesh's material is toon.
 	pointToon                         int
@@ -941,7 +943,7 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []i
 						g.shared.skippedReleasedCPU.Add(1)
 						continue
 					}
-					return cpuReleasedNodeError(ex.node, ex.name)
+					return cpuReleasedNodeSharedError(ex.node, ex.name, ex.state.shared)
 				}
 				return err
 			}
@@ -1242,7 +1244,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 		itemBytes += gb
 		if err != nil {
 			if errors.Is(err, ErrCPUReleased) {
-				return itemBytes, cpuReleasedNodeError(nodeID, nodeName)
+				return itemBytes, cpuReleasedNodeSharedError(nodeID, nodeName, st.shared)
 			}
 			return itemBytes, err
 		}
@@ -1275,7 +1277,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 			itemBytes += cb
 			if cErr != nil {
 				if errors.Is(cErr, ErrCPUReleased) {
-					return itemBytes, cpuReleasedResourceError(nodeID, nodeName, "crease", nil, nil)
+					return itemBytes, cpuReleasedResourceError(nodeID, nodeName, "crease", nil, st.shared)
 				}
 				return itemBytes, cErr
 			}
@@ -1790,6 +1792,9 @@ func (g *gpuRenderer) uploadPinnedSharedGeometry(dev *wgpu.Device, sg *SharedGeo
 	node, gb, err := g.ensureGeometryNode(dev, key, geom, &st, 0, false)
 	uploaded += gb
 	if err != nil {
+		if errors.Is(err, ErrCPUReleased) {
+			return uploaded, cpuReleasedNodeSharedError(0, "", sg)
+		}
 		return uploaded, err
 	}
 	node.owner.userPin = true
@@ -1818,6 +1823,9 @@ func (g *gpuRenderer) uploadPinnedSharedGeometry(dev *wgpu.Device, sg *SharedGeo
 		cb, cErr := g.ensureStaticCrease(dev, node, &geom, &st)
 		uploaded += cb
 		if cErr != nil {
+			if errors.Is(cErr, ErrCPUReleased) {
+				return uploaded, cpuReleasedResourceError(0, "", "crease", nil, sg)
+			}
 			return uploaded, cErr
 		}
 	}
@@ -1991,6 +1999,7 @@ func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame,
 		st.sheen = sheenParams(m, f.Linear)
 		em := emissiveFactor(m, f.Linear)
 		st.emissive = [4]float32{em[0], em[1], em[2], specPacked}
+		st.uv = uvParams(m)
 		st.outline = d.Geometry.Outline
 		st.unlit = m != nil && m.unlit()
 		st.toon = toonParams(m)
@@ -2019,7 +2028,7 @@ func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame,
 	data := g.transformBytes[:0]
 	for i := range states {
 		st := &states[i]
-		data = appendTransformRecord(data, st.world, st.specular, st.shininess, st.reflectivity, st.procedural, st.tag, st.outline, st.unlit, st.extension, st.optics, st.toon, st.pointToon, st.pbr, st.emissive, st.coat, st.sheen)
+		data = appendTransformRecord(data, st.world, st.specular, st.shininess, st.reflectivity, st.procedural, st.tag, st.outline, st.unlit, st.extension, st.optics, st.toon, st.pointToon, st.pbr, st.emissive, st.coat, st.sheen, st.uv)
 	}
 	g.transformBytes = data
 	if cap(s.last) < len(states) {
@@ -2031,7 +2040,7 @@ func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame,
 	return dev.Queue().WriteBuffer(s.transform, 0, data)
 }
 
-func appendTransformRecord(data []byte, world nt3dmath.Mat4, specular, shininess, reflectivity float32, procedural bool, tag uint32, outline OutlineStyle, unlit bool, extension uint32, optics [8]float32, toon ToonStyle, pointToon int, pbr [4]float32, emissive [4]float32, coat [4]float32, sheen [4]float32) []byte {
+func appendTransformRecord(data []byte, world nt3dmath.Mat4, specular, shininess, reflectivity float32, procedural bool, tag uint32, outline OutlineStyle, unlit bool, extension uint32, optics [8]float32, toon ToonStyle, pointToon int, pbr [4]float32, emissive [4]float32, coat [4]float32, sheen [4]float32, uv [4]float32) []byte {
 	inv, _ := world.InverseAffine()
 	normal := inv.Transpose()
 	normal[12], normal[13], normal[14], normal[15] = specular, shininess, 0, 0
@@ -2054,11 +2063,11 @@ func appendTransformRecord(data []byte, world nt3dmath.Mat4, specular, shininess
 	data = appendFloats(data, optics[:]...)
 	shade := toon.shade()
 	data = appendFloats(data, shade[0], shade[1], shade[2], toon.Rim, float32(toon.Bands), toon.Softness, float32(pointToon), toon.ShadowSoftness)
-	return appendFloats(data, pbr[0], pbr[1], pbr[2], pbr[3], emissive[0], emissive[1], emissive[2], emissive[3], coat[0], coat[1], coat[2], coat[3], sheen[0], sheen[1], sheen[2], sheen[3])
+	return appendFloats(data, pbr[0], pbr[1], pbr[2], pbr[3], emissive[0], emissive[1], emissive[2], emissive[3], coat[0], coat[1], coat[2], coat[3], sheen[0], sheen[1], sheen[2], sheen[3], uv[0], uv[1], uv[2], uv[3])
 }
 
-func transformRecord(world nt3dmath.Mat4, specular, shininess, reflectivity float32, procedural bool, tag uint32, outline OutlineStyle, unlit bool, extension uint32, optics [8]float32, toon ToonStyle, pointToon int, pbr [4]float32, emissive [4]float32, coat [4]float32, sheen [4]float32) []byte {
-	return appendTransformRecord(make([]byte, 0, instanceRecordSize), world, specular, shininess, reflectivity, procedural, tag, outline, unlit, extension, optics, toon, pointToon, pbr, emissive, coat, sheen)
+func transformRecord(world nt3dmath.Mat4, specular, shininess, reflectivity float32, procedural bool, tag uint32, outline OutlineStyle, unlit bool, extension uint32, optics [8]float32, toon ToonStyle, pointToon int, pbr [4]float32, emissive [4]float32, coat [4]float32, sheen [4]float32, uv [4]float32) []byte {
+	return appendTransformRecord(make([]byte, 0, instanceRecordSize), world, specular, shininess, reflectivity, procedural, tag, outline, unlit, extension, optics, toon, pointToon, pbr, emissive, coat, sheen, uv)
 }
 
 func writeTransform(dev *wgpu.Device, buffer *wgpu.Buffer, world nt3dmath.Mat4, visible bool, m *Material) error {
@@ -2075,7 +2084,7 @@ func writeTransform(dev *wgpu.Device, buffer *wgpu.Buffer, world nt3dmath.Mat4, 
 	}
 	pbr, specPacked := pbrParams(m, false)
 	em := emissiveFactor(m, false)
-	return dev.Queue().WriteBuffer(buffer, 0, transformRecord(world, specular, shininess, reflectivity, false, tag, OutlineStyle{}, m != nil && m.unlit(), 0, [8]float32{}, toonParams(m), 0, pbr, [4]float32{em[0], em[1], em[2], specPacked}, coatParams(m), sheenParams(m, false)))
+	return dev.Queue().WriteBuffer(buffer, 0, transformRecord(world, specular, shininess, reflectivity, false, tag, OutlineStyle{}, m != nil && m.unlit(), 0, [8]float32{}, toonParams(m), 0, pbr, [4]float32{em[0], em[1], em[2], specPacked}, coatParams(m), sheenParams(m, false), uvParams(m)))
 }
 
 // uploadData uploads a geometry batch's records, to be bound per instance set.
@@ -2214,8 +2223,10 @@ func appendMeshRecords(dst []byte, flowScratch []UV, geom Geometry, st *geometry
 			if len(geom.UV) > 0 {
 				uv = geom.UV[i]
 			}
+			hasNormalUV := float32(0)
 			if len(geom.NormalUV) > 0 {
 				uv = geom.NormalUV[i]
+				hasNormalUV = 1
 			}
 			var t Tangent
 			if len(geom.Tangents) > 0 {
@@ -2229,7 +2240,7 @@ func appendMeshRecords(dst []byte, flowScratch []UV, geom Geometry, st *geometry
 			if len(geom.LightMapUV) > 0 {
 				lm = geom.LightMapUV[i]
 			}
-			dst = appendFloats(dst, uv.U, uv.V, flow.U, flow.V, t.Direction.X, t.Direction.Y, t.Direction.Z, t.W, lm.U, lm.V, 0, 0)
+			dst = appendFloats(dst, uv.U, uv.V, flow.U, flow.V, t.Direction.X, t.Direction.Y, t.Direction.Z, t.W, lm.U, lm.V, hasNormalUV, 0)
 		}
 	}
 	return dst, flowScratch

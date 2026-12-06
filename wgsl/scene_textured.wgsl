@@ -9,12 +9,13 @@
 fn mapOutput(vi:u32,ii:u32,side:f32)->Out {
  let p=items[vi];let flags=u32(p.color.y);var tint=vec3<f32>(1.0);
  if (flags&4u)!=0u {let c=u32(p.color.z);tint=vec3<f32>(f32((c>>16u)&255u),f32((c>>8u)&255u),f32(c&255u))/255.0;}
- let uv=vec2<f32>(p.a.w,p.b.w);
+ let rawUV=vec2<f32>(p.a.w,p.b.w);
  var pos=p.a.xyz;var norm=p.b.xyz;
  if nt3dHasDisplace {
-  let d=nt3d_displace(pos,norm,(instances[ii].world*vec4<f32>(pos,1.0)).xyz,uv);
+  let d=nt3d_displace(pos,norm,(instances[ii].world*vec4<f32>(pos,1.0)).xyz,rawUV);
   pos=d.position;norm=d.normal;
  }
+ let uv=instanceUV(rawUV,ii);
  let bc=instanceBaseColor(ii);
  var o=output(pos,norm*side,vec4<f32>(tint,f32(ii)));o.color=vec4<f32>(o.color.rgb*bc.rgb,o.color.a);o.uv=uv;o.optics.w=f32(ii)+1.0;o.cut=p.color.x*bc.a;o.flags.w=p.color.w;o.normalUV=vec4<f32>(o.uv,vec2<f32>(0.0));o.rect.x=select(0.0,1.0,(flags&32u)!=0u);
  // The extension record carries the normal map's coordinates and the
@@ -23,7 +24,16 @@ fn mapOutput(vi:u32,ii:u32,side:f32)->Out {
  // for a back face, whose normal is.
  o.rect=vec4<f32>(o.rect.x,instances[ii].optics.zw,o.rect.w);
  o.tangent=vec4<f32>(0.0);o.flowFrame.x=select(0.0,1.0,(flags&16u)!=0u);
- if (flags&8u)!=0u {let e=items[u32(instances[ii].normal[1].w)+vi];o.normalUV=vec4<f32>(e.a.xy,e.color.xy);o.flowFrame=vec3<f32>(o.flowFrame.x,e.a.zw);o.tangent=vec4<f32>((instances[ii].world*vec4<f32>(e.b.xyz,0.0)).xyz,e.b.w*side);}
+ if (flags&8u)!=0u {
+  let e=items[u32(instances[ii].normal[1].w)+vi];
+  var nuv=o.uv;var tDir=e.b.xyz;var tHand=e.b.w;
+  if e.color.z>0.5 {nuv=e.a.xy;} else {
+   let su=1.0+instances[ii].uv.x;let sv=1.0+instances[ii].uv.y;
+   if su<0.0 {tDir=-tDir;}
+   if su*sv<0.0 {tHand=-tHand;}
+  }
+  o.normalUV=vec4<f32>(nuv,e.color.xy);o.flowFrame=vec3<f32>(o.flowFrame.x,e.a.zw);o.tangent=vec4<f32>((instances[ii].world*vec4<f32>(tDir,0.0)).xyz,tHand*side);
+ }
  if instances[ii].normal[0].w>0.5 && !nt3dHasMaterial && !nt3dHasDisplace {o.normal=vec3<f32>(0.0);}
  if instances[ii].normal[0].w>0.5 {o.spec=vec2<f32>(0.0);}
  // Image textures repeat through their samplers; procedural ones (flagged in

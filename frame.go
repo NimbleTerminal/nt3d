@@ -409,6 +409,7 @@ func (s *Scene) appendNodeDraw(out []Draw, f *Frame, relCam *Camera, frameOrigin
 		sharedID = sg.id
 	}
 	st := geom.geometryState
+	st.shared = sg
 	st.certifiedWorld = world
 	st.hasCertifiedWorld = true
 	return append(out, Draw{

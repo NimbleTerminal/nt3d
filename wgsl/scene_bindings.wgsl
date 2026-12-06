@@ -14,7 +14,7 @@ struct Uniforms { matrix: mat4x4<f32>, viewport: vec4<f32>, sky: vec4<f32>, eye:
 struct Item { a: vec4<f32>, b: vec4<f32>, color: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> items: array<Item>;
-struct Instance { world:mat4x4<f32>, normal:mat4x4<f32>, outline:vec4<f32>, absorption:vec4<f32>, optics:vec4<f32>, toon:vec4<f32>, toonStyle:vec4<f32>, pbr:vec4<f32>, emissive:vec4<f32>, coat:vec4<f32>, sheen:vec4<f32> };
+struct Instance { world:mat4x4<f32>, normal:mat4x4<f32>, outline:vec4<f32>, absorption:vec4<f32>, optics:vec4<f32>, toon:vec4<f32>, toonStyle:vec4<f32>, pbr:vec4<f32>, emissive:vec4<f32>, coat:vec4<f32>, sheen:vec4<f32>, uv:vec4<f32> };
 @group(0) @binding(2) var<storage,read> instances:array<Instance>;
 // BEGIN_POINT_ONLY
 // Points have records of their own, five words each: position, radius
@@ -67,4 +67,8 @@ fn instanceBaseColor(ii:u32)->vec4<f32> {
  if c.w<0.5 {return vec4<f32>(1.0);}
  let rgb=u32(c.z);
  return vec4<f32>(decode(vec3<f32>(f32((rgb>>16u)&255u),f32((rgb>>8u)&255u),f32(rgb&255u))/255.0),c.w-1.0);
+}
+fn instanceUV(uv:vec2<f32>,ii:u32)->vec2<f32> {
+ let t=instances[ii].uv;
+ return uv*(vec2<f32>(1.0)+t.xy)+t.zw;
 }

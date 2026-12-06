@@ -77,6 +77,7 @@ type geometryState struct {
 	stored         *storedGeometry
 	posed          *posedGeometry
 	cpu            *cpuGeometryStore
+	shared         *SharedGeometry
 	retainKeys     []geometryKey
 	lodTierPlusOne int
 	restBounds     nt3dmath.AABB

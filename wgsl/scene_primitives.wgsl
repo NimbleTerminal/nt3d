@@ -150,7 +150,7 @@ fn creaseOutput(vi:u32,ii:u32)->Out {
   let atEnd=corner==2u || corner==4u || corner==5u;
   let param=select(s.t0,s.t1,atEnd);
   let alpha=mix(a.color.x,b.color.x,param)*instanceBaseColor(ii).a;
-  o.uv=mix(uva,uvb,param);
+  o.uv=instanceUV(mix(uva,uvb,param),ii);
   o.cut=alpha;
   o.color.a=alpha;
   o.flags.y=select(0.0,1.0,(flags&1u)!=0u && inst.normal[3].z>0.5);

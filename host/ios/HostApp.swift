@@ -209,10 +209,10 @@ final class HostViewController: UIViewController {
 
             let topR = ceil(view.effectiveRadius(corner: [.topLeft, .topRight]))
             let botR = ceil(view.effectiveRadius(corner: [.bottomLeft, .bottomRight]))
-            if topR > top {
+            if topR > top && (left < topR || right < topR) {
                 top = topR
             }
-            if botR > bottom {
+            if botR > bottom && (left < botR || right < botR) {
                 bottom = botR
             }
         }
@@ -228,7 +228,9 @@ final class HostViewController: UIViewController {
                 let dLeft = r.maxX - bounds.minX
                 let dRight = bounds.maxX - r.minX
                 let best = min(min(dTop, dBottom), min(dLeft, dRight))
-                if best == dTop && dTop < bounds.height * 0.5 {
+                if dTop <= 64 && r.height <= r.width * 1.5 && dTop < bounds.height * 0.5 {
+                    top = max(top, dTop)
+                } else if best == dTop && dTop < bounds.height * 0.5 {
                     top = max(top, dTop)
                 } else if best == dBottom && dBottom < bounds.height * 0.5 {
                     bottom = max(bottom, dBottom)
@@ -334,6 +336,21 @@ final class HostViewController: UIViewController {
         if attached {
             reportMetrics()
         }
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { _ in
+            self.updateFailureBannerLayout()
+            if self.attached {
+                self.reportMetrics()
+            }
+        }, completion: { _ in
+            self.updateFailureBannerLayout()
+            if self.attached {
+                self.reportMetrics()
+            }
+        })
     }
 
     private func startDisplayLink() {

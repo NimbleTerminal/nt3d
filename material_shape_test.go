@@ -34,6 +34,7 @@ func TestShadingModelIsExplicit(t *testing.T) {
 		"lit holdout":                                  {Material{Alpha: AlphaHoldout}, "ShadeUnlit"},
 		"a holdout group on a surface that is not one": {Material{Shading: ShadeUnlit, Holdout: HoldoutStyle{DepthOffset: .1}}, "AlphaHoldout"},
 		"a negative holdout offset":                    {Material{Shading: ShadeUnlit, Alpha: AlphaHoldout, Holdout: HoldoutStyle{DepthOffset: -1}}, "depth offset"},
+		"UV offset on holdout":                         {Material{Shading: ShadeUnlit, Alpha: AlphaHoldout, UV: UVStyle{OffsetU: .25}}, "untextured"},
 	} {
 		err := c.m.Validate()
 		if err == nil {

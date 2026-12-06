@@ -305,3 +305,99 @@ func TestReleasedTextureDropsTheTextureKeyWhenOnlyTheRetainRemains(t *testing.T)
 		t.Fatal("a remaining wrapper lost the texture")
 	}
 }
+
+// SharedGeometry.SetKeepCPU(true) retains CPU mesh slices even when called after
+// NewSharedGeometry (and after SetShared / per-node clones), SetKeepCPU(false)
+// allows subsequent release, and CPUReleasedError.Shared identifies a released
+// SharedGeometry when CPU-only operations fail later.
+func TestSharedGeometrySetKeepCPUAfterCreationAndCPUReleasedErrorShared(t *testing.T) {
+	var nilSG *SharedGeometry
+	nilSG.SetKeepCPU(true)
+	if nilSG.KeepCPU() || nilSG.HasCPU() {
+		t.Fatal("nil *SharedGeometry reported KeepCPU or HasCPU")
+	}
+
+	cube, err := BuildCuboid(Cuboid{Size: nt3dmath.Vec3{X: 1, Y: 1, Z: 1}, Color: white})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sg, err := NewSharedGeometry(cube) // Created with Geometry.KeepCPU == false, as nt3dmesh.Decode does.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sg.KeepCPU() {
+		t.Fatal("expected initial sg.KeepCPU() == false")
+	}
+	if !sg.HasCPU() {
+		t.Fatal("expected initial sg.HasCPU() == true")
+	}
+
+	s := NewScene()
+	idA, err := s.SetShared("a", sg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idB, err := s.SetShared("b", sg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Branch node B onto a node-private sceneGeometry clone via ApplyMaterial.
+	if err := s.ApplyMaterial(idB, &Material{BaseColor: color.RGBA{R: 200, G: 100, B: 80, A: 255}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mark sg KeepCPU AFTER creation and scene insertion: releaseUploadedCPU must retain it!
+	sg.SetKeepCPU(true)
+	if !sg.KeepCPU() || !sg.Geometry().KeepCPU {
+		t.Fatal("sg.SetKeepCPU(true) did not update KeepCPU() and Geometry().KeepCPU")
+	}
+
+	shared := &gpuShared{}
+	shared.releaseCPU.Store(true)
+	g := &gpuRenderer{shared: shared}
+
+	cam := DefaultCamera()
+	fKept, err := s.StillFrame(cam, 48, 48)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.releaseUploadedCPU(fKept, []int{0, 1})
+	if !sg.HasCPU() {
+		t.Fatal("releaseUploadedCPU freed sg while sg.KeepCPU() == true")
+	}
+	if hit, err := s.TryPick(cam, fKept, 24, 24, 0); err != nil || hit == nil {
+		t.Fatalf("TryPick after releaseUploadedCPU with sg.SetKeepCPU(true): hit=%v err=%v", hit, err)
+	}
+	sw := NewSoftwareRenderer()
+	defer sw.Close()
+	if _, err := sw.Render(fKept); err != nil {
+		t.Fatalf("SoftwareRenderer.Render after releaseUploadedCPU with sg.SetKeepCPU(true): %v", err)
+	}
+
+	// Clearing KeepCPU allows subsequent release of both sg and node-private clones,
+	// and CPUReleasedError.Shared points back to sg.
+	sg.SetKeepCPU(false)
+	if sg.KeepCPU() || sg.Geometry().KeepCPU {
+		t.Fatal("sg.SetKeepCPU(false) left KeepCPU true")
+	}
+	g.releaseUploadedCPU(fKept, []int{0, 1})
+	if sg.HasCPU() {
+		t.Fatal("expected sg.HasCPU() == false after release")
+	}
+
+	fReleased, err := s.StillFrame(cam, 48, 48)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pickErr := s.TryPick(cam, fReleased, 24, 24, 0)
+	var ce *CPUReleasedError
+	if !errors.As(pickErr, &ce) || ce.Shared != sg {
+		t.Fatalf("TryPick error = %v (%+v), want *CPUReleasedError with Shared == sg", pickErr, ce)
+	}
+	_, swErr := sw.Render(fReleased)
+	ce = nil
+	if !errors.As(swErr, &ce) || ce.Shared != sg {
+		t.Fatalf("SoftwareRenderer.Render error = %v (%+v), want *CPUReleasedError with Shared == sg", swErr, ce)
+	}
+	_ = idA
+}
