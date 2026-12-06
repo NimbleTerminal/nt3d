@@ -163,6 +163,7 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 - **`cmd/nt3d-serve` binds loopback (`127.0.0.1:8443`) by default.** Running `nt3d-serve` without `-addr` no longer exposes `.` and `/report` on all network interfaces; pass `-addr :8443` (as `task serve-tls` does) to reach it from another device.
 - **`nt3dclod.GPU.Read` returns its readback command buffer to the device pool.** `Read` now releases the command buffer if `Submit` fails and calls `dev.FreeCommandBuffer` once `staging.Map` completes.
 - **iOS `Frame.Insets` keeps corner-radius and top-bar occlusion insets consistent across orientations.** `HostApp.swift` applies vertical `effectiveRadius` padding only when horizontal safe-area insets do not already clear the rounded corners, attributes active top-bar `.occlusion` pills to `Top` rather than the nearer side edge, and refreshes metrics alongside and after rotation transitions.
+- **Native Metal per-frame `MTLCommandBuffer` and autorelease leaks (`neomantra/wgpu@937fde3eb090`).** `Queue.Present` in the Metal backend retained its presentation `MTLCommandBuffer` without releasing it (~1.65 KB/frame C heap and `phys_footprint` growth on iOS and macOS), `RenderPassEncoder.End` / `ComputePassEncoder.End` / `CommandBuffer.Destroy` / `Device.DestroyTextureView` lacked scoped `AutoreleasePool`s on non-RunLoop Go threads, and command-buffer completion callbacks left entries in `blockPtrToID`; a 10,000-frame `CAMetalLayer` presentation loop now holds C `malloc` flat instead of growing `+16.6 MB`.
 
 ### Faster
 

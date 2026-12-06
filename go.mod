@@ -38,4 +38,4 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 )
 
-replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261201203452-2af068be2e3e
+replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261206181207-937fde3eb090

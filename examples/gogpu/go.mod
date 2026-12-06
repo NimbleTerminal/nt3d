@@ -50,4 +50,4 @@ replace nimbleterminal.dev/nt3d/examples/demos => ../demos
 
 replace charm.land/bubbletea/v2 => github.com/neomantra/bubbletea/v2 v2.0.0-20261020122444-536722b0bdb6
 
-replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261201203452-2af068be2e3e
+replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261206181207-937fde3eb090

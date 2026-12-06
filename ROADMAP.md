@@ -122,20 +122,6 @@ move to Done with their commit; git history has the details.
 - [ ] **The host (`nt3d/host`): its first tag, `host/v0.1.0`**, once
   `host/go.mod` no longer replaces `gogpu/wgpu`. What a phone had left to
   measure is measured (`docs/performance/phone.md` indexes it).
-- [ ] **Native iOS memory grows about 1.65 KB a frame.** Five-minute flights
-  of `examples/splats` on an iPhone grew the process footprint by the same
-  amount per frame at 25 and at 14 frames a second, while the Go heap held
-  steady (`docs/performance/iphone-native.md`). That is about 12 MB a minute
-  at 120 Hz. Causes found (2026-12-06) in `gogpu/wgpu` v0.35.6's Metal HAL:
-  `Queue.Present` (`internal/hal/metal/queue.go`) calls
-  `newBudgetedCommandBuffer` (which retains `MTLCommandBuffer`) and commits it
-  without calling `Release(cmdBuffer)` (unlike `WriteBuffer`, `WriteTexture`,
-  and `WaitIdle`), leaking one Objective-C `MTLCommandBuffer` (~1.65 KB) per
-  presented frame; and the three Objective-C completion block trampolines in
-  `internal/hal/metal/objc.go` (`getCompletedHandlerBlockInvoke`,
-  `getFrameCompletionBlockInvoke`, `getGPUCompletionBlockInvoke`) call
-  `blockPtrToID.Load` instead of `blockPtrToID.LoadAndDelete`, retaining two
-  `sync.Map` entries per `Queue.Submit`. Fix both upstream in `gogpu/wgpu`.
 - [ ] **Waits of 100 to 190 ms between frames in a page** were recorded on
   an iPhone, an iPad and in desktop Chrome with `examples/canvas`, and are
   still unexplained, but narrower: not Go's garbage collector (measured on
@@ -174,6 +160,13 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **Native Metal per-frame memory growth (`neomantra/wgpu@937fde3eb090`)**:
+  `Queue.Present` now releases its retained presentation `MTLCommandBuffer`
+  after `commit` (~1.65 KB/frame C malloc leak on iOS and macOS),
+  `RenderPassEncoder.End`, `ComputePassEncoder.End`, `CommandBuffer.Destroy`,
+  and `Device.DestroyTextureView` drain scoped `AutoreleasePool`s on
+  non-RunLoop Go threads, and Metal command-buffer completion callbacks delete
+  their `blockPtrToID` `sync.Map` entries on invocation.
 - **Phone measurements for the host**: five minutes of flight, Low Power
   Mode, and a cloud with degree-3 harmonics, natively on an iPhone 17 Pro
   Max (`docs/performance/iphone-native.md`).
