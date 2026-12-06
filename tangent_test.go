@@ -422,3 +422,62 @@ func TestGenerateTangentsLowAllocAcrossUVSeams(t *testing.T) {
 		t.Fatalf("GenerateTangents allocs = %v, want <= 30 (no per-corner or per-edge allocations)", allocs)
 	}
 }
+
+// Two quads whose reverse edges share a probe chain. Pairing the first leaves
+// a tombstone in front of the second; the second quad must still be smoothed
+// as it is on its own.
+func TestGenerateTangentsProbeContinuesPastConsumedEdge(t *testing.T) {
+	tris := [][3]int{{0, 1, 3}, {1, 0, 4}, {2, 25, 5}, {25, 2, 6}}
+	g := probeMesh(tris)
+	out, err := GenerateTangents(g)
+	check(t, err)
+
+	var alone Geometry
+	for _, i := range []int{2, 25, 5, 6} {
+		alone.Vertices = append(alone.Vertices, g.Vertices[i])
+		alone.UV = append(alone.UV, g.UV[i])
+	}
+	for _, tri := range [][3]int{{0, 1, 2}, {1, 0, 3}} {
+		for _, k := range tri {
+			alone.Indices = append(alone.Indices, uint32(k))
+		}
+	}
+	want, err := GenerateTangents(alone)
+	check(t, err)
+	if out.Tangents[2] != want.Tangents[0] || out.Tangents[25] != want.Tangents[1] {
+		t.Fatalf("second quad tangents %v and %v, want %v and %v", out.Tangents[2], out.Tangents[25], want.Tangents[0], want.Tangents[1])
+	}
+}
+
+// probeMesh is four triangles on unique vertices, with the second pair's UVs
+// skewed so a missed shared edge changes the tangent.
+func probeMesh(tris [][3]int) Geometry {
+	var g Geometry
+	for i := range 26 {
+		g.Vertices = append(g.Vertices, Vertex{
+			Position: nt3dmath.Vec3{X: float32(i+1) * 3, Y: 4, Z: 5},
+			Normal:   nt3dmath.Vec3{Z: 1},
+			Color:    white,
+		})
+		g.UV = append(g.UV, UV{float32(i), 0})
+	}
+	set := func(i int, x, y float32, u, v float32) {
+		g.Vertices[i].Position = nt3dmath.Vec3{X: x, Y: y}
+		g.Vertices[i].Normal = nt3dmath.Vec3{Z: 1}
+		g.UV[i] = UV{u, v}
+	}
+	set(0, 10, 0, 0, 0)
+	set(1, 11, 0, 1, 0)
+	set(3, 10, 1, 0, 1)
+	set(4, 11, 1, 1, 1)
+	set(2, 0, 0, 0, 0)
+	set(25, 1, 0, 1, 0)
+	set(5, 0, 1, 0, 1)
+	set(6, 1, 1, 2, 1)
+	for _, tri := range tris {
+		for _, k := range tri {
+			g.Indices = append(g.Indices, uint32(k))
+		}
+	}
+	return g
+}

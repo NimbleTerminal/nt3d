@@ -352,7 +352,16 @@ func computeWeldedTangents(
 				b, a := welded[base+(k+1)%3], welded[base+k]
 				revKey := uint64(uint32(b))<<32 | uint64(uint32(a))
 				slot := hashEdge(b, a) & edgeMask
-				for edgeHead[slot] >= 0 {
+				// -1 is an empty slot and ends the probe. -2 is a consumed
+				// key left in place so the chain stays intact: keep walking.
+				for {
+					if edgeHead[slot] == -1 {
+						break
+					}
+					if edgeHead[slot] == -2 {
+						slot = (slot + 1) & edgeMask
+						continue
+					}
 					if edgeKey[slot] == revKey {
 						for he := edgeHead[slot]; he >= 0; he = edgeNext[he] {
 							sf, sk := int(he)/3, int(he)%3

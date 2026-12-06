@@ -720,7 +720,7 @@ func ExampleMaterial_doubleSided() {
 
 // GPUPoints draws unindexed or indexed points (such as nt3dclod.GPU's Items and
 // Indirect buffers) straight from caller-owned GPU buffers on a GPUSession,
-// clamping the indirect instance count to min(Capacity, ItemsCapacity) on the GPU.
+// clamping the indirect instance count to ItemsCapacity when that is set, and to Capacity when it is zero, on the GPU.
 func ExampleGeometry_gpuPoints() {
 	raw, err := nt3d.EncodeGPUPointRecords(nil, []nt3d.Point{
 		{Position: nt3dmath.Vec3{X: 1, Y: 2, Z: 3}, Radius: 2, Color: color.RGBA{255, 180, 90, 255}},

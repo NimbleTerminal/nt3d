@@ -289,3 +289,30 @@ func TestDecodePropertyTableRejectsInvalidInputs(t *testing.T) {
 		t.Fatalf("oversized table err = %v, want ErrTooLarge", err)
 	}
 }
+
+// A fixed array count that fits in an int can still overflow the product with
+// the row count, or panic an allocation of the offset table. Those counts are
+// refused before any multiply or make.
+func TestDecodePropertyTableRejectsOverflowingArrayCount(t *testing.T) {
+	raw := `{"classes":{"Item":{"properties":{"arr":{"type":"SCALAR","componentType":"UINT8","array":true,"count":1152921504606846976,"offset":0}}}}}`
+	if _, err := ParseSchema([]byte(raw), nil); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("ParseSchema err = %v, want ErrTooLarge", err)
+	}
+
+	schema := &Schema{Classes: map[string]Class{"Item": {Properties: map[string]Property{
+		"arr": {Type: "SCALAR", ComponentType: "UINT8", Array: true, Count: 1 << 60, Offset: float64(0)},
+	}}}}
+	if _, err := schema.PreparePropertyDecoder("Item", "arr", nil, nil); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("PreparePropertyDecoder err = %v, want ErrTooLarge", err)
+	}
+	_, err := schema.DecodePropertyTable(PropertyTableSpec{
+		Class: "Item",
+		Count: 16,
+		Properties: map[string]PropertyTableColumn{
+			"arr": {Values: []byte{0}},
+		},
+	}, nil)
+	if !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("DecodePropertyTable err = %v, want ErrTooLarge", err)
+	}
+}

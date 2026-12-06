@@ -13,6 +13,66 @@ import tempfile
 from pathlib import Path
 
 
+def _paired_ios(d: dict) -> dict | None:
+    """One paired physical iPhone or iPad, or None when d is not one."""
+    hw = d.get("hardwareProperties") or {}
+    conn = d.get("connectionProperties") or {}
+    props = d.get("deviceProperties") or {}
+    if hw.get("reality") != "physical" or hw.get("platform") not in ("iOS", "iPadOS"):
+        return None
+    if conn.get("pairingState") != "paired":
+        return None
+    udid = hw.get("udid") or d.get("identifier", "")
+    name = props.get("name", udid)
+    device_type = hw.get("deviceType", "")
+    marketing = hw.get("marketingName", "")
+    return {
+        "udid": udid,
+        "name": name,
+        "ipad": "iPad" in device_type or "iPad" in marketing or "iPad" in name,
+        "connected": conn.get("tunnelState") == "connected",
+        "haystacks": (udid, d.get("identifier", ""), name, device_type, marketing),
+    }
+
+
+def choose_device(devices: list, requested: str | None = None) -> tuple[str, str]:
+    """Pick a device to install on.
+
+    A connected device outranks a paired one whose tunnel is down, so a
+    disconnected iPad does not take the place of a connected iPhone. Among
+    connected devices an iPad is still preferred. --device matches UDID, name,
+    or model, and refuses a match that is not connected.
+    """
+    rows = [row for d in devices if (row := _paired_ios(d))]
+    if requested:
+        req_lower = requested.lower()
+        matches = [
+            row
+            for row in rows
+            if requested in row["haystacks"] or any(req_lower in h.lower() for h in row["haystacks"] if h)
+        ]
+        if not matches:
+            raise SystemExit(
+                f"No paired physical iOS/iPadOS device matches {requested!r}. "
+                "Unlock the device and check `xcrun devicectl list devices`."
+            )
+        connected = [row for row in matches if row["connected"]]
+        if not connected:
+            raise SystemExit(
+                f"No connected device matches {requested!r}. "
+                "Unlock it and check `xcrun devicectl list devices`."
+            )
+        row = connected[0]
+        return row["udid"], row["name"]
+    pool = [row for row in rows if row["connected"]] or rows
+    if not pool:
+        raise SystemExit(
+            "No paired physical iOS/iPadOS device found. Unlock the device and check `xcrun devicectl list devices`."
+        )
+    row = max(pool, key=lambda row: (row["ipad"], row["udid"], row["name"]))
+    return row["udid"], row["name"]
+
+
 def find_device(requested: str | None = None) -> tuple[str, str]:
     if not requested:
         requested = os.environ.get("IOS_DEVICE")
@@ -24,37 +84,7 @@ def find_device(requested: str | None = None) -> tuple[str, str]:
         )
         data = json.load(tmp)
     devices = data.get("result", {}).get("devices", [])
-    candidates = []
-    req_lower = requested.lower() if requested else ""
-    for d in devices:
-        hw = d.get("hardwareProperties", {})
-        conn = d.get("connectionProperties", {})
-        props = d.get("deviceProperties", {})
-        udid = hw.get("udid") or d.get("identifier", "")
-        name = props.get("name", udid)
-        if hw.get("reality") != "physical" or hw.get("platform") not in ("iOS", "iPadOS"):
-            continue
-        if conn.get("pairingState") != "paired":
-            continue
-        if requested:
-            haystacks = (
-                udid,
-                d.get("identifier", ""),
-                name,
-                hw.get("deviceType", ""),
-                hw.get("marketingName", ""),
-            )
-            if requested in haystacks or any(req_lower in h.lower() for h in haystacks if h):
-                return udid, name
-            continue
-        is_ipad = "iPad" in hw.get("deviceType", "") or "iPad" in hw.get("marketingName", "") or "iPad" in name
-        candidates.append((is_ipad, conn.get("tunnelState") == "connected", udid, name))
-    if not candidates:
-        raise SystemExit(
-            "No paired physical iOS/iPadOS device found. Unlock the device and check `xcrun devicectl list devices`."
-        )
-    _, _, udid, name = max(candidates)
-    return udid, name
+    return choose_device(devices, requested)
 
 
 def main() -> None:

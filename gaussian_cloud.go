@@ -208,7 +208,10 @@ func (c *GaussianCloud) Remove(id GaussianPatchID) bool {
 				c.dirty = true
 				c.shrunk = true
 				c.appended = 0
-			} else if !c.dirty && i < c.appended {
+			} else if i < c.appended {
+				// An empty patch still occupies a slot in the copied prefix.
+				// Dropping it while a later patch is dirty must shrink that
+				// prefix too, or the later patch is treated as already copied.
 				c.appended--
 			}
 			return true

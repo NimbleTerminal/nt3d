@@ -231,9 +231,25 @@ func (ts *Tileset) apply(r result) {
 		ts.failLoad(t, r.err, r.transient)
 		return
 	}
-	t.attempts = 0
-	if r.err != nil {
-		fail(r.err)
+	// A transient failure of one content is retried like a failure of the
+	// whole tile, and nothing is placed while a retry is still due: the
+	// next success would otherwise place a second copy. When the retries
+	// are spent, or the failure cannot pass, what arrived is placed and
+	// the miss is counted once. A later success clears the attempt count.
+	if r.err != nil && r.transient {
+		ts.failLoad(t, r.err, true)
+		if t.retriable {
+			t.state = failedNow
+			t.partial = true
+			return
+		}
+	} else if r.err != nil {
+		if t.attempts == 0 {
+			fail(r.err)
+			t.attempts = 1
+		}
+	} else {
+		t.attempts = 0
 	}
 	t.partial = r.err != nil
 	// A tile evicted and loaded again already has its nested tilesets'

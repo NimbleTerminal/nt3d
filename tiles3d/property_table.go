@@ -7,9 +7,23 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"math/bits"
 
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
+
+// maxTableRows bounds one property table and one fixed-length array property.
+// A product of two such counts fits in a uint64. Products that do not, and
+// offset or scale tables larger than this, are refused before any multiply
+// or make: a count that fits in an int can still overflow a product or panic
+// an allocation.
+const maxTableRows = 1 << 24
+
+// uMul is a * b, or false when the product does not fit in a uint64.
+func uMul(a, b uint64) (uint64, bool) {
+	hi, lo := bits.Mul64(a, b)
+	return lo, hi == 0
+}
 
 // PropertyTableColumn holds the raw binary buffers and optional transform
 // overrides of one property column in a binary property table
@@ -295,6 +309,9 @@ func (s *Schema) PreparePropertyDecoder(classID, propName string, overrideOffset
 }
 
 func (s *Schema) compileDecoder(propName string, prop Property, overrideOffset, overrideScale any) (*PropertyDecoder, error) {
+	if prop.Array && prop.Count > maxTableRows {
+		return nil, fmt.Errorf("%w: property %q array count %d exceeds %d", ErrTooLarge, printable(propName, 64), prop.Count, maxTableRows)
+	}
 	d := &PropertyDecoder{prop: prop, dims: typeDims(prop.Type)}
 	switch prop.Type {
 	case "STRING", "BOOLEAN":
@@ -354,6 +371,9 @@ func (s *Schema) compileDecoder(propName string, prop Property, overrideOffset, 
 			}
 			totalDims := d.dims
 			if prop.Array {
+				if d.dims > 0 && prop.Count > maxTableRows/d.dims {
+					return nil, fmt.Errorf("%w: property %q offset/scale of %d elements exceeds %d", ErrTooLarge, printable(propName, 64), prop.Count*d.dims, maxTableRows)
+				}
 				totalDims *= prop.Count
 			}
 			offs, err := parseTransformNumbers(effOff, prop.Array, prop.Count, d.dims, 0)
@@ -528,7 +548,11 @@ func (c *tableColumn) at(row int) (any, bool) {
 	}
 	var start, end uint64
 	if p.Count > 0 {
-		start = uint64(row * p.Count)
+		hi, lo := bits.Mul64(uint64(row), uint64(p.Count))
+		if hi != 0 || lo > uint64(math.MaxInt)-uint64(p.Count) {
+			return nil, false
+		}
+		start = lo
 		end = start + uint64(p.Count)
 	} else {
 		start, end = c.arrOffsets[row], c.arrOffsets[row+1]
@@ -694,7 +718,6 @@ func (s *Schema) DecodePropertyTable(spec PropertyTableSpec, o *Options) (*Prope
 	if spec.Count < 0 {
 		return nil, fmt.Errorf("nt3dtiles3d: negative property table count %d", spec.Count)
 	}
-	const maxTableRows = 1 << 24
 	if spec.Count > maxTableRows {
 		return nil, fmt.Errorf("%w: property table of %d rows exceeds %d", ErrTooLarge, spec.Count, maxTableRows)
 	}
@@ -756,7 +779,11 @@ func (s *Schema) DecodePropertyTable(spec PropertyTableSpec, o *Options) (*Prope
 				return nil, fmt.Errorf("nt3dtiles3d: fixed-size property %q must not specify arrayOffsets", printable(propName, 64))
 			}
 			if prop.Array {
-				totalElems = uint64(spec.Count) * uint64(prop.Count)
+				n, ok := uMul(uint64(spec.Count), uint64(prop.Count))
+				if !ok {
+					return nil, fmt.Errorf("%w: property %q of %d rows by %d elements overflows", ErrTooLarge, printable(propName, 64), spec.Count, prop.Count)
+				}
+				totalElems = n
 			} else {
 				totalElems = uint64(spec.Count)
 			}
@@ -1090,7 +1117,16 @@ func matchesBoolSliceNoData(got []bool, noData any) bool {
 func parseTransformNumbers(v any, isArray bool, count, dims int, fill float64) ([]float64, error) {
 	total := dims
 	if isArray {
+		if count < 0 || count > maxTableRows {
+			return nil, fmt.Errorf("%w: array count %d", ErrTooLarge, count)
+		}
+		if dims > 0 && count > maxTableRows/dims {
+			return nil, fmt.Errorf("%w: offset/scale of %d elements exceeds %d", ErrTooLarge, count*dims, maxTableRows)
+		}
 		total *= count
+	}
+	if total < 0 {
+		return nil, fmt.Errorf("%w: offset/scale size", ErrTooLarge)
 	}
 	out := make([]float64, total)
 	for i := range out {

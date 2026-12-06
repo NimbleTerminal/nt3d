@@ -285,19 +285,18 @@ func (r *Recognizer) added(i int, now time.Duration, out []Gesture) []Gesture {
 		r.follow(i, now, true)
 	case pending:
 		if !r.tapOK {
-			first, second, _ := r.activePointers()
-			if second >= 0 {
-				a, b := first, second
-				if r.pointers[r.primary].down && a != r.primary {
-					a, b = r.primary, i
-				} else if r.pointers[r.primary].down {
-					b = i
-				}
-				return r.startPinch(a, b, now, out)
-			}
+			// A long press was already reported. A finger that joins it
+			// waits for the slop before a pinch, as one that arrives in the
+			// same frame as the hold elapsing does.
+			r.rememberPinchJoin(i)
 			return out
 		}
 		if r.liftedInChord || now-r.downTime >= r.cfg.LongPress {
+			// The hold already elapsed with one finger: that is a long press
+			// even when the second finger is in this same batch of events.
+			if !r.liftedInChord && r.longOK && r.peakFingers == 1 && now-r.downTime >= r.cfg.LongPress {
+				out = append(out, Gesture{Type: LongPress, Kind: r.pointers[r.primary].kind, Fingers: 1, X: r.startX, Y: r.startY, Scale: 1, Time: now})
+			}
 			r.tapOK, r.longOK = false, false
 		} else {
 			r.longOK = false
@@ -305,21 +304,7 @@ func (r *Recognizer) added(i int, now time.Duration, out []Gesture) []Gesture {
 			r.sumStartX += r.pointers[i].x
 			r.sumStartY += r.pointers[i].y
 		}
-		if !r.pinchJoinSaved {
-			first, second, _ := r.activePointers()
-			if second >= 0 {
-				a, b := first, second
-				if r.pointers[r.primary].down && a != r.primary {
-					a, b = r.primary, i
-				} else if r.pointers[r.primary].down {
-					b = i
-				}
-				r.pinchJoinSaved = true
-				r.joinA, r.joinB = a, b
-				r.joinAX, r.joinAY = r.pointers[a].x, r.pointers[a].y
-				r.joinBX, r.joinBY = r.pointers[b].x, r.pointers[b].y
-			}
-		}
+		r.rememberPinchJoin(i)
 	case dragging:
 		out = append(out, Gesture{Type: DragEnd, Kind: r.lastKind, Fingers: 1, X: r.lastX, Y: r.lastY, Scale: 1, Time: now})
 		return r.startPinch(r.primary, i, now, out)
@@ -327,6 +312,28 @@ func (r *Recognizer) added(i int, now time.Duration, out []Gesture) []Gesture {
 	// While pinching, a third pointer is followed, and takes no part until
 	// one of the two leaves.
 	return out
+}
+
+// rememberPinchJoin notes where the two pointers were when the second
+// arrived, so a later move past the slop can start the pinch from there.
+func (r *Recognizer) rememberPinchJoin(i int) {
+	if r.pinchJoinSaved {
+		return
+	}
+	first, second, _ := r.activePointers()
+	if second < 0 {
+		return
+	}
+	a, b := first, second
+	if r.pointers[r.primary].down && a != r.primary {
+		a, b = r.primary, i
+	} else if r.pointers[r.primary].down {
+		b = i
+	}
+	r.pinchJoinSaved = true
+	r.joinA, r.joinB = a, b
+	r.joinAX, r.joinAY = r.pointers[a].x, r.pointers[a].y
+	r.joinBX, r.joinBY = r.pointers[b].x, r.pointers[b].y
 }
 
 // follow makes pointer i the one a tap, long press or drag may come from.

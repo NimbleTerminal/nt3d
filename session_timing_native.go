@@ -77,7 +77,7 @@ func (t *sessionGPUTimer) enable(dev *wgpu.Device) error {
 		Count: 2 * gpuTimerMaxPasses,
 	})
 	if err != nil {
-		return nil
+		return err
 	}
 	const byteSize = uint64(16 * gpuTimerMaxPasses)
 	resolveBuf, err := dev.CreateBuffer(&wgpu.BufferDescriptor{

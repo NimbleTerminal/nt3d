@@ -47,7 +47,8 @@ var ErrGPUPoints = errors.New("nt3d: invalid GPU points")
 //     point records, and Indirect holds the active count in word 1.
 //
 // Each frame, a compute pass of nt3d's clamps word 1 of Indirect to the draw
-// capacity (ItemsCapacity when Items != nil, else Capacity) and writes
+// capacity (ItemsCapacity when Items != nil and ItemsCapacity is not zero,
+// otherwise Capacity) and writes
 // {6, clampedCount, 0, 0} (plus per-column pick arguments) into an nt3d-owned
 // indirect buffer, while indexed draws also guard every read of Records by
 // Capacity. All caller buffers need BufferUsageStorage; Indirect needs no

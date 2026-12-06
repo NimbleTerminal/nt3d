@@ -111,7 +111,7 @@ gp := &nt3d.GPUPoints{
     Items:         clod.Items(),  // optional BufferUsageStorage u32 index buffer
     Indirect:      clod.Indirect(),
     Capacity:      len(points),
-    ItemsCapacity: len(points),   // required when Items != nil
+    ItemsCapacity: len(points),   // 0 means Capacity when Items != nil
     Bounds:        bounds,
 }
 _, err = scene.SetGeometry("cloud", nt3d.Geometry{
@@ -120,7 +120,7 @@ _, err = scene.SetGeometry("cloud", nt3d.Geometry{
 })
 ```
 
-**Records and clamping.** Each record is `GPUPointRecordBytes` (20) bytes: `x, y, z` (`f32`), `radius` (`f32`, positive in `1..32` for `PixelUnits` or `-worldRadius` for `WorldUnits`), and `color` (`u32`, `R | G<<8 | B<<16 | A<<24` in sRGB). `EncodeGPUPointRecords` packs a `[]Point` slice on the CPU, and `GPUPointRecordWGSL` declares `struct GPUPointRecord` and `pack_gpu_point(pos, radius, rgba_srgb)` for host compute shaders. Before the scene pass, a small compute pass writes `{6, min(instanceCount, limit), 0, 0}` into an nt3d-owned indirect buffer (with `limit = Capacity` when `Items == nil` and `min(Capacity, ItemsCapacity)` otherwise, plus per-column pick indirect slots for `OpaqueBlend`), and the indexed vertex shaders also discard any `Items[i] >= Capacity`. `Validate` checks buffer sizes, `BufferUsageStorage`, `1 ≤ Capacity ≤ GPUPointLimit()` (`16,777,216`, matching `MaxPointIndex` and `nt3dclod.MaxItems`), finite bounds, and unsupported point features (`GaussianPoint`, sprite `Texture`, `AlphaBlend`), returning `ErrGPUPoints`. `OpaqueBlend` GPU points participate in asynchronous [GPU picking](#gpu-picking), reporting `PointPrimitive` and the selected point record index in both `GPUHit.Index` and `GPUHit.Datum`.
+**Records and clamping.** Each record is `GPUPointRecordBytes` (20) bytes: `x, y, z` (`f32`), `radius` (`f32`, positive in `1..32` for `PixelUnits` or `-worldRadius` for `WorldUnits`), and `color` (`u32`, `R | G<<8 | B<<16 | A<<24` in sRGB). `EncodeGPUPointRecords` packs a `[]Point` slice on the CPU, and `GPUPointRecordWGSL` declares `struct GPUPointRecord` and `pack_gpu_point(pos, radius, rgba_srgb)` for host compute shaders. Before the scene pass, a small compute pass writes `{6, min(instanceCount, limit), 0, 0}` into an nt3d-owned indirect buffer (with `limit = Capacity` when `Items == nil` or `ItemsCapacity` is zero, and `ItemsCapacity` otherwise, plus per-column pick indirect slots for `OpaqueBlend`), and the indexed vertex shaders also discard any `Items[i] >= Capacity`. `Validate` checks buffer sizes, `BufferUsageStorage`, `1 ≤ Capacity ≤ GPUPointLimit()` (`16,777,216`, matching `MaxPointIndex` and `nt3dclod.MaxItems`), finite bounds, and unsupported point features (`GaussianPoint`, sprite `Texture`, `AlphaBlend`), returning `ErrGPUPoints`. `OpaqueBlend` GPU points participate in asynchronous [GPU picking](#gpu-picking), reporting `PointPrimitive` and the selected point record index in both `GPUHit.Index` and `GPUHit.Datum`.
 
 ## GPU picking
 
@@ -214,9 +214,9 @@ For per-frame HUDs and adaptive quality loops:
 
 For large GPU-only scenes (especially in WebAssembly where linear memory never shrinks once grown, and on iOS where Go heap and Metal buffers share the per-process dirty-memory budget), `session.SetReleaseCPU(true)` opts the session—and any `session.NewView()` views sharing it—into freeing scene-owned CPU vertex/index/attribute slices and texture pixel/mip chains once GPU upload succeeds, reporting cumulative bytes freed via `session.ReleasedCPUBytes()` and remaining scene-held CPU bytes via `scene.HeldCPUBytes()` (`tex.HasCPU()` for an individual texture).
 
-- Unuploaded nodes keep their CPU data until uploaded; set `Geometry.KeepCPU = true` and `tex.SetKeepCPU(true)` on any node picked on the CPU (`Scene.Pick` / `Scene.TryPick`), deformed from CPU base vertices, or rendered in software (`water.BuildWaveTiles` sets `Geometry.KeepCPU = true` automatically, and flow-map textures retain CPU pixels for software/CPU sampling).
+- Unuploaded nodes keep their CPU data until uploaded; set `Geometry.KeepCPU = true` and `tex.SetKeepCPU(true)` on any node picked on the CPU (`Scene.Pick` / `Scene.TryPick`), deformed from CPU base vertices, or rendered in software (`water.BuildWaveTiles` sets `Geometry.KeepCPU = true` automatically, and flow-map textures retain CPU pixels for software/CPU sampling). A mesh with vertex displacement keeps its CPU vertices when a crease must reread them.
 - After CPU release, full `SetNodePoints` replacements continue to work, and `SetNodeVertices` / `SetNodeVerticesWithTangents` continue to work on nodes that had already initialized incremental mesh updates before release (retaining index/crease topology for normal recomputation).
-- CPU-released `*Texture` and `*SharedGeometry` values removed from a `Scene` stay usable if re-added later while reachable in Go, reclaiming their GPU buffers and textures automatically once garbage-collected (or immediately via `ReleaseTexture` / `ReleaseSharedGeometry`).
+- CPU-released `*Texture` and `*SharedGeometry` values removed from a `Scene` stay usable if re-added later while reachable in Go, reclaiming their GPU buffers and textures automatically once garbage-collected (or immediately via `ReleaseTexture` / `ReleaseSharedGeometry`). TinyGo has no `runtime.AddCleanup`, so that reclamation happens when the `GPUSession` closes.
 - Any operation that requires released CPU data returns a `*CPUReleasedError` (`Node`, `Name`, `Resource`, `Texture`, `Shared`) unwrapping to `ErrCPUReleased`. Callers that deliberately share already-released assets across an independent session may opt into `session.SetSkipReleasedCPU(true)` (`GPUUploadStats.SkippedReleasedCPU`) to skip unuploadable draws instead of failing `Encode` or `Upload`.
 
 ## Lifetimes

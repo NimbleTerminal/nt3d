@@ -237,3 +237,71 @@ func TestSceneHeldCPUBytesAndTypedCPUReleasedError(t *testing.T) {
 	}
 	_ = color.RGBA{}
 }
+
+// A crease rebuild rereads the vertices of a displaced mesh. Releasing the
+// CPU copy of every other uploaded mesh must leave those vertices in place.
+func TestReleaseUploadedCPUKeepsDisplacedMeshVertices(t *testing.T) {
+	shared := &gpuShared{}
+	shared.releaseCPU.Store(true)
+	g := &gpuRenderer{shared: shared}
+
+	kept := &sceneGeometry{Geometry: Geometry{Vertices: []Vertex{{}}}}
+	keptStore := &cpuGeometryStore{bytes: 64, targets: []*sceneGeometry{kept}}
+	displaced := Frame{Draws: []Draw{{
+		Geometry: Geometry{Displacement: &VertexDisplacement{}},
+		state:    geometryState{cpu: keptStore},
+	}}}
+	g.releaseUploadedCPU(displaced, []int{0})
+	if kept.Vertices == nil || keptStore.released.Load() {
+		t.Fatal("a displaced mesh lost the vertices a crease rereads")
+	}
+
+	freed := &sceneGeometry{Geometry: Geometry{Vertices: []Vertex{{}}}}
+	freedStore := &cpuGeometryStore{bytes: 64, targets: []*sceneGeometry{freed}}
+	plain := Frame{Draws: []Draw{{state: geometryState{cpu: freedStore}}}}
+	g.releaseUploadedCPU(plain, []int{0})
+	if freed.Vertices != nil || !freedStore.released.Load() {
+		t.Fatal("a mesh without displacement kept its CPU copy")
+	}
+}
+
+// The last scene wrapper of a CPU-released texture must drop the *Texture
+// map key, or the value stays reachable and its cleanup never runs. Another
+// live wrapper keeps the key.
+func TestReleasedTextureDropsTheTextureKeyWhenOnlyTheRetainRemains(t *testing.T) {
+	src := &Texture{}
+	id := src.ensureID()
+	td := &sharedTexData{key: sharedTexDataKey{src: src}, refs: 1}
+	shared := &gpuShared{texData: map[sharedTexDataKey]*sharedTexData{td.key: td}}
+	shared.retainReleasedTexture(src, id)
+	if td.refs != 2 {
+		t.Fatalf("refs = %d after retain, want 2", td.refs)
+	}
+	(&gpuTexture{shared: shared, data: td, key: textureKey{src: src}, refs: 1}).release()
+	if _, ok := shared.texData[sharedTexDataKey{src: src}]; ok {
+		t.Fatal("texData still keys the texture, so it cannot be collected")
+	}
+	if td.key.src != nil {
+		t.Fatal("shared data still points at the texture")
+	}
+	if td.refs != 1 {
+		t.Fatalf("refs = %d, want the retain left", td.refs)
+	}
+	held := false
+	for _, h := range shared.releasedTexData {
+		if h == td {
+			held = true
+		}
+	}
+	if !held {
+		t.Fatal("the retain was dropped with the wrapper")
+	}
+
+	src2 := &Texture{}
+	td2 := &sharedTexData{key: sharedTexDataKey{src: src2}, refs: 2}
+	shared2 := &gpuShared{texData: map[sharedTexDataKey]*sharedTexData{td2.key: td2}}
+	(&gpuTexture{shared: shared2, data: td2, key: textureKey{src: src2}, refs: 1}).release()
+	if shared2.texData[td2.key] != td2 || td2.key.src != src2 {
+		t.Fatal("a remaining wrapper lost the texture")
+	}
+}

@@ -176,6 +176,25 @@ func TestPinchLine(t *testing.T) {
 	}
 }
 
+// A second finger that arrives after the hold, with no tick in between, is a
+// long press and not yet a pinch. The pinch starts once a finger moves past
+// the slop.
+func TestLongPressThenSecondFingerWithoutTicks(t *testing.T) {
+	gs := play(down(1, 50, 60, 0), down(2, 80, 60, 800*ms))
+	wantTypes(t, gs, LongPress)
+	gs = play(down(1, 50, 60, 0), down(2, 80, 60, 800*ms), move(2, 80, 80, 820*ms))
+	wantTypes(t, gs, LongPress, PinchStart, Pinch)
+}
+
+// A long press already reported by a tick does not become a pinch until the
+// finger that joins it moves past the slop.
+func TestSecondFingerAfterLongPressWaitsForSlop(t *testing.T) {
+	gs := play(down(1, 50, 60, 0), tick(520*ms), down(2, 80, 60, 540*ms))
+	wantTypes(t, gs, LongPress)
+	gs = play(down(1, 50, 60, 0), tick(520*ms), down(2, 80, 60, 540*ms), move(2, 80, 80, 560*ms))
+	wantTypes(t, gs, LongPress, PinchStart, Pinch)
+}
+
 // A second finger arriving in the middle of a drag ends the drag and
 // starts a pinch; neither finger's lift is a tap.
 func TestSecondFingerMidDrag(t *testing.T) {

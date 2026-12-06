@@ -86,7 +86,7 @@ far := box.Distance(eyeECEF)                // 0 inside the box
 
 - `GeodeticPoint(enu, g)` and `ECEFPoint(enu, ecef)` place `Geodetic` or `ECEF` waypoints in `enu` without `float32` rounding.
 - `ENUHeightFunc(enu)` returns exact WGS84 ellipsoidal height along an `enu` path for `nt3dcam.HeightTiming` (`ds/dt ∝ max(h(s), MinHeight)`, so descents cover equal altitude ratios in equal times).
-- `ScheduleENUClipPlanes(path, enu)` populates `LensTrack.NearKeys` and `LensTrack.FarKeys` (`lens.nearKeys` and `lens.farKeys` in `nt3d/cam/spec`) via `nt3dcam.ClipPlanesForHeight` so a standard `[0, 1]` `Depth32Float` buffer stays crisp from thousands of kilometers up down to street level.
+- `ScheduleENUClipPlanes(path, enu)` populates `LensTrack.NearKeys` and `LensTrack.FarKeys` (`lens.near` and `lens.far` in `nt3d/cam/spec`, each either a number or a keyframe array) via `nt3dcam.ClipPlanesForHeight` so a standard `[0, 1]` `Depth32Float` buffer stays crisp from thousands of kilometers up down to street level.
 
 ## Reference values
 

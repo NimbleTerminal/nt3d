@@ -197,6 +197,42 @@ func TestGaussianCloudIncrementalInsertAvoidsBaseClone(t *testing.T) {
 	}
 }
 
+// Removing an empty patch that sits in the already-copied prefix must not
+// make the next patch look resident. The buffer tail still holds a patch
+// that was removed, and that must not be what Geometry returns.
+func TestGaussianCloudRemoveEmptyPatchKeepsLaterPoints(t *testing.T) {
+	base, _ := clusteredGaussians(t, 4)
+	cloud, err := NewGaussianCloud(base)
+	check(t, err)
+
+	removed := base.Points[0]
+	removed.Position.X = 3
+	id, err := cloud.Insert([]Point{removed})
+	check(t, err)
+	_ = cloud.Geometry()
+	if !cloud.Remove(id) {
+		t.Fatal("the first patch was not removed")
+	}
+	_ = cloud.Geometry()
+
+	empty, err := cloud.Insert(nil)
+	check(t, err)
+	later := base.Points[0]
+	later.Position = nt3dmath.Vec3{X: 9, Y: 8, Z: 7}
+	_, err = cloud.Insert([]Point{later})
+	check(t, err)
+	if !cloud.Remove(empty) {
+		t.Fatal("the empty patch was not removed")
+	}
+	g := cloud.Geometry()
+	if len(g.Points) != len(base.Points)+1 {
+		t.Fatalf("points %d, want the base plus the later patch", len(g.Points))
+	}
+	if got := g.Points[len(g.Points)-1].Position; got != later.Position {
+		t.Fatalf("last point %v, want %v", got, later.Position)
+	}
+}
+
 // An unclustered base cloud stays unclustered when patched, and NewGaussianCloud
 // validates 0-point base geometries just like populated ones.
 func TestGaussianCloudUnclusteredBaseAndEmptyValidation(t *testing.T) {

@@ -103,6 +103,15 @@ func (t *gpuTexture) release() {
 			td.refs--
 			if td.refs > 0 {
 				releaseTexData = false
+				// The last scene wrapper has gone and only the CPU-release
+				// retain is left. The map key holds *Texture, which would
+				// keep the value alive and stop its cleanup from running.
+				if td.refs == 1 && releasedTexHolds(t.shared, td) {
+					if t.shared.texData[td.key] == td {
+						delete(t.shared.texData, td.key)
+					}
+					td.key.src = nil
+				}
 			} else if t.shared.texData[td.key] == td {
 				delete(t.shared.texData, td.key)
 			}
@@ -639,6 +648,17 @@ func drawTextureKeys(dst *[7]textureKey, geom *Geometry, st *geometryState, anis
 		hasSprite = true
 	}
 	return dst[:n], spriteKey, hasSprite, needTextured
+}
+
+// releasedTexHolds reports whether a CPU-release retain still points at td.
+// The caller holds the session lock.
+func releasedTexHolds(s *gpuShared, td *sharedTexData) bool {
+	for _, held := range s.releasedTexData {
+		if held == td {
+			return true
+		}
+	}
+	return false
 }
 
 func isStandInTexture(src *Texture) bool {

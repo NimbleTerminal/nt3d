@@ -1896,7 +1896,10 @@ func (g *gpuRenderer) releaseUploadedCPU(f Frame, activeDraws []int) {
 				tk.src.releaseCPU(g.shared)
 			}
 		}
-		if st.posed == nil && st.cpu != nil {
+		// A crease rebuild rereads the vertices of a displaced mesh. GPU
+		// displacement that is not creased does not, and a posed mesh is
+		// kept by the test above.
+		if st.posed == nil && st.cpu != nil && geom.Displacement == nil {
 			st.cpu.release(g.shared)
 		}
 	}

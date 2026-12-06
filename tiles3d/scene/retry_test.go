@@ -105,6 +105,31 @@ func TestTileErrorsLeaveOutTheQuery(t *testing.T) {
 	}
 }
 
+// One content of a tile that fails as a busy server's does is asked for
+// again with the rest of the tile. The tile is placed once a try succeeds,
+// and the failure is counted once. A content that is not there is still not
+// retried: that is TestAPartlyLoadedTileDoesNotReplaceItsParent.
+func TestATransientFailureOfOneContentIsRetried(t *testing.T) {
+	data := block("REPLACE")
+	data["city/tileset.json"] = []byte(strings.Replace(string(data["city/tileset.json"]),
+		`"content":{"uri":"tiles/west.glb"}`, `"contents":[{"uri":"tiles/west.glb"},{"uri":"tiles/roof.glb"}]`, 1))
+	data["city/tiles/roof.glb"] = data["city/tiles/west.glb"]
+	scene := nt3d.NewScene()
+	f := newFiles(data)
+	f.fail("city/tiles/roof.glb", 2)
+	ts := open(t, scene, f, "city/tileset.json", Options{RetryDelay: time.Millisecond})
+	settle(t, ts, nearBy)
+	if n := f.count("city/tiles/roof.glb"); n != 3 {
+		t.Fatalf("the content that failed twice was fetched %d times, want 3", n)
+	}
+	if got := shown(t, scene, nearBy); !same(got, []string{"city/tiles/east.glb", "city/tiles/west.glb"}) {
+		t.Fatalf("after retries the scene shows %v, want both children", got)
+	}
+	if s := ts.Stats(); s.Failed != 1 || s.Failing != 0 {
+		t.Fatalf("stats %+v, want one failure counted and nothing failing now", s)
+	}
+}
+
 // A tileset written in coordinates of its own, not placed on the Earth, is
 // drawn with Options.AtCenter in those coordinates, about its middle: east,
 // north and up are its x, y and z. It is not stood at latitude and longitude

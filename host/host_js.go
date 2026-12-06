@@ -19,15 +19,17 @@ import (
 // platform is what the browser adds to a Host: the canvas and its surface,
 // and the listeners that feed it.
 type platform struct {
-	canvas   js.Value
-	probe    js.Value // An element padded by the safe-area insets, to read them from.
-	instance *wgpu.Instance
-	adapter  *wgpu.Adapter
-	surface  *wgpu.Surface
-	funcs    []js.Func
-	frame    js.Func
-	finished chan struct{}
-	frameArg Frame // The Frame handed to the app, reused.
+	canvas       js.Value
+	probe        js.Value // An element padded by the safe-area insets, to read them from.
+	instance     *wgpu.Instance
+	adapter      *wgpu.Adapter
+	surface      *wgpu.Surface
+	listeners    []pageListener
+	frame        js.Func
+	frameID      int
+	framePending bool
+	finished     chan struct{}
+	frameArg     Frame // The Frame handed to the app, reused.
 
 	// The display, read again only when the page says it changed: each
 	// read is a call into the page.
@@ -78,7 +80,7 @@ func Run(app App, opt Options) error {
 		}
 	}
 	h.listen()
-	js.Global().Call("requestAnimationFrame", h.frame)
+	h.scheduleFrame()
 	<-h.finished
 	h.close()
 	return h.err
@@ -138,6 +140,14 @@ func (h *Host) open() error {
 	return nil
 }
 
+// pageListener is one event listener the page host added, so close can
+// remove it and then release the function.
+type pageListener struct {
+	target js.Value
+	event  string
+	fn     js.Func
+}
+
 // on listens for an event, remembering the listener to remove it at close.
 func (h *Host) on(target js.Value, event string, passive bool, fn func(e js.Value)) {
 	f := js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -146,7 +156,7 @@ func (h *Host) on(target js.Value, event string, passive bool, fn func(e js.Valu
 		}
 		return nil
 	})
-	h.funcs = append(h.funcs, f)
+	h.listeners = append(h.listeners, pageListener{target: target, event: event, fn: f})
 	options := js.Global().Get("Object").New()
 	options.Set("passive", passive)
 	target.Call("addEventListener", event, f, options)
@@ -239,20 +249,21 @@ func (h *Host) listen() {
 		}
 	})
 	h.frame = js.FuncOf(func(_ js.Value, args []js.Value) any {
+		h.framePending = false
 		if h.done {
 			h.finish()
 			return nil
 		}
-		window.Call("requestAnimationFrame", h.frame)
-		if h.hiddenBefore {
-			return nil
-		}
-		if err := h.draw(milliseconds(args[0].Float())); err != nil {
-			h.Fail(err)
+		if !h.hiddenBefore {
+			if err := h.draw(milliseconds(args[0].Float())); err != nil {
+				h.Fail(err)
+			}
 		}
 		if h.done {
 			h.finish()
+			return nil
 		}
+		h.scheduleFrame()
 		return nil
 	})
 	// A page that starts hidden (a browser loading it ahead of showing it)
@@ -367,15 +378,33 @@ func (h *Host) finish() {
 	}
 }
 
+// scheduleFrame asks the page for another frame and remembers its id so
+// close can cancel it. A frame is asked for only while the host is running.
+func (h *Host) scheduleFrame() {
+	h.frameID = js.Global().Call("requestAnimationFrame", h.frame).Int()
+	h.framePending = true
+}
+
+// cancelFrame drops a frame that was asked for and has not run.
+func (h *Host) cancelFrame() {
+	if !h.framePending {
+		return
+	}
+	js.Global().Call("cancelAnimationFrame", h.frameID)
+	h.framePending = false
+}
+
 // close lets go of what the host holds in the page and on the GPU. The
 // failure text, if any, stays on the page.
 func (h *Host) close() {
 	h.done = true
 	h.closeTimers()
-	for _, f := range h.funcs {
-		f.Release()
+	h.cancelFrame()
+	for _, l := range h.listeners {
+		l.target.Call("removeEventListener", l.event, l.fn)
+		l.fn.Release()
 	}
-	h.funcs = nil
+	h.listeners = nil
 	if h.frame.Truthy() {
 		h.frame.Release()
 	}

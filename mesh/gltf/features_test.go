@@ -6,11 +6,15 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
 	"math"
+	"strings"
 	"testing"
+
+	"github.com/qmuntal/gltf"
 
 	"nimbleterminal.dev/nt3d"
 	nt3dmath "nimbleterminal.dev/nt3d/math"
@@ -506,6 +510,164 @@ func TestGLTFStructuralMetadataRejectsInvalidDocuments(t *testing.T) {
 			t.Errorf("%s: expected error, got nil", name)
 		}
 	}
+}
+
+// A schemaUri's query is where a key travels. The error names the path,
+// including when the file was fetched and then refused by the byte budget.
+func TestSchemaURIErrorsLeaveOutTheQuery(t *testing.T) {
+	posBin := make([]byte, 36)
+	doc := `{
+		"asset":{"version":"2.0"},
+		"extensionsUsed":["EXT_structural_metadata"],
+		"extensions":{"EXT_structural_metadata":{"schemaUri":"schema.json?key=SECRET#frag"}},
+		"buffers":[{"uri":"b.bin","byteLength":36}],
+		"bufferViews":[{"buffer":0,"byteLength":36}],
+		"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+		"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+		"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0
+	}`
+	check := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil || strings.Contains(err.Error(), "SECRET") || !strings.Contains(err.Error(), "schema.json") {
+			t.Fatalf("schema error %v, want the path and not the query", err)
+		}
+	}
+	t.Run("open", func(t *testing.T) {
+		_, err := Decode([]byte(doc), &nt3dmesh.Options{Open: func(name string) ([]byte, error) {
+			if strings.Contains(name, "schema.json") {
+				return nil, errors.New("missing side file")
+			}
+			return posBin, nil
+		}})
+		check(t, err)
+	})
+	t.Run("budget", func(t *testing.T) {
+		_, err := Decode([]byte(doc), &nt3dmesh.Options{
+			MaxBytes: int64(len(doc) + len(posBin) + 64),
+			Open: func(name string) ([]byte, error) {
+				if strings.Contains(name, "schema.json") {
+					return bytes.Repeat([]byte{'x'}, 4096), nil
+				}
+				return posBin, nil
+			},
+		})
+		check(t, err)
+	})
+}
+
+// Sparse accessors override the base, and a sparse-only accessor is not left
+// as zeros. An index past the accessor is an error.
+func TestSparseFeatureIDsAndPropertyAttributes(t *testing.T) {
+	var bin []byte
+	view := func(raw []byte) int {
+		off := len(bin)
+		bin = append(bin, raw...)
+		return off
+	}
+	baseOff := view([]byte{1, 1, 1, 1})
+	idxOff := view([]byte{2})
+	valOff := view([]byte{9})
+	onlyIdx := view([]byte{0})
+	onlyVal := view([]byte{4})
+	badOff := view([]byte{9})
+	d := &gltfDecoder{doc: &gltf.Document{
+		Buffers: []*gltf.Buffer{{Data: bin}},
+		BufferViews: []*gltf.BufferView{
+			{Buffer: 0, ByteOffset: baseOff, ByteLength: 4},
+			{Buffer: 0, ByteOffset: idxOff, ByteLength: 1},
+			{Buffer: 0, ByteOffset: valOff, ByteLength: 1},
+			{Buffer: 0, ByteOffset: onlyIdx, ByteLength: 1},
+			{Buffer: 0, ByteOffset: onlyVal, ByteLength: 1},
+			{Buffer: 0, ByteOffset: badOff, ByteLength: 1},
+		},
+	}}
+	bv := 0
+	got, err := d.readFeatureIDAccessor(&gltf.Accessor{
+		BufferView: &bv, ComponentType: gltf.ComponentUbyte, Count: 4, Type: gltf.AccessorScalar,
+		Sparse: &gltf.Sparse{
+			Count:   1,
+			Indices: gltf.SparseIndices{BufferView: 1, ComponentType: gltf.ComponentUbyte},
+			Values:  gltf.SparseValues{BufferView: 2},
+		},
+	}, 4, "feature ids")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int64{1, 1, 9, 1}; !sameIDs(got, want) {
+		t.Fatalf("feature ids %v, want %v", got, want)
+	}
+
+	only, err := d.readFeatureIDAccessor(&gltf.Accessor{
+		ComponentType: gltf.ComponentUbyte, Count: 4, Type: gltf.AccessorScalar,
+		Sparse: &gltf.Sparse{
+			Count:   1,
+			Indices: gltf.SparseIndices{BufferView: 3, ComponentType: gltf.ComponentUbyte},
+			Values:  gltf.SparseValues{BufferView: 4},
+		},
+	}, 4, "sparse-only feature ids")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int64{4, 0, 0, 0}; !sameIDs(only, want) {
+		t.Fatalf("sparse-only feature ids %v, want %v", only, want)
+	}
+
+	_, err = d.readFeatureIDAccessor(&gltf.Accessor{
+		ComponentType: gltf.ComponentUbyte, Count: 4, Type: gltf.AccessorScalar,
+		Sparse: &gltf.Sparse{
+			Count:   1,
+			Indices: gltf.SparseIndices{BufferView: 5, ComponentType: gltf.ComponentUbyte},
+			Values:  gltf.SparseValues{BufferView: 4},
+		},
+	}, 4, "bad sparse feature ids")
+	if err == nil {
+		t.Fatal("an index past the accessor was accepted")
+	}
+
+	// A property attribute with a base and one sparse VEC2 override.
+	var nums []byte
+	put := func(f float32) { nums = binary.LittleEndian.AppendUint32(nums, math.Float32bits(f)) }
+	for range 4 {
+		put(1)
+		put(2)
+	}
+	put(3)
+	put(4)
+	numOff := len(bin)
+	bin = append(bin, nums...)
+	d.doc.Buffers[0].Data = bin
+	d.doc.BufferViews = append(d.doc.BufferViews,
+		&gltf.BufferView{Buffer: 0, ByteOffset: numOff, ByteLength: 4 * 8},
+		&gltf.BufferView{Buffer: 0, ByteOffset: numOff + 4*8, ByteLength: 8},
+	)
+	baseView := len(d.doc.BufferViews) - 2
+	valView := baseView + 1
+	rows, err := d.readNumericPropertyAccessor(&gltf.Accessor{
+		BufferView: &baseView, ComponentType: gltf.ComponentFloat, Count: 4, Type: gltf.AccessorVec2,
+		Sparse: &gltf.Sparse{
+			Count:   1,
+			Indices: gltf.SparseIndices{BufferView: 1, ComponentType: gltf.ComponentUbyte},
+			Values:  gltf.SparseValues{BufferView: valView},
+		},
+	}, 4, 2, "temperature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[2][0] != 3 || rows[2][1] != 4 || rows[0][0] != 1 || rows[0][1] != 2 {
+		t.Fatalf("property attribute %v, want the third element overridden to 3,4", rows)
+	}
+}
+
+func sameIDs(got, want []int64) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func itoaTest(n int) string {

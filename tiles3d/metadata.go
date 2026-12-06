@@ -136,6 +136,9 @@ func (r *rawSchema) schema() (*Schema, error) {
 			if p.Count < 0 {
 				return nil, fmt.Errorf("nt3dtiles3d: schema property %q has a negative count", printable(name, 64))
 			}
+			if p.Array && p.Count > maxTableRows {
+				return nil, fmt.Errorf("%w: schema property %q array count %d exceeds %d", ErrTooLarge, printable(name, 64), p.Count, maxTableRows)
+			}
 			if p.Type == "ENUM" {
 				if _, ok := r.Enums[p.EnumType]; !ok {
 					return nil, fmt.Errorf("nt3dtiles3d: schema property %q names enum %q, which the schema lacks", printable(name, 64), printable(p.EnumType, 64))
