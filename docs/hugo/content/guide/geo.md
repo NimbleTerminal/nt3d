@@ -88,6 +88,8 @@ far := box.Distance(eyeECEF)                // 0 inside the box
 - `ENUHeightFunc(enu)` returns exact WGS84 ellipsoidal height along an `enu` path for `nt3dcam.HeightTiming` (`ds/dt ∝ max(h(s), MinHeight)`, so descents cover equal altitude ratios in equal times).
 - `ScheduleENUClipPlanes(path, enu)` populates `LensTrack.NearKeys` and `LensTrack.FarKeys` (`lens.near` and `lens.far` in `nt3d/cam/spec`, each either a number or a keyframe array) via `nt3dcam.ClipPlanesForHeight` so a standard `[0, 1]` `Depth32Float` buffer stays crisp from thousands of kilometers up down to street level.
 
+See [The globe](../globe/) for drawing a tiled WGS84 planet in the same `ENU` frame and fading it out over a height range onto a local ground scene.
+
 ## Reference values
 
 The conversions are tested against values computed by PROJ 9.9.0, in `geo/testdata/geo-vectors.json`: geodetic to ECEF at the equator, the poles, the antimeridian and Stamford; ENU at 1 m, 1 km and 10 km; and points on the surfaces of four regions. The same file holds one Gaussian splat as `KHR_gaussian_splatting` stores it, with its axes and color worked by hand, which the glTF decoder is tested against and a writer of splat tiles can be too. Another implementation of these frames can read the same file.

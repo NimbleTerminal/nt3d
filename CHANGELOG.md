@@ -48,6 +48,7 @@ still passes `-addr :8443` for phones on the network).
 | GPU points | `Geometry.GPUPoints`, `EncodeGPUPointRecords`, `GPUPointRecordWGSL` | Points drawn straight from host or `nt3dclod.GPU` item and indirect buffers, clamped and picked on the GPU |
 | glTF & 3D Tiles metadata | `EXT_mesh_features`, `EXT_structural_metadata`, `Schema.DecodePropertyTable`, `Tile.FeaturesAt` | Pickable per-feature IDs, binary property tables, property textures, and property attributes in glTF and streamed 3D Tiles |
 | Patched splat LOD | `GaussianCloud` | Base and patch `Clusters` retained across `Insert` / `Remove` without cloning the base cloud |
+| Tiled WGS84 globe | `nt3d/globe` | Adaptive WGS84 ellipsoid draped from a Web Mercator raster pyramid and equirectangular overview, with day/night city lights, horizon atmosphere rim, and ground fade-out |
 
 The guide has a page for the first three: [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/).
 
@@ -106,6 +107,12 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 
 - `MaterialShader.WithTexture` (`MaterialShader.Texture`, `MaterialColorInput.SampleTexture`, `UVDX`, `UVDY`, and `nt3dSampleTexture(uv, gx, gy)` in WGSL `@group(3) @binding(1, 2)`) attaches an optional secondary color `*Texture` to a material shader hook in both the WebGPU (`15 / 16` fragment sampled textures) and software renderers.
 - `nt3d/cam` adds keyed `LensTrack.NearKeys` and `LensTrack.FarKeys` (serialized as `lens.near` and `lens.far` in `nt3d/cam/spec`, each either a number or a keyframe array, alongside unchanged static `Near` and `Far`), `ClipPlanesForHeight` and `ScheduleClipPlanes` to hold `[0, 1]` `Depth32Float` precision across large altitude ranges without reversed depth, and `HeightTiming` (`ds/dt ∝ max(h(s), MinHeight)`) for scale-proportional camera timing. `nt3d/cam/scene` adds `GeodeticPoint`, `ECEFPoint`, `ENUHeightFunc`, and `ScheduleENUClipPlanes` for authoring high-altitude `Geodetic`/`ECEF` and low-altitude `ENU` waypoints on one `float64` path.
+
+### Tiled WGS84 globe (`nt3d/globe`)
+
+- Package `nt3dglobe` (`New`, `Options`, `Source`, `SourceFunc`, `Layer`, `Coord`, `ErrNoTile`, `AncestorUV`, `EllipsoidDrop`, `AtmosphereOptions`, `Stats`) draws the WGS84 Earth in an `nt3dgeo.ENU` scene from a required equirectangular `Overview` (plus optional `LightsOverview`) and an optional Web Mercator raster pyramid (`SurfaceLayer` and `LightsLayer`, decoding PNG, JPEG, and WebP tiles with `FuzzDecodeTile`).
+- A 1-level balanced Web Mercator quadtree (`[-85.05112878°, +85.05112878°]`) paired with North and South polar caps refines by view frustum, horizon visibility, texel screen-space error, and ellipsoid chord sagitta, using 16 precomputed edge-stitching index tables over canonical integer grid coordinates so zoom boundaries, the `±180°` date line, and `±85.05112878°` cap rings are bit-for-bit watertight without skirts, while one wrapped border column on clamped overview textures wraps `±180°` filtering without opposite-pole bleed.
+- Caller-set `MaxDecodesPerFrame` (with optional background fetch `Workers`) and `MaxTileBytes` LRU eviction (`AttachSession`, `Warm`) cap per-frame decode work and GPU tile memory while falling back independently per layer to coarser ancestors and the overview. One shared WGSL/software `MaterialShader` (`PipelineCount = 3`) shades the smoothstep twilight terminator from `Sun` (switchable off via `Unlit` / `SetShading(false)`), night-only city lights, a 128-segment 3D horizon atmosphere annulus, and `FadeStart`/`FadeEnd` ground fade-out; see [The globe](https://nimbleterminal.github.io/nt3d/docs/guide/globe/).
 
 ### 3D Tiles and glTF per-feature metadata (`nt3d/tiles3d`, `nt3d/mesh`, `nt3d/mesh/gltf`, `nt3d/tiles3d/scene`)
 

@@ -54,6 +54,7 @@ Dependencies point one way: everything builds on `math`, the engine builds on a 
 | `nt3dmesh` | `nt3d/mesh` | Reading and writing mesh files | the engine |
 | `nt3dgltf`, `nt3dspz`, `nt3dsog` | `nt3d/mesh/…` | Formats that register themselves with `nt3dmesh`. `gltf` builds on `spz`, for splat primitives compressed with it, so importing `gltf` registers `.spz` too | `mesh` |
 | `nt3dwater`, `nt3dfur` | `nt3d/water`, `nt3d/fur` | Geometry builders for particular effects | the engine |
+| `nt3dglobe` | `nt3d/globe` | Tiled WGS84 Earth ellipsoid with overview fallback, day/night lights, horizon atmosphere, and ground fade-out | the engine, `geo`, `math` |
 | `nt3dwidget` | `nt3d/widget` | Bubble Tea widget, Kitty graphics | the engine, Bubble Tea |
 | `nt3dhost`, `nt3dgesture` | `nt3d/host`, `nt3d/host/gesture` | A module of its own: a target, a frame loop and gestures for an app drawing with WebGPU, in a page, on iOS/iPadOS (`CAMetalLayer`, cgo on `GOOS=ios` only), and in a native desktop window. `gesture` imports only the standard library | `gogpu/wgpu`, the GoGPU window library (desktop only); not the engine |
 
