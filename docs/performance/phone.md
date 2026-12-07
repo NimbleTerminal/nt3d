@@ -27,6 +27,7 @@ numbers.
 | Size and load time | 9.5 MB of WebAssembly for the splat app (1.9 MB with Brotli), 6.4 MB for the smallest app; fetch 0.3 to 1.9 s, compile 25 to 50 ms, first frame about 1 s warm. TinyGo builds a third of the size. | [phone-splats.md](phone-splats.md) |
 | A first visit | Safari compiles each pipeline before it offers another frame, about half a second apiece on the iPhone, and keeps them afterwards. | [phone-canvas.md](phone-canvas.md), [phone-shaders.md](phone-shaders.md) |
 | Native iPadOS app vs Safari (M5 iPad Pro) | Native reaches 120 fps (`examples/canvas`, 100k splats, and 450 textured mesh batches / 630k triangles at `4.25 ms` CPU vs `26 ms` in Safari), runs `115 ms` background loads with zero missed 120 Hz frames (`8.37 ms` worst vs `130–210 ms` pauses), starts in `33 ms` warm, and reclaims `649–740 MiB` when a 2M-splat cloud is released. | [ipad-native.md](ipad-native.md) |
+| Tiled WGS84 globe & orbit-to-ground fall (`examples/globe`) | iPhone Safari holds a steady 60 fps (`17 ms` median, `17 ms` p95) at full `1320×2226` resolution across two-minute `z0..17` PMTiles orbit-to-street loops: 4 shader modules and 7 warmed pipelines (`3` globe hook pipelines, zero mid-flight compiles, zero compiler messages), `31.75 MiB` peak GPU tile memory under the `32 MiB` cap, and `146 MiB` WebAssembly memory. | [phone-globe.md](phone-globe.md) |
 
 ## Still unknown
 
