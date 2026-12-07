@@ -6,6 +6,7 @@ use (
  ./examples/gogpu
  ./examples/gpuboxes
  ./examples/canvas
+ ./examples/globe
  ./examples/splats
  ./examples/shaders
  ./examples/video

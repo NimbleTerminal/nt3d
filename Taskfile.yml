@@ -39,6 +39,7 @@ tasks:
       - go -C examples/gpuboxes test -mod=readonly ./...
       - go -C host test -mod=readonly ./...
       - go -C examples/canvas test -mod=readonly ./...
+      - go -C examples/globe test -mod=readonly ./...
       - go -C examples/splats test -mod=readonly ./...
       - go -C examples/shaders test -mod=readonly ./...
       - go -C examples/video test -mod=readonly ./...
@@ -50,6 +51,7 @@ tasks:
       - go -C examples/gpuboxes test -mod=readonly -race ./...
       - go -C host test -mod=readonly -race ./...
       - go -C examples/canvas test -mod=readonly -race ./...
+      - go -C examples/globe test -mod=readonly -race ./...
       - go -C examples/splats test -mod=readonly -race ./...
       - go -C examples/shaders test -mod=readonly -race ./...
       - go -C examples/video test -mod=readonly -race ./...
@@ -61,6 +63,7 @@ tasks:
       # The host module's targets, in their own module.
       - GOMAXPROCS=1 go -C host test -mod=readonly -parallel=1 -run='^$' -fuzz='^FuzzRecognizer$' -fuzztime={{.FUZZTIME}} ./gesture
       - GOMAXPROCS=1 go -C host test -mod=readonly -parallel=1 -run='^$' -fuzz='^FuzzFit$' -fuzztime={{.FUZZTIME}} .
+      - GOMAXPROCS=1 go -C examples/globe test -mod=readonly -parallel=1 -run='^$' -fuzz='^FuzzPMTiles$' -fuzztime={{.FUZZTIME}} .
   test-gpu:
     desc: Explicit hardware GPU tests (fail if no GPU is available)
     cmds:
@@ -81,6 +84,8 @@ tasks:
       - go -C host vet -mod=readonly ./...
       - GOOS=js GOARCH=wasm go -C host vet -mod=readonly ./...
       - GOOS=js GOARCH=wasm go -C examples/canvas vet -mod=readonly ./...
+      - go -C examples/globe vet -mod=readonly ./...
+      - GOOS=js GOARCH=wasm go -C examples/globe vet -mod=readonly ./...
       - go -C examples/splats vet -mod=readonly ./...
       - GOOS=js GOARCH=wasm go -C examples/splats vet -mod=readonly ./...
       - go -C examples/shaders vet -mod=readonly ./...
@@ -92,6 +97,7 @@ tasks:
       - go -C examples/gogpu vet -mod=readonly -tags webgpu ./...
       - go -C examples/gpuboxes vet -mod=readonly -tags webgpu ./...
       - go -C examples/canvas vet -mod=readonly -tags webgpu ./...
+      - go -C examples/globe vet -mod=readonly -tags webgpu ./...
       - go -C examples/splats vet -mod=readonly -tags webgpu ./...
       - go -C examples/shaders vet -mod=readonly -tags webgpu ./...
       - go -C examples/video vet -mod=readonly -tags webgpu ./...
@@ -102,6 +108,7 @@ tasks:
       - build:gogpu
       - build:gpuboxes
       - build:canvas
+      - build:globe
       - build:splats
       - build:shaders
       - build:video
@@ -303,6 +310,7 @@ tasks:
       - task: build
       - task: build-web
       - task: build-canvas-web
+      - task: build-globe-web
       - task: build-splats-web
       - task: build-shaders-web
       - task: build-video-web
@@ -310,13 +318,14 @@ tasks:
       - task: check-tinygo
 
   check-tinygo:
-    desc: Build examples/canvas and examples/splats for WebAssembly with TinyGo when tinygo is installed
+    desc: Build examples/canvas, examples/globe, and examples/splats for WebAssembly with TinyGo when tinygo is installed
     cmds:
       - |
         if command -v tinygo >/dev/null 2>&1; then
           mkdir -p bin/tinygo-ci
           trap 'rm -rf bin/tinygo-ci' EXIT
           (cd examples/canvas && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/canvas.wasm .)
+          (cd examples/globe && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/globe.wasm .)
           (cd examples/splats && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/splats.wasm .)
         fi
 
@@ -347,6 +356,11 @@ tasks:
     desc: "Build examples/splats as an iOS/iPadOS .app bundle: task build-splats-ios [-- iphonesimulator|iphoneos|device]"
     cmds:
       - sh host/ios/build.sh --pkg ./examples/splats {{.CLI_ARGS | default "iphonesimulator"}}
+
+  build-globe-ios:
+    desc: "Build examples/globe as an iOS/iPadOS .app bundle: task build-globe-ios [-- iphonesimulator|iphoneos|device]"
+    cmds:
+      - sh host/ios/build.sh --pkg ./examples/globe {{.CLI_ARGS | default "iphonesimulator"}}
 
   animation:
     desc: Play a generated glTF with joints, morphs, and transform tracks
@@ -450,6 +464,37 @@ tasks:
     internal: true
     cmds:
       - go -C examples/splats build -mod=readonly -o ../../bin/nt3d-splats .
+
+  build:globe:
+    internal: true
+    cmds:
+      - go -C examples/globe build -mod=readonly -o ../../bin/nt3d-globe .
+
+  globe:
+    desc: "Fall from orbit onto a local scene over a tiled WGS84 globe in a native window (examples/globe): task globe -- [-lat 40.757 -lon -73.986] [-surface file.pmtiles] [-lights file.pmtiles]"
+    deps: [build:globe]
+    cmds:
+      - bin/nt3d-globe {{.CLI_ARGS}}
+
+  build-globe-web:
+    desc: Build examples/globe for the browser into dist/globe, a page that streams PMTiles archives and reports what it measures
+    env:
+      GOOS: js
+      GOARCH: wasm
+      CGO_ENABLED: '0'
+    cmds:
+      - mkdir -p dist/globe
+      - go -C examples/globe build -mod=readonly -o ../../dist/globe/app.wasm .
+      - cp examples/globe/web/index.html examples/globe/web/globe.js examples/globe/web/manifest.webmanifest examples/globe/web/icon.png dist/globe/
+      - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/globe/wasm_exec.js
+
+  build-globe-tinygo:
+    desc: Build examples/globe for the browser with TinyGo and its Boehm collector into dist/globe-tiny (needs tinygo)
+    cmds:
+      - mkdir -p dist/globe-tiny
+      - cd examples/globe && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/globe-tiny/app.wasm .
+      - cp examples/globe/web/index.html examples/globe/web/globe.js examples/globe/web/manifest.webmanifest examples/globe/web/icon.png dist/globe-tiny/
+      - install -m 644 "$(tinygo env TINYGOROOT)/targets/wasm_exec.js" dist/globe-tiny/wasm_exec.js
 
   splats:
     desc: "Fly around a cloud of Gaussian splats in a native window and show what it costs (examples/splats): task splats -- [-n 500000] [-splat file] [-budget N]"

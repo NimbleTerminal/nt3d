@@ -29,6 +29,7 @@ jobs:
             nt3d/examples/gogpu/go.sum
             nt3d/examples/gpuboxes/go.sum
             nt3d/examples/canvas/go.sum
+            nt3d/examples/globe/go.sum
             nt3d/examples/splats/go.sum
             nt3d/examples/shaders/go.sum
             nt3d/examples/video/go.sum

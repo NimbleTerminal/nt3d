@@ -118,3 +118,11 @@ prelim, err := nt3dcam.NewPath(nt3dcam.PathConfig{
 })
 nearKeys, farKeys := nt3dcamscene.ScheduleENUClipPlanes(prelim, city)
 ```
+
+## Measuring on a device (`examples/globe`)
+
+`examples/globe` (`nimbleterminal.dev/nt3d/examples/globe`) runs a looping orbit-to-ground fall and ascent on `nt3d/host` in a native window (`task globe`), on iOS/iPadOS (`task build-globe-ios`), and in a browser canvas (`task build-globe-web`, or `task build-globe-tinygo` with TinyGo):
+
+- Drag looks around during the flight; pinch (or mouse wheel) scales flight speed; a two-finger tap resets look; a long press opens the page's settings panel.
+- `-lat` / `-lon` (`?lat=&lon=`) choose the focus point, and `-surface`, `-ortho`, and `-lights` (`?surface=URL&ortho=URL&lights=URL`) stream PMTiles v3 tile pyramids (with HTTP `Range` requests on remote URLs), falling back to small bundled Natural Earth public-domain overviews (`earth/SOURCE.md`) when run with no archives.
+- In a browser, `web/` displays frame rate, frame-time percentiles, tiles held, GPU tile memory (current, peak, and overview), pipeline count, and WebAssembly and Go heap memory over the canvas and posts JSON reports to `/report` (`task serve-tls CERT=… KEY=… DIR=dist/globe`).

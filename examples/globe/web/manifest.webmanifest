@@ -1,0 +1,14 @@
+{
+  "name": "nt3d globe",
+  "short_name": "globe",
+  "description": "Falls from high orbit onto a local ground scene over a tiled WGS84 globe and reports what it costs.",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#05070c",
+  "theme_color": "#05070c",
+  "icons": [
+    { "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

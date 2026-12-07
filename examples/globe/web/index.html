@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<!-- Added to a home screen, the page runs without the browser's toolbars. -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="nt3d globe">
+<meta name="theme-color" content="#05070c">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<title>nt3d globe</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05070c; overflow: hidden; overscroll-behavior: none; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  #readout {
+    position: fixed; z-index: 1; margin: 0; pointer-events: none;
+    left: calc(8px + env(safe-area-inset-left)); top: calc(8px + env(safe-area-inset-top));
+    max-width: calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    padding: 6px 8px; border-radius: 6px; background: rgba(0, 0, 0, .58); color: #e8e8e8;
+    font: 12px/1.35 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  #readout .bad { color: #ff8a80; }
+  /* Taps only: two quick taps on a button must not zoom the page. */
+  button { touch-action: manipulation; border: 0; border-radius: 8px; color: #fff; font: 600 14px system-ui, sans-serif; }
+  #send { position: fixed; z-index: 1; right: calc(8px + env(safe-area-inset-right)); bottom: calc(8px + env(safe-area-inset-bottom)); padding: 10px 14px; background: #2f6fed; }
+  #panel {
+    position: fixed; z-index: 2; left: 50%; bottom: calc(60px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    width: min(340px, calc(100vw - 24px)); box-sizing: border-box; padding: 12px; border-radius: 12px;
+    background: rgba(16, 18, 24, .92); color: #e8e8e8; font: 13px system-ui, sans-serif; touch-action: manipulation;
+  }
+  #panel[hidden] { display: none; }
+  #panel h2 { margin: 10px 0 6px; font: 600 12px system-ui, sans-serif; color: #9aa3b5; }
+  #panel h2:first-child { margin-top: 0; }
+  #panel .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  #panel button { flex: 1 0 auto; min-width: 52px; padding: 10px 8px; background: #2a2f3d; }
+  #panel button.on { background: #2f6fed; }
+  #panel #close { margin-top: 12px; width: 100%; background: #3d4354; }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<pre id="readout" role="status" aria-live="polite">Loading…</pre>
+<button id="send" type="button">Send results</button>
+<div id="panel" role="dialog" aria-label="Settings" hidden>
+  <h2>Render scale</h2>
+  <div class="row" data-key="scale">
+    <button type="button" data-value="1">1</button>
+    <button type="button" data-value="0.75">0.75</button>
+    <button type="button" data-value="0.5">0.5</button>
+  </div>
+  <h2>Flight speed</h2>
+  <div class="row" data-key="speed">
+    <button type="button" data-value="0.5">0.5×</button>
+    <button type="button" data-value="1">1×</button>
+    <button type="button" data-value="2">2×</button>
+    <button type="button" data-value="4">4×</button>
+  </div>
+  <h2>Shading &amp; city lights</h2>
+  <div class="row" data-key="shading">
+    <button type="button" data-value="1">Lit + lights</button>
+    <button type="button" data-value="0">Unlit</button>
+  </div>
+  <h2>Flight</h2>
+  <div class="row" data-key="pause">
+    <button type="button" data-value="0">Fly</button>
+    <button type="button" data-value="1">Pause</button>
+    <button type="button" id="resetLook">Reset look</button>
+  </div>
+  <button id="close" type="button">Close</button>
+</div>
+<script src="wasm_exec.js"></script>
+<script src="globe.js"></script>
+</body>
+</html>
