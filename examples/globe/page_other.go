@@ -31,6 +31,7 @@ func readParams() params {
 	p := params{
 		lat:        defaultFocusLat,
 		lon:        defaultFocusLon,
+		feather:    0.45,
 		maxDecodes: 2,
 		tileMB:     32,
 	}
@@ -42,6 +43,7 @@ func readParams() params {
 	flag.StringVar(&p.overview, "overview", "", "custom equirectangular whole-Earth surface overview image")
 	flag.StringVar(&p.lightsOverview, "lights-overview", "", "custom equirectangular whole-Earth night-lights overview image")
 	flag.Float64Var(&p.scale, "scale", 0, "render scale in (0, 1] (0 = 1)")
+	flag.Float64Var(&p.feather, "feather", 0.45, "outer-edge feather width in [0, 1] for sparse focus tiles (0 = sharp)")
 	flag.IntVar(&p.maxDecodes, "decodes", 2, "maximum tiles decoded and uploaded per frame")
 	flag.IntVar(&p.tileMB, "tile-mb", 32, "GPU tile cache cap in MiB")
 	flag.BoolVar(&p.unlit, "unlit", false, "disable day/night shading and city lights")

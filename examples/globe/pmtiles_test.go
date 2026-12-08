@@ -8,6 +8,9 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"testing"
 
 	nt3dglobe "nimbleterminal.dev/nt3d/globe"
@@ -78,6 +81,95 @@ func TestPMTilesArchiveAndMultiArchiveSource(t *testing.T) {
 	}
 	if _, err := src.Tile(ctx, nt3dglobe.SurfaceLayer, 5, 3, 4); !errors.Is(err, nt3dglobe.ErrNoTile) {
 		t.Fatalf("missing tile err = %v, want ErrNoTile", err)
+	}
+}
+
+// Ortho archives whose WMS/WMTS server filled out-of-coverage areas with opaque
+// flat white/light-gray JPEG macroblocks drop 100%-blank tiles to ErrNoTile
+// (falling back to the base archive) and mask border-connected blank sheets to
+// transparent alpha while leaving textured urban roofs opaque.
+func TestOrthoWhiteNodataTilesDropBlankAndMaskBorderFill(t *testing.T) {
+	encodeJPEG := func(img image.Image) []byte {
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 92}); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	// 1. All-white 64x64 JPEG tile -> treated as ErrNoTile so base archive shows.
+	allWhite := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	for y := range 64 {
+		for x := range 64 {
+			allWhite.SetRGBA(x, y, color.RGBA{R: 255, G: 255, B: 255, A: 255})
+		}
+	}
+
+	// 2. Partial border-white 64x64 JPEG tile: left half flat white nodata,
+	// right half textured urban/water with a small 6x6 bright interior roof.
+	partial := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	for y := range 64 {
+		for x := range 64 {
+			if x < 32 {
+				partial.SetRGBA(x, y, color.RGBA{R: 255, G: 255, B: 255, A: 255})
+			} else if x >= 44 && x < 50 && y >= 28 && y < 34 {
+				// Small bright interior roof surrounded by dark streets.
+				partial.SetRGBA(x, y, color.RGBA{R: 248, G: 248, B: 246, A: 255})
+			} else {
+				v := uint8(55 + ((x*7 + y*13) % 45))
+				partial.SetRGBA(x, y, color.RGBA{R: v, G: v + 12, B: v + 20, A: 255})
+			}
+		}
+	}
+
+	baseBytes := buildTestPMTilesV3(t, false, false, map[[3]int][]byte{
+		{9, 149, 192}: []byte("base-fallback-z9"),
+	})
+	orthoBytes := buildTestPMTilesV3(t, false, false, map[[3]int][]byte{
+		{9, 149, 192}: encodeJPEG(allWhite),
+		{9, 150, 192}: encodeJPEG(partial),
+	})
+
+	baseArc, err := openPMTilesReaderAt(bytes.NewReader(baseBytes), int64(len(baseBytes)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orthoArc, err := openPMTilesReaderAt(bytes.NewReader(orthoBytes), int64(len(orthoBytes)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	src := &multiArchiveSource{
+		ortho:   []*pmtilesArchive{orthoArc},
+		surface: []*pmtilesArchive{baseArc},
+	}
+	defer src.Close()
+
+	ctx := context.Background()
+	// All-white ortho tile (9, 149, 192) must drop through to baseArc!
+	gotBlank, err := src.Tile(ctx, nt3dglobe.SurfaceLayer, 9, 149, 192)
+	if err != nil || string(gotBlank) != "base-fallback-z9" {
+		t.Fatalf("all-white ortho tile = %q, %v; want base-fallback-z9", gotBlank, err)
+	}
+
+	// Partial border-white ortho tile (9, 150, 192) must return a masked image
+	// with alpha == 0 on the white left border and alpha == 255 on the interior
+	// urban half (including the small bright roof at (46, 30)).
+	gotPartial, err := src.Tile(ctx, nt3dglobe.SurfaceLayer, 9, 150, 192)
+	if err != nil {
+		t.Fatalf("partial ortho tile err: %v", err)
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(gotPartial))
+	if err != nil {
+		t.Fatalf("decode masked partial tile: %v", err)
+	}
+	leftPx := color.NRGBAModel.Convert(decoded.At(6, 32)).(color.NRGBA)
+	if leftPx.A != 0 {
+		t.Fatalf("white border pixel alpha = %d, want 0", leftPx.A)
+	}
+	roofPx := color.NRGBAModel.Convert(decoded.At(46, 30)).(color.NRGBA)
+	if roofPx.A != 255 {
+		t.Fatalf("interior bright roof pixel alpha = %d, want 255", roofPx.A)
 	}
 }
 

@@ -72,6 +72,10 @@ func readParams() params {
 	if tileMB <= 0 {
 		tileMB = 32
 	}
+	feather := 0.45
+	if q.Call("has", "feather").Bool() {
+		feather = max(0.0, min(1.0, signedNumber("feather", 0.45)))
+	}
 
 	return params{
 		lat:            signedNumber("lat", defaultFocusLat),
@@ -82,6 +86,7 @@ func readParams() params {
 		overview:       text("overview"),
 		lightsOverview: firstText("lights_overview", "lights-overview"),
 		scale:          min(posNumber("scale"), 1),
+		feather:        feather,
 		maxDecodes:     decodes,
 		tileMB:         tileMB,
 		unlit:          q.Call("has", "unlit").Bool(),

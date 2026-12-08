@@ -40,7 +40,9 @@ var ErrNoTile = errors.New("nt3dglobe: tile not found")
 type Layer uint8
 
 const (
-	// SurfaceLayer is the opaque base surface color layer.
+	// SurfaceLayer is the base surface color layer. Opaque tiles draw directly;
+	// transparent or semi-transparent pixels (alpha < 255) composite over the
+	// finest available coarser SurfaceLayer ancestor or Overview.
 	SurfaceLayer Layer = iota
 	// LightsLayer is the optional night-side city lights layer (straight alpha
 	// RGBA; transparent where there are no lights).
@@ -224,14 +226,14 @@ func (m overviewMapping) mapU(uEq float64) float32 {
 	return m.uOffset + float32(uEq)*m.uScale
 }
 
-func prepareOverviewTexture(src image.Image) (*nt3d.Texture, overviewMapping, error) {
+func prepareOverviewTexture(src image.Image) (*nt3d.Texture, overviewMapping, *image.NRGBA, error) {
 	if src == nil {
-		return nil, overviewMapping{}, errors.New("nt3dglobe: nil overview image")
+		return nil, overviewMapping{}, nil, errors.New("nt3dglobe: nil overview image")
 	}
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w < 2 || h < 1 || w > nt3d.MaxTextureSide || h > nt3d.MaxTextureSide {
-		return nil, overviewMapping{}, fmt.Errorf("nt3dglobe: overview dimensions %dx%d outside 2..%d", w, h, nt3d.MaxTextureSide)
+		return nil, overviewMapping{}, nil, fmt.Errorf("nt3dglobe: overview dimensions %dx%d outside 2..%d", w, h, nt3d.MaxTextureSide)
 	}
 	srcNRGBA := image.NewNRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(srcNRGBA, srcNRGBA.Bounds(), src, b.Min, draw.Src)
@@ -248,19 +250,19 @@ func prepareOverviewTexture(src image.Image) (*nt3d.Texture, overviewMapping, er
 		}
 		tex, err := nt3d.NewTextureWithOptions(padded, nt3d.TextureOptions{GPUMipmaps: true})
 		if err != nil {
-			return nil, overviewMapping{}, err
+			return nil, overviewMapping{}, nil, err
 		}
 		return tex, overviewMapping{
 			uOffset: float32(1.0 / float64(w+2)),
 			uScale:  float32(float64(w) / float64(w+2)),
-		}, nil
+		}, srcNRGBA, nil
 	}
 
 	tex, err := nt3d.NewTextureWithOptions(srcNRGBA, nt3d.TextureOptions{GPUMipmaps: true})
 	if err != nil {
-		return nil, overviewMapping{}, err
+		return nil, overviewMapping{}, nil, err
 	}
-	return tex, overviewMapping{uOffset: 0, uScale: 1}, nil
+	return tex, overviewMapping{uOffset: 0, uScale: 1}, srcNRGBA, nil
 }
 
 // estimateTextureGPUBytes estimates RGBA8 GPU memory including a full mipmap chain (~4/3x).

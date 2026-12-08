@@ -88,6 +88,12 @@ type Options struct {
 	// MaxScreenSpaceError is the target maximum texels-per-screen-pixel ratio
 	// before subdividing a tile (default 1.5 when zero).
 	MaxScreenSpaceError float64
+	// EdgeFeather optionally feathers the outer edges and corners of sparse
+	// SurfaceLayer tiles into their coarser fallback (ancestor tile or Overview)
+	// across EdgeFeather (in [0, 1], as a fraction of a tile's side) wherever a
+	// same-zoom neighbor returns ErrNoTile. Zero performs no synthetic edge
+	// feathering (transparent tile alpha < 255 still composites regardless).
+	EdgeFeather float64
 
 	// Sun is the point on Earth where the sun is directly overhead (latitude
 	// and longitude in degrees). Ignored when Unlit is true.
@@ -212,6 +218,9 @@ func New(scene *nt3d.Scene, opts Options) (*Globe, error) {
 	if opts.MaxScreenSpaceError < 0 || math.IsNaN(opts.MaxScreenSpaceError) || math.IsInf(opts.MaxScreenSpaceError, 0) {
 		return nil, errors.New("nt3dglobe: invalid MaxScreenSpaceError")
 	}
+	if opts.EdgeFeather < 0 || opts.EdgeFeather > 1 || math.IsNaN(opts.EdgeFeather) || math.IsInf(opts.EdgeFeather, 0) {
+		return nil, errors.New("nt3dglobe: EdgeFeather must be within [0, 1]")
+	}
 	atmo, err := opts.Atmosphere.normalized()
 	if err != nil {
 		return nil, err
@@ -226,7 +235,7 @@ func New(scene *nt3d.Scene, opts Options) (*Globe, error) {
 		return nil, err
 	}
 
-	ovTex, ovMap, err := prepareOverviewTexture(opts.Overview)
+	ovTex, ovMap, ovCPU, err := prepareOverviewTexture(opts.Overview)
 	if err != nil {
 		_ = scene.Remove(rootID)
 		return nil, err
@@ -236,7 +245,7 @@ func New(scene *nt3d.Scene, opts Options) (*Globe, error) {
 	var lightsOvTex *nt3d.Texture
 	var lightsOvMap overviewMapping
 	if opts.LightsOverview != nil {
-		lightsOvTex, lightsOvMap, err = prepareOverviewTexture(opts.LightsOverview)
+		lightsOvTex, lightsOvMap, _, err = prepareOverviewTexture(opts.LightsOverview)
 		if err != nil {
 			_ = scene.Remove(rootID)
 			return nil, err
@@ -282,7 +291,7 @@ func New(scene *nt3d.Scene, opts Options) (*Globe, error) {
 	}
 
 	hasLights := lightsOvTex != nil || opts.Source != nil
-	cache := newTileCache(opts.Source, maxZoom, opts.MaxDecodesPerFrame, opts.MaxTileBytes, opts.Workers, hasLights)
+	cache := newTileCache(opts.Source, maxZoom, opts.MaxDecodesPerFrame, opts.MaxTileBytes, opts.Workers, hasLights, ovCPU, opts.EdgeFeather)
 
 	g := &Globe{
 		scene:       scene,

@@ -5,8 +5,11 @@
 package nt3dglobe
 
 import (
+	"bytes"
 	"context"
+	"image"
 	"image/color"
+	"image/png"
 	"testing"
 
 	"github.com/gogpu/gputypes"
@@ -113,6 +116,84 @@ func TestGPUGlobeMatchesSoftwareAndReference(t *testing.T) {
 		swMid := renderSoftwareImage(t, fMid)
 		if diffPx, _ := compareImages(swMid, gpuMid, 12); float64(diffPx) > 0.02*float64(120*80) {
 			t.Fatalf("mid-fade GPU vs Software differed on %d pixels", diffPx)
+		}
+		return nil
+	})
+}
+
+// Hardware WebGPU rendering of transparent SurfaceLayer tiles and EdgeFeather
+// matches software rendering.
+func TestGPUTransparentAndFeatheredSurfaceMatchesSoftware(t *testing.T) {
+	withGPUDevice(t, func(dev *wgpu.Device) error {
+		sess, err := nt3d.NewGPUSession(dev)
+		if err != nil {
+			return err
+		}
+		defer sess.Close()
+
+		focus := nt3dgeo.Geodetic{Lat: 0, Lon: 0}
+		enu := nt3dgeo.ENU{Origin: focus}
+
+		halfImg := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+		for y := range 64 {
+			for x := range 64 {
+				if x < 36 {
+					halfImg.SetNRGBA(x, y, color.NRGBA{R: 230, G: 185, B: 60, A: 255})
+				} else {
+					halfImg.SetNRGBA(x, y, color.NRGBA{R: 255, G: 255, B: 255, A: 0})
+				}
+			}
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, halfImg); err != nil {
+			return err
+		}
+		tileBytes := buf.Bytes()
+
+		src := SourceFunc(func(_ context.Context, layer Layer, z, x, y int) ([]byte, error) {
+			if layer == SurfaceLayer && z == 4 && (x == 7 || x == 8) && (y == 7 || y == 8) {
+				return tileBytes, nil
+			}
+			return nil, ErrNoTile
+		})
+
+		sc := nt3d.NewScene()
+		sc.SetLook(nt3d.Look{Background: color.RGBA{R: 5, G: 7, B: 12, A: 255}})
+		g, err := New(sc, Options{
+			Frame:              enu,
+			Overview:           solidImage(64, 32, color.NRGBA{R: 25, G: 70, B: 170, A: 255}),
+			Source:             src,
+			MaxZoom:            4,
+			EdgeFeather:        0.45,
+			Unlit:              true,
+			Atmosphere:         AtmosphereOptions{Off: true},
+			MaxDecodesPerFrame: 32,
+		})
+		if err != nil {
+			return err
+		}
+		defer g.Close()
+
+		cam := lookDownCamera(nt3dmath.Vec3d{Z: 4_200_000}, 200_000, 15_000_000)
+		if err := g.Warm(sess, cam, gputypes.TextureFormatRGBA8Unorm); err != nil {
+			return err
+		}
+		for range 6 {
+			if err := g.Update(cam, 160, 120); err != nil {
+				return err
+			}
+		}
+		f, err := sc.Frame(cam, 160, 120)
+		if err != nil {
+			return err
+		}
+		gpuImg, err := sess.RenderToImage(f)
+		if err != nil {
+			return err
+		}
+		swImg := renderSoftwareImage(t, f)
+		if diffPx, _ := compareImages(swImg, gpuImg, 12); float64(diffPx) > 0.015*float64(160*120) {
+			t.Fatalf("feathered+transparent GPU vs Software differed on %d pixels", diffPx)
 		}
 		return nil
 	})

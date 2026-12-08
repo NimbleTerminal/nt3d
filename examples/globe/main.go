@@ -62,6 +62,7 @@ type params struct {
 	overview       string        // Optional custom equirectangular surface overview image.
 	lightsOverview string        // Optional custom equirectangular lights overview image.
 	scale          float64       // Render scale (0 means 1).
+	feather        float64       // Sparse tile outer-edge feather fraction in [0, 1].
 	maxDecodes     int           // Tile decode + upload cap per frame (0 means 2).
 	tileMB         int           // GPU tile cache cap in MiB (0 means 32).
 	unlit          bool          // Disable day/night shading and city lights.
@@ -287,6 +288,7 @@ func (a *app) load() error {
 		LightsOverview:     lightsImg,
 		Source:             globeSrc,
 		MaxZoom:            maxZoom,
+		EdgeFeather:        a.p.feather,
 		MaxDecodesPerFrame: a.p.maxDecodes,
 		MaxTileBytes:       int64(a.p.tileMB) << 20,
 		Workers:            workers,
@@ -351,8 +353,7 @@ func (a *app) openSources() (*multiArchiveSource, string, error) {
 		return nil, "", err
 	}
 
-	allSurface := append(orthoArcs, surfArcs...)
-	if len(allSurface) == 0 && len(lightArcs) == 0 {
+	if len(orthoArcs) == 0 && len(surfArcs) == 0 && len(lightArcs) == 0 {
 		return nil, "bundled overview (no tile archive)", nil
 	}
 	var labels []string
@@ -362,7 +363,8 @@ func (a *app) openSources() (*multiArchiveSource, string, error) {
 		labels = append(labels, "lights:"+ln)
 	}
 	return &multiArchiveSource{
-		surface: allSurface,
+		ortho:   orthoArcs,
+		surface: surfArcs,
 		lights:  lightArcs,
 		remote:  orthoRem || surfRem || lightRem,
 	}, strings.Join(labels, " + "), nil
