@@ -95,8 +95,9 @@ type Material struct {
 	// BaseColor multiplies the surface's base sRGB color, and on an
 	// AlphaTransparent material scales opacity by BaseColor.A / 255. The
 	// zero value leaves vertex and texture colors unchanged, so opaque black
-	// is color.RGBA{A: 255}. It is passed per instance, so Scene.ApplyMaterial
-	// preserves uploaded GPU mesh buffers and SharedGeometry instancing.
+	// is color.RGBA{A: 255}. It is passed per instance, so Scene.SetNodeBaseColor,
+	// Scene.ApplyBaseColor, and Scene.ApplyMaterial preserve uploaded GPU mesh
+	// buffers and SharedGeometry instancing.
 	BaseColor color.RGBA
 
 	// Alpha is what the surface does with alpha: AlphaOpaque (the zero

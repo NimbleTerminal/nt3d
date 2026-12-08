@@ -82,6 +82,8 @@ func (s *Scene) SetLOD(id NodeID, levels []LODLevel) error {
 		if err != nil {
 			return err
 		}
+		g.matPrivate = g.Material != nil
+		g.matSnapEpoch = s.snapshotEpoch
 		if lvl.Outline != (OutlineStyle{}) {
 			g.Outline = lvl.Outline
 		}

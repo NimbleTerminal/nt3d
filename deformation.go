@@ -136,7 +136,11 @@ func (s *Scene) SetDeformation(id NodeID, d Deformation) error {
 	} else if len(d.Influences) > 0 {
 		return fmt.Errorf("nt3d: influences require a skeleton")
 	}
-	base := sceneGeometry{Geometry: n.geometry.Geometry.Clone()}
+	base := sceneGeometry{
+		Geometry:     n.geometry.Geometry.Clone(),
+		matSnapEpoch: s.snapshotEpoch,
+	}
+	base.matPrivate = base.Material != nil
 	old := n.deformation
 	oldGeom := n.geometry
 	if old == nil {
@@ -309,7 +313,12 @@ func (s *Scene) UpdateDeformations() error {
 			d.weights = []float32{}
 		}
 		d.palette = palette
-		stored := sceneGeometry{Geometry: posed.Geometry, geometryState: d.base.geometryState}
+		stored := sceneGeometry{
+			Geometry:      posed.Geometry,
+			geometryState: d.base.geometryState,
+			matPrivate:    d.base.matPrivate,
+			matSnapEpoch:  d.base.matSnapEpoch,
+		}
 		if len(palette) > 0 {
 			stored.posed = &posedGeometry{sourceRevision: d.sourceRevision, source: source.Geometry, influences: def.Influences, palette: palette, identity: d.revision, revision: s.revision}
 		}

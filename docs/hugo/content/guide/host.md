@@ -123,10 +123,10 @@ Built for `GOOS=ios GOARCH=arm64` with `CGO_ENABLED=1`, the host drives a full-s
 
 ## In a window
 
-Natively the host runs on the GoGPU window library, for development. A render scale or a pixel budget works as in a page: the app draws into a smaller texture of the host's, and the host scales it up to the window. Two things differ, neither of them in the app's code:
+Natively the host runs on the GoGPU window library, for development. A render scale or a pixel budget works as in a page: the app draws into a smaller texture of the host's, and the host scales it up to the window. Minimizing, hiding, or completely covering the window with other windows on macOS and Windows cancels active gestures, stops frames, and delivers `Hidden`, then `Shown` (with a zero `Step`) when the window is revealed again; on Linux, Wayland compositors do not expose window occlusion to clients, so `Hidden` and `Shown` reflect explicit hiding or a zero-area surface only. Two other things differ, neither of them in the app's code:
 
 - The device is the window library's, with the default limits.
-- The library submits a frame after its draw returns without saying so, so `Submitted` is called as the next frame begins.
+- The library submits a frame after its draw returns without saying so, so `Submitted` is called as the next frame begins (or before `Hidden` arrives).
 
 ## Size
 

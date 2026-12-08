@@ -804,3 +804,39 @@ func ExampleSharedGeometry_SetKeepCPU() {
 	fmt.Println("keep CPU:", shared.KeepCPU(), "has CPU:", shared.HasCPU(), "clone keep CPU:", shared.Geometry().KeepCPU)
 	// Output: keep CPU: true has CPU: true clone keep CPU: true
 }
+
+// SetNodeBaseColor tints or fades a node per instance without cloning its
+// geometry or breaking SharedGeometry instancing. On an AlphaTransparent
+// material, color.RGBA{R: 255, G: 255, B: 255, A: alpha} scales opacity down to
+// A == 0, while the zero color.RGBA{} leaves the surface's colors unchanged.
+func ExampleScene_SetNodeBaseColor() {
+	cardMesh, _ := nt3d.BuildCuboid(nt3d.Cuboid{
+		Size:  nt3dmath.Vec3{X: 2, Y: 0.2, Z: 2},
+		Color: color.RGBA{R: 255, G: 255, B: 255, A: 255},
+		Material: &nt3d.Material{
+			Shading: nt3d.ShadeUnlit,
+			Alpha:   nt3d.AlphaTransparent,
+		},
+	})
+	shared, _ := nt3d.NewSharedGeometry(cardMesh)
+	scene := nt3d.NewScene()
+	scene.SetLook(nt3d.Look{Background: color.RGBA{R: 0, G: 0, B: 0, A: 255}})
+	card, _ := scene.SetShared("card", shared)
+
+	cam := nt3d.DefaultCamera()
+	cam.Azimuth = 90
+	cam.Elevation = 0
+	renderer := nt3d.NewSoftwareRenderer()
+	defer renderer.Close()
+
+	_ = scene.SetNodeBaseColor(card, color.RGBA{R: 255, G: 255, B: 255, A: 0})
+	fadedOut, _ := scene.StillFrame(cam, 16, 16)
+	img0, _ := renderer.Render(fadedOut)
+
+	_ = scene.SetNodeBaseColor(card, color.RGBA{})
+	full, _ := scene.StillFrame(cam, 16, 16)
+	img1, _ := renderer.Render(full)
+
+	fmt.Println("faded:", rgba(img0, 8, 8), "shown:", rgba(img1, 8, 8))
+	// Output: faded: {0 0 0 255} shown: {255 255 255 255}
+}

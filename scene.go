@@ -84,6 +84,7 @@ type Scene struct {
 	order                                    []NodeID
 	sceneID                                  uint64
 	revision, textureRevision, stateRevision uint64
+	snapshotEpoch                            uint64
 	liveSet                                  *sceneLiveSet
 	nextCreationSeq                          uint64
 	lodBiasEpoch                             uint64
@@ -537,6 +538,8 @@ func (s *Scene) SetNodeGeometry(id NodeID, g Geometry) error {
 	if err != nil {
 		return err
 	}
+	stored.matPrivate = stored.Material != nil
+	stored.matSnapEpoch = s.snapshotEpoch
 	wasNil := n.geometry == nil
 	unregisterNodeGeometries(n)
 	if n.deformation != nil {
@@ -712,6 +715,39 @@ func (s *Scene) SetNodeTexture(id NodeID, t *Texture) error {
 	n.geometry = g
 	s.changed(false, true)
 	return nil
+}
+
+// editNodeGeometryMaterial returns a node-owned *sceneGeometry with a
+// node-private *Material ready for in-place mutation of per-instance fields
+// such as UV and BaseColor. Once detached from SharedGeometry and any earlier
+// detached Frame snapshot, subsequent calls return old with zero allocations.
+func (s *Scene) editNodeGeometryMaterial(old *sceneGeometry, deform *deformationState) *sceneGeometry {
+	g := old
+	if g.cpuShared {
+		g = cloneSceneGeometry(old)
+	}
+	if !g.matPrivate || g.Material == nil || g.matSnapEpoch != s.snapshotEpoch {
+		if g.Material = cloneMaterial(g.Material); g.Material == nil {
+			g.Material = &Material{}
+		}
+		g.matPrivate = true
+		g.matSnapEpoch = s.snapshotEpoch
+		if g.posed != nil {
+			p := *g.posed
+			p.source.Material = g.Material
+			g.posed = &p
+		}
+		if deform != nil {
+			deform.base.Material = g.Material
+			deform.base.matPrivate = true
+			deform.base.matSnapEpoch = s.snapshotEpoch
+		}
+	} else if deform != nil && deform.base.Material != g.Material {
+		deform.base.Material = g.Material
+		deform.base.matPrivate = true
+		deform.base.matSnapEpoch = s.snapshotEpoch
+	}
+	return g
 }
 
 // Remove deletes a subtree. Root cannot be removed.

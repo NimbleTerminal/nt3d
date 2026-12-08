@@ -20,9 +20,11 @@ type platform struct {
 	started        time.Time
 	mouseX, mouseY float64 // Where the cursor last was, in points: a wheel step says nothing of it.
 	setUp          bool
+	hiddenBefore   bool
 	unreported     bool   // A frame was drawn whose submit the app has not been told of.
 	frameArg       Frame  // The Frame handed to the app, reused.
 	scaler         scaler // The target of a frame drawn with fewer pixels than the surface has.
+	vis            windowVisibility
 }
 
 // Run runs app in a native window, on the GoGPU window library: the same
@@ -38,12 +40,17 @@ type platform struct {
 // host's, which the host scales up to the surface, filtered, in the same
 // frame.
 //
-// Three things differ from a page or iOS. The device is the window library's,
-// with WebGPU's default limits. The library submits a frame after its draw
-// returns without saying so, so App.Submitted is called as the next frame
-// begins. And the swapchain view is acquired before App.Frame runs, so
-// Frame.SkipPresent skips submitting the host's scaler pass while the window
-// library still presents the acquired surface.
+// Hidden and Shown fire when the window is minimized, hidden, or completely
+// covered by other windows on macOS and Windows; on Linux, Wayland compositors
+// do not expose window occlusion to clients, so Hidden and Shown reflect
+// explicit hiding or a zero-area surface only.
+//
+// Three other things differ from a page or iOS. The device is the window
+// library's, with WebGPU's default limits. The library submits a frame after
+// its draw returns without saying so, so App.Submitted is called as the next
+// frame begins (or before Hidden arrives). And the swapchain view is acquired
+// before App.Frame runs, so Frame.SkipPresent skips submitting the host's
+// scaler pass while the window library still presents the acquired surface.
 func Run(app App, opt Options) error {
 	h := newHost(app, opt)
 	h.started = time.Now()
@@ -63,7 +70,7 @@ func Run(app App, opt Options) error {
 		return func(b gpucontext.MouseButton, x, y float64) {
 			h.mouseX, h.mouseY = x, y
 			if b == gpucontext.MouseButtonLeft { // The primary button makes the gestures.
-				h.pointer(nt3dgesture.Pointer{Kind: nt3dgesture.Mouse, Phase: phase, X: x, Y: y, Time: now()})
+				h.windowPointer(nt3dgesture.Pointer{Kind: nt3dgesture.Mouse, Phase: phase, X: x, Y: y, Time: now()})
 			}
 		}
 	}
@@ -71,23 +78,31 @@ func Run(app App, opt Options) error {
 	events.OnMouseRelease(button(nt3dgesture.Up))
 	events.OnMouseMove(func(x, y float64) {
 		h.mouseX, h.mouseY = x, y
-		h.pointer(nt3dgesture.Pointer{Kind: nt3dgesture.Mouse, Phase: nt3dgesture.Move, X: x, Y: y, Time: now()})
+		h.windowPointer(nt3dgesture.Pointer{Kind: nt3dgesture.Mouse, Phase: nt3dgesture.Move, X: x, Y: y, Time: now()})
 	})
 	events.OnScroll(func(_, dy float64) {
 		// A notch away from the user is a step toward the screen.
-		h.wheel(h.mouseX, h.mouseY, -dy*h.recognizer.Config().WheelStep, now())
+		h.windowWheel(h.mouseX, h.mouseY, -dy*h.recognizer.Config().WheelStep, now())
 	})
-	events.OnKeyPress(func(k gpucontext.Key, mods gpucontext.Modifiers) { h.key(windowKey(k, mods, true)) })
-	events.OnKeyRelease(func(k gpucontext.Key, mods gpucontext.Modifiers) { h.key(windowKey(k, mods, false)) })
+	events.OnKeyPress(func(k gpucontext.Key, mods gpucontext.Modifiers) { h.windowKey(windowKey(k, mods, true)) })
+	events.OnKeyRelease(func(k gpucontext.Key, mods gpucontext.Modifiers) { h.windowKey(windowKey(k, mods, false)) })
 	h.window.OnFocus(func(focused bool) {
-		if focused {
-			h.activated()
-		} else {
-			h.deactivated(now())
+		h.windowFocus(focused, h.pollWindowHidden, now())
+	})
+	h.window.OnSuspended(func() { h.setWindowHidden(true, now()) })
+	h.window.OnResumed(func() { h.setWindowHidden(false, now()) })
+	h.window.OnUpdate(func(float64) {
+		if h.done {
+			h.window.Quit()
+			return
+		}
+		h.setWindowHidden(h.pollWindowHidden(), now())
+		if h.hiddenBefore && !h.done {
+			// While hidden, draw skips acquiring a swapchain texture, so VSync
+			// does not pace the main loop; yield one 60 Hz tick between polls.
+			time.Sleep(16 * time.Millisecond)
 		}
 	})
-	h.window.OnSuspended(func() { h.hidden(now()) })
-	h.window.OnResumed(h.shown)
 	h.window.OnDeviceLost(func(err error) { h.lost(err.Error()) })
 	h.window.OnDraw(h.draw)
 
@@ -98,6 +113,89 @@ func Run(app App, opt Options) error {
 		return h.err
 	}
 	return err
+}
+
+func windowSurfaceHidden(winVisible, sized bool, physW, physH int, osHidden bool) bool {
+	return !winVisible || osHidden || (sized && (physW <= 0 || physH <= 0))
+}
+
+func (h *Host) pollWindowHidden() bool {
+	if h.window == nil {
+		return false
+	}
+	winVisible := true
+	var physW, physH int
+	if pw := h.window.PrimaryWindow(); pw != nil {
+		winVisible = pw.Visible()
+		physW, physH = pw.PhysicalSize()
+	}
+	return windowSurfaceHidden(winVisible, h.sized, physW, physH, h.vis.hidden(h.sized))
+}
+
+func (h *Host) flushWindowSubmitted() {
+	if !h.unreported {
+		return
+	}
+	h.unreported = false
+	h.markTimersSubmitted()
+	if h.app.Submitted != nil {
+		h.app.Submitted()
+	}
+}
+
+func (h *Host) setWindowHidden(hidden bool, now time.Duration) {
+	if !h.setUp || h.done {
+		return
+	}
+	if hidden {
+		if !h.hiddenBefore {
+			h.flushWindowSubmitted()
+			h.hiddenBefore = true
+			h.hidden(now)
+		}
+		return
+	}
+	if h.hiddenBefore {
+		h.hiddenBefore = false
+		h.shown()
+	}
+}
+
+func (h *Host) windowCanDraw() bool {
+	return h.setUp && !h.done && !h.hiddenBefore
+}
+
+func (h *Host) windowPointer(p nt3dgesture.Pointer) {
+	if !h.hiddenBefore {
+		h.pointer(p)
+	}
+}
+
+func (h *Host) windowWheel(x, y, delta float64, t time.Duration) {
+	if !h.hiddenBefore {
+		h.wheel(x, y, delta, t)
+	}
+}
+
+func (h *Host) windowKey(k Key) {
+	if !h.hiddenBefore {
+		h.key(k)
+	}
+}
+
+func (h *Host) windowFocus(focused bool, pollHidden func() bool, now time.Duration) {
+	if focused {
+		if h.hiddenBefore && pollHidden != nil {
+			h.setWindowHidden(pollHidden(), now)
+		}
+		if !h.hiddenBefore {
+			h.activated()
+		}
+		return
+	}
+	if !h.hiddenBefore {
+		h.deactivated(now)
+	}
 }
 
 // draw draws one frame of the window.
@@ -123,12 +221,14 @@ func (h *Host) draw(dc *gogpu.Context) {
 			}
 		}
 	}
-	if h.unreported {
-		h.unreported = false
-		h.markTimersSubmitted()
-		if h.app.Submitted != nil {
-			h.app.Submitted()
+	h.flushWindowSubmitted()
+	now := time.Since(h.started)
+	h.setWindowHidden(h.pollWindowHidden(), now)
+	if !h.windowCanDraw() {
+		if h.done {
+			h.window.Quit()
 		}
+		return
 	}
 	w, height := dc.SurfaceSize()
 	encoder := dc.CommandEncoder()
@@ -139,7 +239,6 @@ func (h *Host) draw(dc *gogpu.Context) {
 	if !(scale > 0) {
 		scale = 1
 	}
-	now := time.Since(h.started)
 	fail := func(err error) {
 		h.Fail(err)
 		h.window.Quit()

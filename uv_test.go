@@ -289,3 +289,158 @@ func TestSoftwareUVTransformShadingShadowsCreasesAndPicking(t *testing.T) {
 		t.Fatalf("OffsetU=0.5 pick mismatch: left=%+v right=%+v", hitL1, hitR1)
 	}
 }
+
+// Steady-state SetNodeUV and ApplyUV allocate nothing per call across private,
+// SharedGeometry, LOD, and deformed mesh nodes (including in a FrameInto loop),
+// while preserving detached Frame and StillFrame snapshots across concurrent
+// software rendering.
+func TestSetNodeUVAndApplyUVAllocateNothingAndPreserveSnapshots(t *testing.T) {
+	tex := makeFourBandStripTexture(t)
+	panel := Geometry{
+		Vertices: []Vertex{
+			{Position: nt3dmath.Vec3{X: -0.8, Z: 0.8}, Normal: nt3dmath.Vec3{Y: -1}, Color: white},
+			{Position: nt3dmath.Vec3{X: 0.8, Z: 0.8}, Normal: nt3dmath.Vec3{Y: -1}, Color: white},
+			{Position: nt3dmath.Vec3{X: 0.8, Z: -0.8}, Normal: nt3dmath.Vec3{Y: -1}, Color: white},
+			{Position: nt3dmath.Vec3{X: -0.8, Z: -0.8}, Normal: nt3dmath.Vec3{Y: -1}, Color: white},
+		},
+		UV:      []UV{{0, 0}, {1, 0}, {1, 1}, {0, 1}},
+		Indices: []uint32{0, 3, 1, 1, 3, 2},
+		Material: &Material{
+			Shading:  ShadeUnlit,
+			Texture:  tex,
+			Repeat:   true,
+			FullSize: true,
+			UV:       UVStyle{ScaleU: 0.25},
+		},
+	}
+	sg, err := NewSharedGeometry(panel)
+	check(t, err)
+
+	s := NewScene()
+	s.SetLook(Look{Background: color.RGBA{0, 0, 0, 255}})
+	group, err := s.Add(Root, "signs")
+	check(t, err)
+
+	ownID, err := s.Add(group, "own")
+	check(t, err)
+	check(t, s.SetNodeGeometry(ownID, panel))
+
+	sharedID, err := s.Add(group, "shared")
+	check(t, err)
+	check(t, s.SetNodeShared(sharedID, sg))
+
+	lodID, err := s.Add(group, "lod")
+	check(t, err)
+	check(t, s.SetLOD(lodID, []LODLevel{
+		{MaxDistance: 10, Shared: sg},
+		{MaxDistance: 0, Geometry: panel},
+	}))
+
+	defID, err := s.Add(group, "deformed")
+	check(t, err)
+	check(t, s.SetNodeGeometry(defID, panel))
+	jointID, err := s.Add(Root, "joint")
+	check(t, err)
+	check(t, s.SetDeformation(defID, Deformation{
+		Skeleton: &Skeleton{Joints: []NodeID{jointID}},
+		Influences: []Influence{
+			{Weights: [4]float32{1}},
+			{Weights: [4]float32{1}},
+			{Weights: [4]float32{1}},
+			{Weights: [4]float32{1}},
+		},
+	}))
+
+	step := float32(0)
+	for _, tc := range []struct {
+		name string
+		id   NodeID
+	}{
+		{"own", ownID},
+		{"shared", sharedID},
+		{"lod", lodID},
+		{"deformed", defID},
+	} {
+		allocs := testing.AllocsPerRun(100, func() {
+			step += 1.0 / 256.0
+			if err := s.SetNodeUV(tc.id, UVStyle{OffsetU: step, ScaleU: 0.25}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("SetNodeUV(%s) AllocsPerRun = %v, want 0", tc.name, allocs)
+		}
+	}
+
+	applyAllocs := testing.AllocsPerRun(100, func() {
+		step += 1.0 / 256.0
+		if err := s.ApplyUV(group, UVStyle{OffsetU: step, ScaleU: 0.25}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if applyAllocs != 0 {
+		t.Fatalf("ApplyUV AllocsPerRun = %v, want 0", applyAllocs)
+	}
+
+	// Remove the skeletal node so FrameInto tests steady-state SetNodeUV +
+	// FrameInto without skeletal palette evaluation.
+	check(t, s.Remove(defID))
+	cam := Camera{
+		Projection: Orthographic,
+		Target:     nt3dmath.Vec3{},
+		Distance:   4,
+		Azimuth:    -90,
+		Xmag:       1.0,
+		Ymag:       1.0,
+	}
+	draws := make([]Draw, 0, 8)
+	_, err = s.FrameInto(draws, cam, 32, 32, FrameOptions{})
+	check(t, err)
+	loopAllocs := testing.AllocsPerRun(50, func() {
+		step += 1.0 / 256.0
+		if err := s.SetNodeUV(sharedID, UVStyle{OffsetU: step, ScaleU: 0.25}); err != nil {
+			t.Fatal(err)
+		}
+		f, err := s.FrameInto(draws[:0], cam, 32, 32, FrameOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		draws = f.Draws
+	})
+	if loopAllocs != 0 {
+		t.Fatalf("SetNodeUV + FrameInto loop AllocsPerRun = %v, want 0", loopAllocs)
+	}
+
+	// Detached Frame snapshots must remain immutable and race-free when SetNodeUV
+	// mutates the scene afterwards while a renderer draws the earlier snapshot.
+	sSnap := NewScene()
+	sSnap.SetLook(Look{Background: color.RGBA{0, 0, 0, 255}})
+	snapID, err := sSnap.SetShared("band", sg)
+	check(t, err)
+	check(t, sSnap.SetNodeUV(snapID, UVStyle{OffsetU: 0.0, ScaleU: 0.25})) // Red band.
+	fRed, err := sSnap.Frame(cam, 32, 32)
+	check(t, err)
+
+	done := make(chan color.RGBA, 1)
+	go func() {
+		sw := NewSoftwareRenderer()
+		defer sw.Close()
+		var last color.RGBA
+		for range 8 {
+			img, err := sw.Render(fRed)
+			if err != nil {
+				panic(err)
+			}
+			last = at(img, 16, 16)
+		}
+		done <- last
+	}()
+	for i := range 32 {
+		// Mutate through green/blue/yellow bands while fRed renders concurrently.
+		check(t, sSnap.SetNodeUV(snapID, UVStyle{OffsetU: 0.25 + float32(i%3)*0.25, ScaleU: 0.25}))
+	}
+	gotRed := <-done
+	if !closeRGB(gotRed, color.RGBA{R: 230, G: 30, B: 30, A: 255}, 4) {
+		t.Fatalf("detached Frame snapshot mutated by concurrent SetNodeUV: got %v, want red band", gotRed)
+	}
+}

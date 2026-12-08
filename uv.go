@@ -80,23 +80,15 @@ func (sg *sceneGeometry) hasMappedMeshUV() bool {
 	return sg.cpu.hasUV
 }
 
-func setSceneGeometryUV(old *sceneGeometry, style UVStyle) *sceneGeometry {
+func (s *Scene) setSceneGeometryUV(old *sceneGeometry, deform *deformationState, style UVStyle) *sceneGeometry {
 	if old == nil || !old.hasMappedMeshUV() {
 		return nil
 	}
 	if m := old.Material; m != nil && m.UV == style || m == nil && style == (UVStyle{}) {
 		return nil
 	}
-	g := cloneSceneGeometry(old)
-	if g.Material = cloneMaterial(g.Material); g.Material == nil {
-		g.Material = &Material{}
-	}
+	g := s.editNodeGeometryMaterial(old, deform)
 	g.Material.UV = style
-	if g.posed != nil {
-		p := *g.posed
-		p.source.Material = g.Material
-		g.posed = &p
-	}
 	return g
 }
 
@@ -123,7 +115,7 @@ func (s *Scene) SetNodeUV(id NodeID, style UVStyle) error {
 				continue
 			}
 			anyMapped = true
-			if g := setSceneGeometryUV(lg, style); g != nil {
+			if g := s.setSceneGeometryUV(lg, nil, style); g != nil {
 				n.lod[i].geometry = g
 				changed = true
 			}
@@ -140,11 +132,8 @@ func (s *Scene) SetNodeUV(id NodeID, style UVStyle) error {
 	if !n.geometry.hasMappedMeshUV() {
 		return fmt.Errorf("nt3d: UV transform requires a mapped mesh node")
 	}
-	if g := setSceneGeometryUV(n.geometry, style); g != nil {
+	if g := s.setSceneGeometryUV(n.geometry, n.deformation, style); g != nil {
 		n.geometry = g
-		if n.deformation != nil {
-			n.deformation.base.Material = cloneMaterial(g.Material)
-		}
 		s.changed(false, false)
 	}
 	return nil
@@ -175,15 +164,15 @@ func (s *Scene) ApplyUV(root NodeID, style UVStyle) error {
 		return fmt.Errorf("nt3d: unknown UV root %d", root)
 	}
 	changed := false
-	pending := []NodeID{root}
-	for len(pending) > 0 {
-		id := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
+	s.dirtyStack = append(s.dirtyStack[:0], root)
+	for len(s.dirtyStack) > 0 {
+		id := s.dirtyStack[len(s.dirtyStack)-1]
+		s.dirtyStack = s.dirtyStack[:len(s.dirtyStack)-1]
 		n := s.nodes[id]
-		pending = append(pending, n.Children...)
+		s.dirtyStack = append(s.dirtyStack, n.Children...)
 		if len(n.lod) > 0 {
 			for i := range n.lod {
-				if g := setSceneGeometryUV(n.lod[i].geometry, style); g != nil {
+				if g := s.setSceneGeometryUV(n.lod[i].geometry, nil, style); g != nil {
 					n.lod[i].geometry = g
 					changed = true
 				}
@@ -191,11 +180,8 @@ func (s *Scene) ApplyUV(root NodeID, style UVStyle) error {
 			n.geometry = n.lod[0].geometry
 			continue
 		}
-		if g := setSceneGeometryUV(n.geometry, style); g != nil {
+		if g := s.setSceneGeometryUV(n.geometry, n.deformation, style); g != nil {
 			n.geometry = g
-			if n.deformation != nil {
-				n.deformation.base.Material = cloneMaterial(g.Material)
-			}
 			changed = true
 		}
 	}

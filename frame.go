@@ -280,6 +280,9 @@ func (s *Scene) frameInto(dst []Draw, camera Camera, width, height int, opts Fra
 	if err := s.UpdateDeformations(); err != nil {
 		return Frame{}, err
 	}
+	if !reuseDst {
+		s.snapshotEpoch++
+	}
 	validCam := camera.valid()
 	frameOrigin := validCam.Origin
 	relCam := validCam

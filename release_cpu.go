@@ -200,6 +200,8 @@ func cloneSceneGeometry(src *sceneGeometry) *sceneGeometry {
 	cp := *src
 	cp.cpuShared = false
 	cp.cpuSlot = -1
+	cp.matPrivate = false
+	cp.matSnapEpoch = 0
 	if store := cp.cpu; store != nil {
 		store.mu.Lock()
 		if store.released.Load() {
