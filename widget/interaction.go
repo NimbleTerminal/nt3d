@@ -82,7 +82,7 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 			cw, ch := m.pic.CellPixelSize()
 			m.camera = m.camera.Pan(float32(dx*cw), float32(dy*ch), m.width*cw, m.height*ch)
 		} else {
-			m.camera = m.camera.Orbit(float64(dx)*2, float64(dy)*2)
+			m.camera = m.camera.Orbit(-float64(dx)*2, float64(dy)*2)
 		}
 	default:
 		return nil

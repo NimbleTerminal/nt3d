@@ -10,7 +10,7 @@ clouds that overlap, such as the neighboring tiles of a streamed capture,
 now blend splat by splat where they meet, and a 3D Tiles scene asks again
 for a tile whose load failed.
 
-Nothing that compiled against v0.14.0 stops compiling. Six behaviours
+Nothing that compiled against v0.14.0 stops compiling. Seven behaviours
 change: overlapping Gaussian clouds draw in a corrected order (a frame with
 one cloud draws the picture it did); double-sided glTF materials now set
 `Material.DoubleSided` instead of copying reversed triangles into geometry,
@@ -22,9 +22,11 @@ with no content stops refining once its error is within the threshold, so
 such a tree whose empty root has an error shows nothing from far enough off
 (explicit tilesets are unchanged); `HTTP.Fetch` reports a status as a
 `*nt3dtiles3d.StatusError` whose text leaves out the URL's query and
-fragment (see [Fixed](#fixed)); and `nt3d-serve` now listens on
+fragment (see [Fixed](#fixed)); `nt3d-serve` now listens on
 `127.0.0.1:8443` by default unless `-addr` overrides it (`task serve-tls`
-still passes `-addr :8443` for phones on the network).
+still passes `-addr :8443` for phones on the network); and dragging
+horizontally in `nt3d/widget` now turns the scene with the cursor instead of
+away from it (see [Changed](#changed)).
 
 | New | Where | In short |
 | --- | --- | --- |
@@ -136,6 +138,12 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
   | --- | --- | --- |
   | `nt3dgltf.Decode` on a `doubleSided` primitive of $N$ triangles | $2N$ triangles in `Indices`, charged $2N$ against `Options.MaxTriangles` | $N$ triangles in `Indices` with `Material.DoubleSided = true`, charged $N$ against `Options.MaxTriangles` |
   | `model.Triangles()` | $2N$ on `doubleSided` primitives | $N$ authored triangles (`model.DrawnTriangles()` returns $2N$ drawn sides) |
+
+- **Horizontal orbit dragging in `nt3d/widget` now moves the scene with the cursor.** A plain mouse drag previously added `+dx*2` to `Camera.Azimuth`, moving the camera right as the cursor moved right so the foreground scene slid left, opposite to vertical orbit dragging (`+dy*2` on `Elevation`) and shift-drag panning (`Camera.Pan`), which both moved the scene with the cursor. Horizontal drag now passes `-dx*2`, so the scene follows the cursor in both axes. Keyboard orbit shortcuts (`left`/`h` and `right`/`l`, `Orbit(±5, 0)`) are unchanged:
+
+  | Input in `nt3d/widget` | Before | Now |
+  | --- | --- | --- |
+  | Plain mouse drag by `(dx, dy)` cells | `Camera.Orbit(dx*2, dy*2)` (scene moved away from horizontal drag) | `Camera.Orbit(-dx*2, dy*2)` (scene follows cursor horizontally and vertically) |
 
 ### Renamed
 

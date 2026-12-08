@@ -27,7 +27,7 @@ The widget draws only the 3D view. Headers, footers, and quitting belong to your
 | `o` | switch between perspective and orthographic |
 | `g` | switch between Kitty graphics and glyphs |
 
-A click sends your program a `PickMsg` saying what was hit; see [Picking](../picking/).
+Dragging and shift-dragging move the scene so it follows the cursor. A click sends your program a `PickMsg` saying what was hit; see [Picking](../picking/).
 
 ## Working with it
 
