@@ -117,15 +117,19 @@ func TestBalancedUnderSortedInserts(t *testing.T) {
 	check(t, tr)
 }
 
+var benchSink int
+
 func BenchmarkInsert(b *testing.B) {
 	bs := boxes(20_000, 20)
 	tr := New[int]()
+	var last ID
 	for i := 0; b.Loop(); i++ {
 		if tr.Len() == len(bs) {
 			tr = New[int]()
 		}
-		tr.Insert(bs[i%len(bs)], i)
+		last = tr.Insert(bs[i%len(bs)], i)
 	}
+	benchSink = int(last) + tr.Len()
 }
 
 func BenchmarkUpdate(b *testing.B) {
@@ -135,38 +139,63 @@ func BenchmarkUpdate(b *testing.B) {
 		k := i % len(ids)
 		tr.Update(ids[k], moved[k])
 	}
+	benchSink = tr.Height()
 }
 
 func BenchmarkQueryOverlap(b *testing.B) {
 	tr, _, _, queries, _ := perfScene()
-	for i := 0; b.Loop(); i++ {
-		tr.QueryOverlap(queries[i%len(queries)], func(ID, int) bool { return true })
+	hits := 0
+	visit := func(ID, int) bool {
+		hits++
+		return true
 	}
+	for i := 0; b.Loop(); i++ {
+		tr.QueryOverlap(queries[i%len(queries)], visit)
+	}
+	benchSink = hits
+	b.ReportMetric(float64(hits)/float64(b.N), "hits/op")
 }
 
 func BenchmarkLinearOverlap(b *testing.B) {
 	_, bs, _, queries, _ := perfScene()
+	hits := 0
 	for i := 0; b.Loop(); i++ {
 		q := queries[i%len(queries)]
 		for _, box := range bs {
-			overlaps(box.Min, box.Max, q.Min, q.Max)
+			if overlaps(box.Min, box.Max, q.Min, q.Max) {
+				hits++
+			}
 		}
 	}
+	benchSink = hits
+	b.ReportMetric(float64(hits)/float64(b.N), "hits/op")
 }
 
 func BenchmarkRayCast(b *testing.B) {
 	tr, _, _, _, rays := perfScene()
-	for i := 0; b.Loop(); i++ {
-		tr.RayCast(rays[i%len(rays)], func(ID, int, float32) bool { return true })
+	hits := 0
+	visit := func(ID, int, float32) bool {
+		hits++
+		return true
 	}
+	for i := 0; b.Loop(); i++ {
+		tr.RayCast(rays[i%len(rays)], visit)
+	}
+	benchSink = hits
+	b.ReportMetric(float64(hits)/float64(b.N), "hits/op")
 }
 
 func BenchmarkLinearRayCast(b *testing.B) {
 	_, bs, _, _, rays := perfScene()
+	hits := 0
 	for i := 0; b.Loop(); i++ {
 		r := rays[i%len(rays)]
 		for _, box := range bs {
-			rayBox(r, box)
+			if _, ok := rayBox(r, box); ok {
+				hits++
+			}
 		}
 	}
+	benchSink = hits
+	b.ReportMetric(float64(hits)/float64(b.N), "hits/op")
 }

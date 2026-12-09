@@ -55,6 +55,11 @@ func makeBenchConfig(numPoints int) PathConfig {
 	}
 }
 
+var (
+	benchStateSink CameraState
+	benchPathSink  *Path
+)
+
 func BenchmarkEval(b *testing.B) {
 	for _, n := range []int{10, 100, 1000} {
 		p, err := NewPath(makeBenchConfig(n))
@@ -69,7 +74,7 @@ func BenchmarkEval(b *testing.B) {
 				ts := time.Duration((int64(i) * 16_666_667) % dur)
 				sink = p.Eval(ts)
 			}
-			_ = sink
+			benchStateSink = sink
 		})
 	}
 }
@@ -79,13 +84,15 @@ func BenchmarkNewPath(b *testing.B) {
 		cfg := makeBenchConfig(n)
 		b.Run(fmt.Sprintf("Points_%d", n), func(b *testing.B) {
 			b.ReportAllocs()
+			var last *Path
 			for range b.N {
 				p, err := NewPath(cfg)
 				if err != nil {
 					b.Fatal(err)
 				}
-				_ = p
+				last = p
 			}
+			benchPathSink = last
 		})
 	}
 }
