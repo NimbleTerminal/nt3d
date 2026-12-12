@@ -84,6 +84,7 @@ type Scene struct {
 	order                                    []NodeID
 	sceneID                                  uint64
 	revision, textureRevision, stateRevision uint64
+	topologyRevision                         uint64
 	snapshotEpoch                            uint64
 	liveSet                                  *sceneLiveSet
 	nextCreationSeq                          uint64
@@ -129,6 +130,7 @@ func NewScene() *Scene {
 		Node:    Node{ID: Root, Local: nt3dmath.Identity(), World: nt3dmath.Identity(), Visible: true},
 	}
 	s.changed(true, false)
+	s.topologyRevision = s.stateRevision
 	return s
 }
 func (s *Scene) changed(mesh, texture bool) {
@@ -145,6 +147,9 @@ func (s *Scene) changed(mesh, texture bool) {
 
 // Revision changes for every scene mutation, including transforms and visibility.
 func (s *Scene) Revision() uint64 { return s.stateRevision }
+
+// TopologyRevision changes whenever nodes are added, removed, or reparented.
+func (s *Scene) TopologyRevision() uint64 { return s.topologyRevision }
 
 // GeometryCount returns the total number of geometry-bearing nodes currently in
 // the scene (set via SetGeometry, SetNodeGeometry, SetShared, SetNodeShared, or
@@ -164,6 +169,36 @@ func (s *Scene) Node(id NodeID) (Node, bool) {
 	out.World = s.world(id)
 	out.Children = slices.Clone(n.Children)
 	return out, true
+}
+
+// NodeParent returns id's parent node (Root for top-level nodes and Root itself),
+// without computing world transforms or cloning child slices.
+func (s *Scene) NodeParent(id NodeID) (NodeID, bool) {
+	n, ok := s.nodes[id]
+	if !ok {
+		return 0, false
+	}
+	return n.Parent, true
+}
+
+// NodeName returns id's unique name (empty for Root), without computing world
+// transforms or cloning child slices.
+func (s *Scene) NodeName(id NodeID) (string, bool) {
+	n, ok := s.nodes[id]
+	if !ok {
+		return "", false
+	}
+	return n.Name, true
+}
+
+// NodeTransform returns id's local affine transform without computing world
+// transforms or cloning child slices.
+func (s *Scene) NodeTransform(id NodeID) (nt3dmath.Mat4, bool) {
+	n, ok := s.nodes[id]
+	if !ok {
+		return nt3dmath.Mat4{}, false
+	}
+	return n.Local, true
 }
 
 // markWorldDirty marks id and its descendants as needing world-transform
@@ -376,6 +411,7 @@ func (s *Scene) Add(parent NodeID, name string) (NodeID, error) {
 	s.drawSequence = nil
 	s.visibleSeqValid = false
 	s.changed(false, false)
+	s.topologyRevision = s.stateRevision
 	return id, nil
 }
 
@@ -415,6 +451,7 @@ func (s *Scene) Reparent(id, parent NodeID) error {
 	s.drawSequence = nil
 	s.visibleSeqValid = false
 	s.changed(false, false)
+	s.topologyRevision = s.stateRevision
 	return nil
 }
 
@@ -790,6 +827,7 @@ func (s *Scene) Remove(id NodeID) error {
 	s.visibleSeq = s.visibleSeq[:0]
 	s.visibleSeqValid = false
 	s.changed(true, true)
+	s.topologyRevision = s.stateRevision
 	return nil
 }
 

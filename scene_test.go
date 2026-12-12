@@ -304,3 +304,59 @@ func TestWorldTransformOfDeepTree(t *testing.T) {
 		}
 	}
 }
+
+func TestNonCloningNodeAccessorsZeroAllocs(t *testing.T) {
+	s := NewScene()
+	topo0 := s.TopologyRevision()
+	group, err := s.Add(Root, "parent-group")
+	check(t, err)
+	if s.TopologyRevision() == topo0 {
+		t.Fatal("Add did not advance TopologyRevision")
+	}
+	child, err := s.SetGeometry("leaf-mesh", pointGeometry())
+	check(t, err)
+	topo1 := s.TopologyRevision()
+	check(t, s.Reparent(child, group))
+	topo2 := s.TopologyRevision()
+	if topo2 == topo1 {
+		t.Fatal("Reparent did not advance TopologyRevision")
+	}
+	local := nt3dmath.Translation(nt3dmath.Vec3{X: 3, Y: -2, Z: 5})
+	check(t, s.SetTransform(group, local))
+	check(t, s.SetVisible(group, false))
+	if s.TopologyRevision() != topo2 {
+		t.Fatal("SetTransform/SetVisible advanced TopologyRevision")
+	}
+
+	if p, ok := s.NodeParent(Root); !ok || p != Root {
+		t.Fatalf("NodeParent(Root) = (%d, %v), want (Root, true)", p, ok)
+	}
+	if p, ok := s.NodeParent(child); !ok || p != group {
+		t.Fatalf("NodeParent(child) = (%d, %v), want (%d, true)", p, ok, group)
+	}
+	if name, ok := s.NodeName(group); !ok || name != "parent-group" {
+		t.Fatalf("NodeName(group) = (%q, %v), want (\"parent-group\", true)", name, ok)
+	}
+	if m, ok := s.NodeTransform(group); !ok || m != local {
+		t.Fatalf("NodeTransform(group) = (%v, %v), want (%v, true)", m, ok, local)
+	}
+	if _, ok := s.NodeParent(999999); ok {
+		t.Fatal("NodeParent accepted unknown NodeID")
+	}
+	if _, ok := s.NodeName(999999); ok {
+		t.Fatal("NodeName accepted unknown NodeID")
+	}
+	if _, ok := s.NodeTransform(999999); ok {
+		t.Fatal("NodeTransform accepted unknown NodeID")
+	}
+
+	allocs := testing.AllocsPerRun(20, func() {
+		_, _ = s.NodeParent(group)
+		_, _ = s.NodeParent(child)
+		_, _ = s.NodeName(group)
+		_, _ = s.NodeTransform(group)
+	})
+	if allocs != 0 {
+		t.Fatalf("non-cloning node accessors allocated %.1f objects/run, want 0", allocs)
+	}
+}
