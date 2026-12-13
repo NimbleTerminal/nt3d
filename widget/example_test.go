@@ -3,6 +3,7 @@
 package nt3dwidget_test
 
 import (
+	"fmt"
 	"image/color"
 	"log"
 
@@ -60,4 +61,29 @@ func Example() {
 	if _, err := tea.NewProgram(app{view}).Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// WithKeyMap tailors the widget's built-in shortcuts—here keeping arrow-key
+// orbit while freeing letter keys for the host program—and direct methods such
+// as ToggleProjection, SetForceGlyph, SetAutoRotate, and Fit trigger widget
+// actions without synthesizing key messages.
+func ExampleWithKeyMap() {
+	keys := nt3dwidget.DefaultKeyMap()
+	keys.OrbitLeft = []string{"left"}
+	keys.OrbitRight = []string{"right"}
+	keys.OrbitUp = []string{"up"}
+	keys.OrbitDown = []string{"down"}
+	keys.Projection = []string{"ctrl+p"}
+
+	view := nt3dwidget.New(
+		nt3d.NewScene(), 80, 24,
+		nt3dwidget.WithRenderMode(nt3dwidget.Software),
+		nt3dwidget.WithKeyMap(keys),
+	)
+	defer view.Close()
+
+	_ = view.ToggleProjection()
+	_ = view.SetAutoRotate(true)
+	fmt.Println("orbit left:", view.KeyMap().OrbitLeft, "perspective:", view.Camera().Projection == nt3d.Perspective, "auto-rotate:", view.AutoRotate())
+	// Output: orbit left: [left] perspective: true auto-rotate: true
 }

@@ -1,9 +1,8 @@
-// nt3d - Copyright (c) 2026 Neomantra Corp.
+// Copyright (c) 2026 Neomantra Corp.
 
 package nt3dwidget
 
 import (
-	"nimbleterminal.dev/nt3d"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -135,35 +134,28 @@ func (m *Model) Update(msg tea.Msg) (model tea.Model, cmd tea.Cmd) {
 		if m.disableDefaultKeyBindings {
 			return m, m.schedule()
 		}
-		switch v.String() {
-		case "left", "h":
+		k := v.String()
+		switch {
+		case keyMatches(m.keys.OrbitLeft, k):
 			m.camera = m.camera.Orbit(-5, 0)
-		case "right", "l":
+		case keyMatches(m.keys.OrbitRight, k):
 			m.camera = m.camera.Orbit(5, 0)
-		case "up", "k":
+		case keyMatches(m.keys.OrbitUp, k):
 			m.camera = m.camera.Orbit(0, 5)
-		case "down", "j":
+		case keyMatches(m.keys.OrbitDown, k):
 			m.camera = m.camera.Orbit(0, -5)
-		case "+", "=":
+		case keyMatches(m.keys.ZoomIn, k):
 			m.camera = m.camera.Zoom(.9)
-		case "-", "_":
+		case keyMatches(m.keys.ZoomOut, k):
 			m.camera = m.camera.Zoom(1 / .9)
-		case "c":
+		case keyMatches(m.keys.Fit, k):
 			return m, m.Fit()
-		case "r":
-			m.camera.AutoRotate = !m.camera.AutoRotate
-			m.wake++
-		case "o":
-			if m.camera.Projection == nt3d.Orthographic {
-				m.camera.Projection = nt3d.Perspective
-			} else {
-				m.camera.Projection = nt3d.Orthographic
-			}
-		case "g":
-			m.forceGlyph = !m.forceGlyph
-			cleanup := m.togglePicture()
-			render := m.changed(false)
-			return m, tea.Batch(cleanup, render)
+		case keyMatches(m.keys.AutoRotate, k):
+			return m, m.SetAutoRotate(!m.camera.AutoRotate)
+		case keyMatches(m.keys.Projection, k):
+			return m, m.ToggleProjection()
+		case keyMatches(m.keys.Glyph, k):
+			return m, m.SetForceGlyph(!m.forceGlyph)
 		default:
 			return m, m.schedule()
 		}

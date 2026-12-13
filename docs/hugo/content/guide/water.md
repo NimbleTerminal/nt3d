@@ -53,9 +53,11 @@ those original coordinates; `Normal` is their normalized cross product.
 
 `AtWorld` solves for the original coordinates that arrive at the requested
 world XY. It uses a damped Newton iteration with a horizontal residual tolerance
-of 1e-7 world units and a 64-iteration limit. It returns an error on failure;
+of 1e-7 world units (scaled automatically with `float64` ULP at large world
+coordinates) and a 64-iteration limit. It returns an error on failure;
 nearly folding waves and extreme scales can be poorly conditioned. Returned
-geometry uses float32, so its precision also depends on distance from the origin.
+`Position.Z`, `Normal`, `Velocity`, and tangents use `float32`, while horizontal
+probe queries in `BuoyantHull.Forces` run in `float64`.
 
 `Velocity` follows a material point at fixed original coordinates. It is not
 a background current or the rate of height change at fixed world XY. Keep time
@@ -147,6 +149,13 @@ physics step:
 Use meters, kilograms, seconds, and Z up. The result is force, not impulse:
 only multiply by the timestep if the engine expects impulses. Hull probe
 positions are relative to the center of mass; transforms must have no scale.
+For geographic or planetary scenes far from `(0, 0, 0)` (such as ENU or ECEF
+sectors using `Scene.SetNodeOrigin`), populate `BodyState.Origin` (`[3]float64`)
+with the double-precision world offset—or build the state directly from a
+`float64` pose such as `Scene.NodeWorldTransform` via
+`nt3dwater.BodyStateFromMat4d(pose, linearVelocity, angularVelocity)`—so probe
+world coordinates and water immersion are evaluated in `float64` without
+`float32` quantization of differential wave pitch and roll torque.
 Point velocity includes angular velocity crossed with its lever arm. Drag
 uses velocity relative to the sampled water; a surface adapter can add a
 physical current. Material flow maps alone do not apply current forces.

@@ -355,8 +355,162 @@ func TestNonCloningNodeAccessorsZeroAllocs(t *testing.T) {
 		_, _ = s.NodeParent(child)
 		_, _ = s.NodeName(group)
 		_, _ = s.NodeTransform(group)
+		_, _ = s.NodeWorldTransform(child)
 	})
 	if allocs != 0 {
 		t.Fatalf("non-cloning node accessors allocated %.1f objects/run, want 0", allocs)
+	}
+
+	check(t, s.Remove(child))
+	topo3 := s.TopologyRevision()
+	if topo3 == topo2 {
+		t.Fatal("Remove did not advance TopologyRevision")
+	}
+	s.Clear()
+	topo4 := s.TopologyRevision()
+	if topo4 == topo3 {
+		t.Fatal("Clear of non-empty scene did not advance TopologyRevision")
+	}
+	s.Clear()
+	if s.TopologyRevision() != topo4 {
+		t.Fatal("Clear of empty scene advanced TopologyRevision")
+	}
+}
+
+// SetTransform on a multi-child hierarchy reuses internal validation scratch
+// memory with zero heap allocations per call, short-circuits unchanged local
+// matrices without advancing Scene.Revision, and restores the previous local
+// matrix atomically on singular or overflowing transforms.
+func TestSetTransformMultiChildZeroAllocAndNoOpShortCircuit(t *testing.T) {
+	s := NewScene()
+	chassis, err := s.Add(Root, "chassis")
+	check(t, err)
+	for i := range 4 {
+		wheel, err := s.Add(chassis, fmt.Sprintf("wheel-%d", i))
+		check(t, err)
+		check(t, s.SetTransform(wheel, nt3dmath.Translation(nt3dmath.Vec3{X: float32(i)})))
+		hub, err := s.Add(wheel, fmt.Sprintf("hub-%d", i))
+		check(t, err)
+		check(t, s.SetTransform(hub, nt3dmath.Scaling(nt3dmath.Vec3{X: 0.5, Y: 0.5, Z: 0.5})))
+	}
+
+	pose := nt3dmath.Translation(nt3dmath.Vec3{X: 4, Y: -2, Z: 1})
+	check(t, s.SetTransform(chassis, pose))
+	rev := s.Revision()
+
+	// Writing an identical local transform is a no-op and leaves Revision unchanged.
+	check(t, s.SetTransform(chassis, pose))
+	if s.Revision() != rev {
+		t.Fatalf("unchanged SetTransform advanced Revision from %d to %d", rev, s.Revision())
+	}
+
+	step := float32(0)
+	allocs := testing.AllocsPerRun(100, func() {
+		step += 0.01
+		if err := s.SetTransform(chassis, nt3dmath.Translation(nt3dmath.Vec3{X: step, Y: 1, Z: 2})); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("multi-child SetTransform AllocsPerRun = %v, want 0", allocs)
+	}
+
+	lastValid, _ := s.NodeTransform(chassis)
+	if s.SetTransform(chassis, nt3dmath.Mat4{}) == nil {
+		t.Fatal("SetTransform accepted zero matrix")
+	}
+	if got, _ := s.NodeTransform(chassis); got != lastValid {
+		t.Fatalf("failed SetTransform mutated Local: got %v, want %v", got, lastValid)
+	}
+}
+
+// SetNodeBoundsExcluded excludes a node and its descendants from Scene.Bounds
+// while keeping them visible in rendered frames, and NodeBoundsExcluded reports
+// the node's own exclusion flag.
+func TestSetNodeBoundsExcludedSubtreeAndVisibility(t *testing.T) {
+	s := NewScene()
+	cube, err := BuildCuboid(Cuboid{Size: nt3dmath.Vec3{X: 1, Y: 1, Z: 1}, Color: white})
+	check(t, err)
+	_, err = s.SetGeometry("subject", cube)
+	check(t, err)
+
+	debugGroup, err := s.Add(Root, "debug")
+	check(t, err)
+	grid := Geometry{
+		Lines: []Vertex{
+			{Position: nt3dmath.Vec3{X: -1000, Y: -1000}, Color: white},
+			{Position: nt3dmath.Vec3{X: 1000, Y: 1000}, Color: white},
+		},
+	}
+	gridID, err := s.Add(debugGroup, "grid")
+	check(t, err)
+	check(t, s.SetNodeGeometry(gridID, grid))
+
+	lodGizmo, err := s.Add(debugGroup, "lod-gizmo")
+	check(t, err)
+	farCube, err := BuildCuboid(Cuboid{Size: nt3dmath.Vec3{X: 2, Y: 2, Z: 2}, Color: white})
+	check(t, err)
+	check(t, s.SetLOD(lodGizmo, []LODLevel{{MaxDistance: 0, Geometry: farCube}}))
+	check(t, s.SetTransform(lodGizmo, nt3dmath.Translation(nt3dmath.Vec3{X: 500})))
+
+	if b := s.Bounds(); b.Min.X > -999 || b.Max.X < 999 {
+		t.Fatalf("initial Bounds = %+v, want grid extent [-1000, 1000]", b)
+	}
+	if ex, err := s.NodeBoundsExcluded(debugGroup); err != nil || ex {
+		t.Fatalf("initial NodeBoundsExcluded = (%v, %v), want (false, nil)", ex, err)
+	}
+
+	check(t, s.SetNodeBoundsExcluded(debugGroup, true))
+	revAfter := s.Revision()
+	// No-op repeat does not advance Revision.
+	check(t, s.SetNodeBoundsExcluded(debugGroup, true))
+	if s.Revision() != revAfter {
+		t.Fatal("unchanged SetNodeBoundsExcluded advanced Revision")
+	}
+	if ex, err := s.NodeBoundsExcluded(debugGroup); err != nil || !ex {
+		t.Fatalf("NodeBoundsExcluded(debugGroup) = (%v, %v), want (true, nil)", ex, err)
+	}
+	if ex, err := s.NodeBoundsExcluded(gridID); err != nil || ex {
+		t.Fatalf("NodeBoundsExcluded(gridID) = (%v, %v), want local (false, nil)", ex, err)
+	}
+
+	// Children added under an excluded parent inherit bounds exclusion automatically.
+	lateGizmo, err := s.Add(debugGroup, "late-gizmo")
+	check(t, err)
+	check(t, s.SetNodeGeometry(lateGizmo, farCube))
+	check(t, s.SetTransform(lateGizmo, nt3dmath.Translation(nt3dmath.Vec3{Y: 800})))
+
+	wantSubject := nt3dmath.AABB{
+		Min: nt3dmath.Vec3{X: -0.5, Y: -0.5, Z: -0.5},
+		Max: nt3dmath.Vec3{X: 0.5, Y: 0.5, Z: 0.5},
+	}
+	if got := s.Bounds(); got.Min != wantSubject.Min || got.Max != wantSubject.Max {
+		t.Fatalf("Bounds with excluded debug subtree = %+v, want %+v", got, wantSubject)
+	}
+
+	// Excluded nodes still appear visible in rendered frames.
+	f, err := s.StillFrame(DefaultCamera(), 64, 64)
+	check(t, err)
+	seenGrid := false
+	for _, d := range f.Draws {
+		if d.Node == gridID && !d.Hidden {
+			seenGrid = true
+		}
+	}
+	if !seenGrid {
+		t.Fatal("bounds-excluded grid node was hidden from StillFrame")
+	}
+
+	// Clearing exclusion restores the full scene bounds.
+	check(t, s.SetNodeBoundsExcluded(debugGroup, false))
+	if b := s.Bounds(); b.Min.X > -999 || b.Max.X < 999 || b.Max.Y < 800 {
+		t.Fatalf("restored Bounds = %+v, want debug extents restored", b)
+	}
+
+	if s.SetNodeBoundsExcluded(999999, true) == nil {
+		t.Fatal("SetNodeBoundsExcluded accepted unknown node")
+	}
+	if _, err := s.NodeBoundsExcluded(999999); err == nil {
+		t.Fatal("NodeBoundsExcluded accepted unknown node")
 	}
 }

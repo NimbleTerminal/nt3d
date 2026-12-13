@@ -99,6 +99,25 @@ func TestWaveWorldInverse(t *testing.T) {
 	}
 }
 
+// AtWorld scales its Newton tolerance with float64 ULP at large world
+// coordinates so queries converge even when 1e-7 is smaller than 1 ULP of x/y.
+func TestWaveWorldInverseLargeCoordinates(t *testing.T) {
+	s := testWaveSurface(t)
+	for _, xy := range [][2]float64{
+		{25_000_000.37, -18_000_000.19},
+		{1_200_000_000.5, -950_000_000.25},
+	} {
+		p, _, _, _ := s.evaluate(xy[0], xy[1], 1.75)
+		q, err := s.AtWorld(p[0], p[1], 1.75)
+		if err != nil {
+			t.Fatalf("AtWorld(%g, %g) failed: %v", p[0], p[1], err)
+		}
+		if math.Abs(float64(q.Position.Z)-p[2]) > 1e-4 {
+			t.Fatalf("AtWorld(%g, %g) height = %g, want %g", p[0], p[1], q.Position.Z, p[2])
+		}
+	}
+}
+
 func TestWaveValidationAndFlat(t *testing.T) {
 	var flat WaveSurface
 	q, err := flat.AtWorld(-2, 3, 99)

@@ -178,3 +178,105 @@ func TestMouseShiftDragPanFollowsCursor(t *testing.T) {
 		t.Fatalf("point screen Y after shift-dragging down = %v, want > %v", sy1, sy0)
 	}
 }
+
+// A custom KeyMap can unbind h/j/k/l and letter shortcuts while keeping arrow
+// orbit and rebinding projection/glyph/auto-rotate to non-conflicting keys, and
+// mutating the caller's slices after WithKeyMap or KeyMap() does not mutate the
+// widget's bindings.
+func TestCustomKeyMapUnbindsAndRebinds(t *testing.T) {
+	km := DefaultKeyMap()
+	km.OrbitLeft = []string{"left"}
+	km.OrbitRight = []string{"right"}
+	km.OrbitUp = []string{"up"}
+	km.OrbitDown = []string{"down"}
+	km.Fit = nil
+	km.Projection = []string{"P"}
+	km.Glyph = []string{"G"}
+	km.AutoRotate = []string{"R"}
+
+	m := New(nt3d.NewScene(), 30, 10, WithRenderMode(Software), WithKeyMap(km))
+	defer m.Close()
+
+	// Mutating caller's slice or returned KeyMap slice does not affect m.
+	km.OrbitLeft[0] = "x"
+	gotKM := m.KeyMap()
+	gotKM.OrbitRight[0] = "y"
+
+	before := m.Camera()
+	for _, unbound := range []rune{'h', 'j', 'k', 'l', 'c', 'o', 'g', 'r', 'x', 'y'} {
+		m.Update(tea.KeyPressMsg{Code: unbound, Text: string(unbound)})
+		if m.Camera() != before || m.ForceGlyph() {
+			t.Fatalf("unbound key %q mutated widget state", unbound)
+		}
+	}
+
+	// Arrow orbit remains bound.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	if m.Camera() != before.Orbit(-5, 0) {
+		t.Fatalf("left arrow gave %+v, want %+v", m.Camera(), before.Orbit(-5, 0))
+	}
+
+	// Rebound uppercase shortcuts trigger projection, glyph, and auto-rotate.
+	projBefore := m.Camera().Projection
+	m.Update(tea.KeyPressMsg{Code: 'P', Text: "P"})
+	if m.Camera().Projection == projBefore {
+		t.Fatal("rebound P key did not toggle projection")
+	}
+	m.Update(tea.KeyPressMsg{Code: 'G', Text: "G"})
+	if !m.ForceGlyph() {
+		t.Fatal("rebound G key did not enable ForceGlyph")
+	}
+	m.Update(tea.KeyPressMsg{Code: 'R', Text: "R"})
+	if !m.AutoRotate() {
+		t.Fatal("rebound R key did not enable AutoRotate")
+	}
+
+	// SetKeyMap with zero KeyMap disables all keys at runtime.
+	m.SetKeyMap(KeyMap{})
+	afterClear := m.Camera()
+	m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	if m.Camera() != afterClear {
+		t.Fatal("zero KeyMap did not disable right arrow")
+	}
+}
+
+// Programmatic ToggleProjection, SetForceGlyph, and SetAutoRotate perform the
+// built-in actions directly without synthesizing fake KeyPressMsg events.
+func TestProgrammaticProjectionGlyphAndAutoRotateActions(t *testing.T) {
+	m := New(nt3d.NewScene(), 30, 10, WithRenderMode(Wireframe), WithDefaultKeyBindings(false))
+	defer m.Close()
+	drain(t, m, m.Init())
+
+	if m.Camera().Projection != nt3d.Orthographic {
+		t.Fatalf("initial projection = %v, want Orthographic", m.Camera().Projection)
+	}
+	if cmd := m.ToggleProjection(); cmd == nil || m.Camera().Projection != nt3d.Perspective {
+		t.Fatalf("ToggleProjection() -> proj=%v cmd=%v, want Perspective and non-nil cmd", m.Camera().Projection, cmd)
+	}
+	if cmd := m.ToggleProjection(); cmd == nil || m.Camera().Projection != nt3d.Orthographic {
+		t.Fatalf("second ToggleProjection() -> proj=%v, want Orthographic", m.Camera().Projection)
+	}
+
+	if m.ForceGlyph() {
+		t.Fatal("initial ForceGlyph() = true, want false")
+	}
+	if cmd := m.SetForceGlyph(false); cmd != nil {
+		t.Fatal("no-op SetForceGlyph(false) returned non-nil cmd")
+	}
+	if cmd := m.SetForceGlyph(true); cmd == nil || !m.ForceGlyph() {
+		t.Fatalf("SetForceGlyph(true) -> ForceGlyph=%v cmd=%v, want true and non-nil cmd", m.ForceGlyph(), cmd)
+	}
+	if cmd := m.SetForceGlyph(false); cmd == nil || m.ForceGlyph() {
+		t.Fatalf("SetForceGlyph(false) -> ForceGlyph=%v cmd=%v, want false and non-nil cmd", m.ForceGlyph(), cmd)
+	}
+
+	if m.AutoRotate() {
+		t.Fatal("initial AutoRotate() = true, want false")
+	}
+	if cmd := m.SetAutoRotate(true); cmd == nil || !m.AutoRotate() {
+		t.Fatalf("SetAutoRotate(true) -> AutoRotate=%v cmd=%v, want true and non-nil cmd", m.AutoRotate(), cmd)
+	}
+	if cmd := m.SetAutoRotate(false); cmd == nil || m.AutoRotate() {
+		t.Fatalf("SetAutoRotate(false) -> AutoRotate=%v cmd=%v, want false and non-nil cmd", m.AutoRotate(), cmd)
+	}
+}

@@ -29,8 +29,9 @@ if err := scene.SetTransform(group, nt3dmath.RotationZ(.4)); err != nil { panic(
 - `SetGeometry(name, g)` creates a node with that geometry, or replaces the geometry of the node already called that. `SetNodeGeometry(id, g)` does the same by ID.
 - `Reparent` moves a node under a new parent, keeping its local transform. A node can't become its own ancestor.
 - `SetVisible` hides or shows a node and everything under it.
+- `SetNodeBoundsExcluded(id, true)` (`NodeBoundsExcluded(id)`) omits a node and everything under it from `Scene.Bounds()` while keeping it drawn in frames, so debug wireframes, 3D gizmos, or wide reference grids don't blow out `Camera.Fit`.
 - `Remove` deletes a node and everything under it.
-- `Node(id)` returns a copy of a node's details.
+- `Node(id)` returns a detached copy of a node's full details, including its child list. When you only need one field in a hot loop without cloning child slices, `NodeParent(id)`, `NodeName(id)`, `NodeTransform(id)`, and `NodeWorldTransform(id)` read it with zero allocations, and `TopologyRevision()` increments only when nodes are added, reparented, or removed.
 - `SetNodeData(id, v)` attaches a value of your own to a node: the record it stands for, a key, a pointer to whatever placed it. nt3d never looks inside. It comes back from `NodeData(id)`, in `Node.Data`, in each frame's `Draw.Data`, and in a pick's `Hit.Data`, so a drawn or picked node leads straight to your record. Use it instead of encoding facts into the node's name and parsing them back out.
 
 Node IDs are stable and never reused, so an ID you hold either still means the same node or means nothing.
@@ -55,9 +56,9 @@ nt3d draws what you give it and nothing more: there are no axes, legends, palett
 
 Transforms are `nt3dmath.Mat4` values: translations, rotations, and scales, combined as you like. They must be finite, invertible, and affine, and they can't mirror (no negative or zero scales). To mirror geometry, bake it in with [`TransformGeometry`](../shapes/#changing-geometry), which keeps faces pointing outward.
 
-Moving things is cheap. The GPU keeps each node's mesh in its local coordinates, so moving the camera, moving a node, or hiding one only changes a matrix, never re-uploads the mesh. Replacing one node's geometry uploads just that node; adding and removing nodes leaves the others' buffers alone.
+Moving things is cheap. The GPU keeps each node's mesh in its local coordinates, so moving the camera, moving a node, or hiding one only changes a matrix, never re-uploads the mesh. `SetTransform` reuses internal validation scratch so updating multi-child rigs allocates nothing on the heap, and writing an unchanged local matrix returns immediately without bumping `Revision()`. Replacing one node's geometry uploads just that node; adding and removing nodes leaves the others' buffers alone.
 
-For geographic or astronomical worlds where coordinates exceed `float32`'s ~7 decimal digits of precision, `scene.SetNodeOrigin(id, [3]float64{x, y, z})` attaches a double-precision world-offset origin (`NodeOrigin`, `NodeWorldPosition`). When paired with `Camera.Origin` (set automatically by `nt3dcamscene.CameraFromState`), `Scene.Frame` and `Scene.Pick` subtract the camera's origin in `float64` before building `float32` render and BVH transforms—eliminating vertex, shadow, and ray-picking jitter megameters from `(0, 0, 0)` with zero overhead when origins are unset. [Geographic scenes](../geo/) covers where those origins come from: latitude and longitude, Earth-centered coordinates, and `nt3dgeo.ENU.Place`, which splits a transform into the origin and the matrix.
+For geographic or astronomical worlds where coordinates exceed `float32`'s ~7 decimal digits of precision, `scene.SetNodeOrigin(id, [3]float64{x, y, z})` attaches a double-precision world-offset origin (`NodeOrigin`, `NodeWorldPosition`, `NodeWorldTransform`). When paired with `Camera.Origin` (set automatically by `nt3dcamscene.CameraFromState`), `Scene.Frame` and `Scene.Pick` subtract the camera's origin in `float64` before building `float32` render and BVH transforms—eliminating vertex, shadow, and ray-picking jitter megameters from `(0, 0, 0)` with zero overhead when origins are unset. [Geographic scenes](../geo/) covers where those origins come from: latitude and longitude, Earth-centered coordinates, and `nt3dgeo.ENU.Place`, which splits a transform into the origin and the matrix.
 
 ## Draw order
 

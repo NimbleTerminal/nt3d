@@ -840,3 +840,39 @@ func ExampleScene_SetNodeBaseColor() {
 	fmt.Println("faded:", rgba(img0, 8, 8), "shown:", rgba(img1, 8, 8))
 	// Output: faded: {0 0 0 255} shown: {255 255 255 255}
 }
+
+// SetNodeBoundsExcluded keeps debug wireframes, gizmos, or wide reference grids
+// visible in rendered frames while omitting their subtrees from Scene.Bounds so
+// Camera.Fit frames only the subject.
+func ExampleScene_SetNodeBoundsExcluded() {
+	scene := nt3d.NewScene()
+	_, _ = scene.SetGeometry("subject", ball(color.RGBA{R: 220, G: 100, B: 50, A: 255}))
+
+	gridMesh, _ := nt3d.BuildCuboid(nt3d.Cuboid{Size: nt3dmath.Vec3{X: 400, Y: 400, Z: 0.02}})
+	grid, _ := scene.SetGeometry("reference-grid", gridMesh)
+	_ = scene.SetNodeBoundsExcluded(grid, true)
+
+	bounds := scene.Bounds()
+	frame, _ := scene.StillFrame(nt3d.DefaultCamera(), 32, 32)
+	excluded, _ := scene.NodeBoundsExcluded(grid)
+	fmt.Printf("bounds X: %.1f..%.1f, excluded: %v, draws: %d\n", bounds.Min.X, bounds.Max.X, excluded, len(frame.Draws))
+	// Output: bounds X: -0.7..0.7, excluded: true, draws: 2
+}
+
+// NodeParent, NodeName, NodeTransform, NodeWorldTransform, and TopologyRevision
+// inspect hierarchy and full float64 world poses without cloning child slices.
+func ExampleScene_NodeWorldTransform() {
+	scene := nt3d.NewScene()
+	sector, _ := scene.Add(nt3d.Root, "sector")
+	_ = scene.SetNodeOrigin(sector, [3]float64{25_000_000, -18_000_000, 0})
+	hull, _ := scene.Add(sector, "hull")
+	topo := scene.TopologyRevision()
+
+	_ = scene.SetTransform(hull, nt3dmath.Translation(nt3dmath.Vec3{X: 12.5, Z: 1.25}))
+	parent, _ := scene.NodeParent(hull)
+	parentName, _ := scene.NodeName(parent)
+	world, _ := scene.NodeWorldTransform(hull)
+	fmt.Printf("parent: %s, world: (%.1f, %.1f, %.2f), topology unchanged: %v\n",
+		parentName, world[12], world[13], world[14], scene.TopologyRevision() == topo)
+	// Output: parent: sector, world: (25000012.5, -18000000.0, 1.25), topology unchanged: true
+}

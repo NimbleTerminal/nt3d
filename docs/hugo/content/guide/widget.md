@@ -23,11 +23,13 @@ The widget draws only the 3D view. Headers, footers, and quitting belong to your
 | wheel, `+`, `-` | zoom |
 | arrows, `h` `j` `k` `l` | orbit |
 | `c` | fit the scene in view (`Fit()`) |
-| `r` | turn automatic rotation on or off |
-| `o` | switch between perspective and orthographic |
-| `g` | switch between Kitty graphics and glyphs |
+| `r` | turn automatic rotation on or off (`AutoRotate()`, `SetAutoRotate(bool)`) |
+| `o` | switch between perspective and orthographic (`ToggleProjection()`) |
+| `g` | switch between Kitty graphics and glyphs (`ForceGlyph()`, `SetForceGlyph(bool)`) |
 
 Dragging and shift-dragging move the scene so it follows the cursor. A click sends your program a `PickMsg` saying what was hit; see [Picking](../picking/).
+
+Keyboard shortcuts come from `nt3dwidget.DefaultKeyMap()`, where each action (`OrbitLeft`, `OrbitRight`, `OrbitUp`, `OrbitDown`, `ZoomIn`, `ZoomOut`, `Fit`, `AutoRotate`, `Projection`, `Glyph`) holds a slice of key strings matching Bubble Tea's `KeyPressMsg.String()`. Pass `nt3dwidget.WithKeyMap(keys)` to `New` (or call `SetKeyMap(keys)` later; `KeyMap()` returns a copy) to unbind colliding letters or rebind actions, or pass `nt3dwidget.WithDefaultKeyBindings(false)` to turn off built-in keyboard shortcuts altogether while keeping mouse orbit, pan, zoom, and picking active. Host programs can also trigger camera fit, projection toggle, auto-rotate, and glyph forcing directly through `Fit()`, `ToggleProjection()`, `SetAutoRotate`, and `SetForceGlyph`.
 
 ## Working with it
 
@@ -71,7 +73,3 @@ Each widget opens its own terminal session. To show several on one terminal, cre
 Kitty graphics are sent directly, or through shared memory where the terminal and program share a machine; ntpicture chooses, and paces the stream so the terminal keeps up. Kitty graphics work over SSH. Glyphs use one pixel column and two pixel rows per character cell, and work in any terminal with color.
 
 The same programs run in a browser through [booba](https://github.com/NimbleTerminal/booba), as the [demo gallery](../demos/#in-a-browser) does.
-
-For host-owned keyboard controls, pass `nt3dwidget.WithDefaultKeyBindings(false)`
-to `New`. This disables all built-in keyboard shortcuts while keeping mouse
-orbit, zoom, and picking available.

@@ -51,6 +51,9 @@ away from it (see [Changed](#changed)).
 | glTF & 3D Tiles metadata | `EXT_mesh_features`, `EXT_structural_metadata`, `Schema.DecodePropertyTable`, `Tile.FeaturesAt` | Pickable per-feature IDs, binary property tables, property textures, and property attributes in glTF and streamed 3D Tiles |
 | Patched splat LOD | `GaussianCloud` | Base and patch `Clusters` retained across `Insert` / `Remove` without cloning the base cloud |
 | Tiled WGS84 globe | `nt3d/globe`, `task globe` | Adaptive WGS84 ellipsoid draped from a Web Mercator raster pyramid and equirectangular overview, with day/night city lights, horizon atmosphere rim, ground fade-out, and an orbit-to-ground host example |
+| Scene queries & bounds opt-out | `Scene.NodeParent`, `NodeName`, `NodeTransform`, `NodeWorldTransform`, `TopologyRevision`, `SetNodeBoundsExcluded` | Zero-alloc hierarchy and `float64` world-pose queries, topology-only counter, and `Scene.Bounds` exclusion for overlays and gizmos |
+| Widget keymaps & actions | `nt3d/widget` | Dependency-free `KeyMap`, `DefaultKeyMap`, `WithKeyMap`, `SetKeyMap`, and programmatic `ToggleProjection`, `SetForceGlyph`, `SetAutoRotate` |
+| Large-world buoyancy | `nt3d/water` | `BodyState.Origin`, `BodyStateFromMat4d`, and ULP-scaled `WaveSurface.AtWorld` preserve `float64` probe spacing and wave torque |
 
 The guide has a page for the first three: [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/).
 
@@ -123,6 +126,13 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 - `nt3d/mesh` and `nt3d/mesh/gltf` decode `EXT_mesh_features` (per-vertex `_FEATURE_ID_n` accessors, multi-channel feature ID textures with `KHR_texture_transform`, implicit vertex IDs, and `nullFeatureId`) and `EXT_structural_metadata` (inline `schema`, external/data `schemaUri`, binary `propertyTables`, `propertyTextures`, and `propertyAttributes`) into `Model.Structural` (`*nt3dmesh.StructuralMetadata`), accepted in `extensionsRequired`, with `BindInstance`, `BindRoot`, `MergeInstanceFeatures`, `AtHit`, and `AtGPUHit` resolving surface picks across split, instanced, and mirrored meshes (`Scene.NodeWorldTransform` and `nt3dmath.TriangleBarycentrics`).
 - `nt3d/tiles3d/scene` carries each content's `*nt3dmesh.StructuralMetadata` in `Tile.Structural` (index for index with `Tile.URIs`) and resolves CPU and GPU picks on streamed tiles with `Tile.FeaturesAt(scene, hit)` and `Tile.GPUFeaturesAt(scene, gpuHit)`, keeping `*Tile` as every tile node's `Scene.SetNodeData` value.
 
+### Scene inspection, widget keymaps, and large-world buoyancy (`Scene`, `nt3d/widget`, `nt3d/water`)
+
+- `Scene` adds non-cloning `O(1)` node accessors `NodeParent`, `NodeName`, and `NodeTransform` alongside exact `float64` `NodeWorldTransform` (`0 allocs/op`, without cloning child slices as `Scene.Node` does) and a topology-only counter `TopologyRevision` that increments on `NewScene`, `Add`, `Reparent`, and `Remove` (leaving transform, visibility, material, and bounds-exclusion edits untouched).
+- `Scene.SetNodeBoundsExcluded` (`NodeBoundsExcluded`) omits a node and its descendants from `Scene.Bounds` while keeping them visible in rendered frames and shadow fitting, so debug wireframes, 3D gizmos, and reference grids do not inflate `Camera.Fit`.
+- `nt3d/widget` adds a dependency-free `KeyMap` (`DefaultKeyMap`, `WithKeyMap`, `Model.SetKeyMap`, `Model.KeyMap`) mapping `tea.KeyPressMsg.String()` slices to each built-in camera and display action so host programs can unbind or rebind individual keys without `WithDefaultKeyBindings(false)`'s all-or-nothing toggle, plus direct action methods `ToggleProjection`, `AutoRotate` / `SetAutoRotate`, and `ForceGlyph` / `SetForceGlyph` alongside `Fit`.
+- `nt3d/water` adds `BodyState.Origin [3]float64` (matching `Scene.SetNodeOrigin` and `Camera.Origin`) and `BodyStateFromMat4d`, evaluating hull probe world coordinates and water immersion in `float64` inside `BuoyantHull.Forces` and scaling `WaveSurface.AtWorld`'s Newton convergence tolerance with `float64` ULP so multi-probe hulls retain sub-millimeter probe spacing and wave pitch/roll torque at planetary coordinates (~25,000 km).
+
 ### Changed
 
 - The engine no longer links package `regexp`: the one use, finding the names a shader hook declares, is now a hand-written scan held to the old pattern by a test and a fuzz target. A WebAssembly app is about 0.47 MB smaller (80 to 90 KB with Brotli); `examples/canvas` goes from 6.91 to 6.41 MB.
@@ -189,6 +199,7 @@ Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures wr
 - **A pick tests only the point clouds near the pixel.** `Scene.Pick` and `GPUSession.Pick` skip the points of a draw whose bounds, grown by the tolerance and by how large its points look, do not reach the pixel. A pick of a frame of 64 splat tiles and 64 meshes, a million splats and two million triangles in all, went from 8 ms to 0.5 ms; the answer is the same. `Frame.PointsReach(i, x, y, tolerance)` is that test, for a picker of your own that answers in its own terms: whether any point of `Frame.Draws[i]` may be picked at the pixel, counting how large its points look and the tolerance. False is certain; a draw without `Bounds` is always in reach.
 
 - **A patched `GaussianCloud` keeps `Clusters` and avoids cloning the base cloud.** `GaussianCloud` precomputes base bounds once in `NewGaussianCloud`, clusters each non-empty patch once in `Insert`, appends incremental patches onto tail-sized working buffers without re-copying the base splat slices, and returns the base geometry in `O(1)` with zero allocations when no non-empty patches are held, keeping budgeted splat LOD active across patched captures.
+- **Multi-child `Scene.SetTransform` allocates nothing and short-circuits unchanged matrices.** `validSubtree` now reuses an internal validation stack on `Scene` instead of escaping a per-call slice when a node has two or more children, and `SetTransform(id, m)` returns immediately when `n.Local == m` without dirtying subtrees or bumping `Revision()`.
 
 ## v0.14.0 (2026-11-27)
 

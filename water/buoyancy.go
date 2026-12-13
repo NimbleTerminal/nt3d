@@ -43,9 +43,28 @@ type BuoyantHullConfig struct {
 // BodyState is a rigid pose about the center of mass, with world-space
 // linear velocity (m/s) and angular velocity (rad/s). Transform must contain
 // only a proper rotation and translation; scale belongs in the hull probes.
+//
+// Origin is an optional float64 world-space offset added to Transform, matching
+// Scene.SetNodeOrigin and Camera.Origin so hulls at planetary coordinates
+// (~25,000 km) retain sub-millimeter probe spacing. Zero means none.
 type BodyState struct {
+	Origin                          [3]float64
 	Transform                       nt3dmath.Mat4
 	LinearVelocity, AngularVelocity nt3dmath.Vec3
+}
+
+// BodyStateFromMat4d splits a float64 rigid pose into Origin (its translation
+// column) and a zero-translation float32 Transform (its rotation), preserving
+// full float64 world position for probe evaluation in BuoyantHull.Forces.
+func BodyStateFromMat4d(pose nt3dmath.Mat4d, linearVelocity, angularVelocity nt3dmath.Vec3) BodyState {
+	origin := [3]float64{pose[12], pose[13], pose[14]}
+	pose[12], pose[13], pose[14] = 0, 0, 0
+	return BodyState{
+		Origin:          origin,
+		Transform:       pose.Mat4(),
+		LinearVelocity:  linearVelocity,
+		AngularVelocity: angularVelocity,
+	}
 }
 
 // Forces are world-space water loads, in newtons and newton-meters about
@@ -104,7 +123,7 @@ func rigidWaterPose(m nt3dmath.Mat4) bool {
 // return no partial loads. This function does not modify hull, body, or surface.
 func (h *BuoyantHull) Forces(surface Surface, body BodyState, time float64) (Forces, error) {
 	var out Forces
-	if h == nil || surface == nil || !waveFinite(time) || !rigidWaterPose(body.Transform) || !validFloat(body.LinearVelocity.X, body.LinearVelocity.Y, body.LinearVelocity.Z, body.AngularVelocity.X, body.AngularVelocity.Y, body.AngularVelocity.Z) {
+	if h == nil || surface == nil || !waveFinite(time, body.Origin[0], body.Origin[1], body.Origin[2]) || !rigidWaterPose(body.Transform) || !validFloat(body.LinearVelocity.X, body.LinearVelocity.Y, body.LinearVelocity.Z, body.AngularVelocity.X, body.AngularVelocity.Y, body.AngularVelocity.Z) {
 		return out, fmt.Errorf("nt3dwater: invalid water-force state")
 	}
 	c, m := h.config, body.Transform
@@ -112,15 +131,22 @@ func (h *BuoyantHull) Forces(surface Surface, body BodyState, time float64) (For
 	area, coeff, linear := [3]float32{c.DragArea.X, c.DragArea.Y, c.DragArea.Z}, [3]float32{c.DragCoefficient.X, c.DragCoefficient.Y, c.DragCoefficient.Z}, [3]float32{c.LinearDrag.X, c.LinearDrag.Y, c.LinearDrag.Z}
 	for _, p := range c.Points {
 		lever := m.Direction(p.Position)
-		world := m.Point(p.Position)
-		sample, err := surface.AtWorld(float64(world.X), float64(world.Y), time)
+		local := m.Point(p.Position)
+		wx := body.Origin[0] + float64(local.X)
+		wy := body.Origin[1] + float64(local.Y)
+		wz := body.Origin[2] + float64(local.Z)
+		if !waveFinite(wx, wy, wz) {
+			return Forces{}, fmt.Errorf("nt3dwater: invalid water-force state")
+		}
+		sample, err := surface.AtWorld(wx, wy, time)
 		if err != nil {
 			return Forces{}, err
 		}
 		if !validFloat(sample.Position.Z, sample.Velocity.X, sample.Velocity.Y, sample.Velocity.Z, sample.Normal.X, sample.Normal.Y, sample.Normal.Z) || sample.Normal.Z <= 0 {
 			return Forces{}, fmt.Errorf("nt3dwater: invalid water-force surface sample")
 		}
-		wet := max(float32(0), min(float32(1), .5+(sample.Position.Z-world.Z)/p.Height))
+		dz := float64(sample.Position.Z) - wz
+		wet := max(float32(0), min(float32(1), float32(.5+dz/float64(p.Height))))
 		if wet == 0 {
 			continue
 		}

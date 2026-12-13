@@ -75,12 +75,14 @@ func (s *WaveSurface) Sample(x, y, time float64) (WaveSample, error) {
 
 // AtWorld finds the surface above world XY, inverting horizontal displacement.
 // Use it for floating objects; Sample(worldX, worldY, time) would query a
-// different location. A damped Newton solve stops at 1e-7 world units or returns
-// an error after 64 iterations. Extreme scales/near-folding waves may fail.
+// different location. A damped Newton solve stops at 1e-7 world units (scaled
+// with float64 ULP at large coordinates) or returns an error after 64
+// iterations. Extreme scales/near-folding waves may fail.
 func (s *WaveSurface) AtWorld(x, y, time float64) (WaveSample, error) {
 	if !waveFinite(x, y, time) {
 		return WaveSample{}, fmt.Errorf("nt3dwater: non-finite wave query")
 	}
+	tol := max(1e-7, 64*2.220446049250313e-16*max(math.Abs(x), math.Abs(y)))
 	u, v := x, y
 	p, dx, dy, velocity := s.evaluate(u, v, time)
 	// The last iteration's step is checked like the others, so a solve that
@@ -88,7 +90,7 @@ func (s *WaveSurface) AtWorld(x, y, time float64) (WaveSample, error) {
 	for iteration := 0; ; iteration++ {
 		rx, ry := p[0]-x, p[1]-y
 		err := math.Hypot(rx, ry)
-		if err <= 1e-7 {
+		if err <= tol {
 			return makeWaveSample(p, dx, dy, velocity)
 		}
 		if iteration == 64 {

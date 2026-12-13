@@ -56,9 +56,15 @@ type sceneNode struct {
 	lodEpoch         uint64
 	lodTier          int
 	noPickIndex      bool // SetNodePickIndexing turned indexing off here.
+	boundsExcluded   bool // SetNodeBoundsExcluded omitted this subtree from Scene.Bounds.
 	worldDirty       bool
 	world64Dirty     bool
 	drawOrder        DrawOrder
+}
+
+type validVisit struct {
+	id     NodeID
+	parent nt3dmath.Mat4
 }
 
 type visibleVisit struct {
@@ -106,6 +112,7 @@ type Scene struct {
 	visibleSeqValid  bool
 	visitStack       []visibleVisit
 	placedScratch    []visiblePlaced
+	validStack       []validVisit
 	dirtyStack       []NodeID
 	lightVisitStack  []NodeID
 	frameLights      []Light
@@ -462,6 +469,9 @@ func (s *Scene) SetTransform(id NodeID, m nt3dmath.Mat4) error {
 	if !ok {
 		return fmt.Errorf("nt3d: unknown node %d", id)
 	}
+	if n.Local == m {
+		return nil
+	}
 	if _, ok := m.InverseAffine(); !ok || m.Determinant3() <= 0 {
 		return errors.New("nt3d: transform must be invertible, affine, and orientation-preserving")
 	}
@@ -483,26 +493,23 @@ func (s *Scene) SetTransform(id NodeID, m nt3dmath.Mat4) error {
 // multiplying as world does, so a scene of n nodes updates every transform
 // in time proportional to n, not n².
 func (s *Scene) validSubtree(id NodeID) bool {
-	type visit struct {
-		id     NodeID
-		parent nt3dmath.Mat4
-	}
 	// Root is its own parent, so its walk starts from Identity, not world(Root).
 	start := nt3dmath.Identity()
 	if id != Root {
 		start = s.localWorld(s.nodes[id].Parent)
 	}
-	stack := []visit{{id, start}}
-	for len(stack) > 0 {
-		v := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
+	s.validStack = append(s.validStack[:0], validVisit{id, start})
+	for len(s.validStack) > 0 {
+		v := s.validStack[len(s.validStack)-1]
+		s.validStack = s.validStack[:len(s.validStack)-1]
 		n := s.nodes[v.id]
 		w := v.parent.Mul(n.Local)
 		if _, ok := w.InverseAffine(); !ok || w.Determinant3() <= 0 {
+			s.validStack = s.validStack[:0]
 			return false
 		}
 		for _, c := range n.Children {
-			stack = append(stack, visit{c, w})
+			s.validStack = append(s.validStack, validVisit{c, w})
 		}
 	}
 	return true
@@ -838,12 +845,39 @@ func (s *Scene) Clear() {
 	}
 }
 
-// Bounds returns the world-space bounds of everything visible.
+// SetNodeBoundsExcluded controls whether id and its descendants are omitted
+// from Scene.Bounds while remaining visible in rendered frames (for example
+// debug overlays, gizmos, and reference grids that should not inflate camera
+// auto-fit).
+func (s *Scene) SetNodeBoundsExcluded(id NodeID, excluded bool) error {
+	n, ok := s.nodes[id]
+	if !ok {
+		return fmt.Errorf("nt3d: unknown node %d", id)
+	}
+	if n.boundsExcluded != excluded {
+		n.boundsExcluded = excluded
+		s.changed(false, false)
+	}
+	return nil
+}
+
+// NodeBoundsExcluded reports the local bounds-exclusion flag set on id by
+// SetNodeBoundsExcluded.
+func (s *Scene) NodeBoundsExcluded(id NodeID) (bool, error) {
+	n, ok := s.nodes[id]
+	if !ok {
+		return false, fmt.Errorf("nt3d: unknown node %d", id)
+	}
+	return n.boundsExcluded, nil
+}
+
+// Bounds returns the world-space bounds of everything visible and not excluded
+// by SetNodeBoundsExcluded.
 func (s *Scene) Bounds() (b nt3dmath.AABB) {
 	_ = s.UpdateDeformations() // On an invalid procedural pose retain the last valid mesh.
 	for _, id := range s.order {
 		n := s.nodes[id]
-		if n.geometry == nil || !s.visible(id) {
+		if n.geometry == nil || !s.includedInBounds(id) {
 			continue
 		}
 		world := s.world(id)
@@ -862,6 +896,19 @@ func (s *Scene) Bounds() (b nt3dmath.AABB) {
 		}
 	}
 	return
+}
+
+func (s *Scene) includedInBounds(id NodeID) bool {
+	for {
+		n := s.nodes[id]
+		if !n.Visible || n.boundsExcluded {
+			return false
+		}
+		if id == Root {
+			return true
+		}
+		id = n.Parent
+	}
 }
 
 func geometryWorldBounds(g *Geometry, world nt3dmath.Mat4) nt3dmath.AABB {

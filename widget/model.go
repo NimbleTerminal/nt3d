@@ -60,6 +60,7 @@ type Model struct {
 	started, busy, dirty, closed      bool
 	forceGlyph                        bool
 	disableDefaultKeyBindings         bool
+	keys                              KeyMap
 	wire                              string
 	zones                             *zone.Manager
 	ownZones                          bool
@@ -205,7 +206,7 @@ func New(scene *nt3d.Scene, width, height int, opts ...Option) *Model {
 	if scene == nil {
 		scene = nt3d.NewScene()
 	}
-	m := &Model{scene: scene, sceneRevision: scene.Revision(), camera: nt3d.DefaultCamera(), lighting: nt3d.DefaultLighting(), background: color.RGBA{235, 238, 242, 255}, renderer: nt3d.NewGPURenderer(), id: nextID.Add(1), dirty: true, kittyFormat: picture.KittyFormatZlib}
+	m := &Model{scene: scene, sceneRevision: scene.Revision(), camera: nt3d.DefaultCamera(), lighting: nt3d.DefaultLighting(), background: color.RGBA{235, 238, 242, 255}, renderer: nt3d.NewGPURenderer(), id: nextID.Add(1), dirty: true, kittyFormat: picture.KittyFormatZlib, keys: DefaultKeyMap()}
 	for _, o := range opts {
 		o(m)
 	}
@@ -372,6 +373,49 @@ func (m *Model) Fit() tea.Cmd {
 		aspect = float64(m.width) / float64(2*m.height)
 	}
 	return m.SetCamera(m.camera.Fit(m.scene.Bounds(), aspect))
+}
+
+// ToggleProjection switches the widget's camera between Orthographic and
+// Perspective projection and schedules a render.
+func (m *Model) ToggleProjection() tea.Cmd {
+	if m.camera.Projection == nt3d.Orthographic {
+		m.camera.Projection = nt3d.Perspective
+	} else {
+		m.camera.Projection = nt3d.Orthographic
+	}
+	m.camera = adopt(m.camera)
+	m.lastInput = time.Now()
+	return m.changed(false)
+}
+
+// AutoRotate reports whether automatic camera rotation is enabled.
+func (m *Model) AutoRotate() bool { return m.camera.AutoRotate }
+
+// SetAutoRotate turns automatic camera rotation on or off and schedules a
+// render.
+func (m *Model) SetAutoRotate(enabled bool) tea.Cmd {
+	m.camera.AutoRotate = enabled
+	m.camera = adopt(m.camera)
+	m.wake++
+	m.lastInput = time.Now()
+	return m.changed(false)
+}
+
+// ForceGlyph reports whether terminal output is forced to glyph rendering
+// instead of following the session's Kitty graphics capability.
+func (m *Model) ForceGlyph() bool { return m.forceGlyph }
+
+// SetForceGlyph forces glyph rendering on (true) or returns the picture to
+// automatic Kitty/glyph selection (false), scheduling a re-render when changed.
+func (m *Model) SetForceGlyph(force bool) tea.Cmd {
+	if m.forceGlyph == force {
+		return nil
+	}
+	m.forceGlyph = force
+	m.lastInput = time.Now()
+	cleanup := m.togglePicture()
+	render := m.changed(false)
+	return tea.Batch(cleanup, render)
 }
 
 // adopt is the camera the widget keeps for one it is given: as it is used,
