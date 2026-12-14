@@ -50,6 +50,33 @@ func (p RayProbe) Enter(lower, upper Vec3, near, far float32) (float32, bool) {
 	return near, true
 }
 
+// Span returns the stretch of the ray inside the box from lower to upper,
+// within near..far: where it enters, no less than near, where it leaves, no
+// more than far, and whether any of it is inside. A ray that starts inside
+// the box enters it at near. A ray marcher steps from the first to the
+// second.
+func (p RayProbe) Span(lower, upper Vec3, near, far float32) (enter, leave float32, ok bool) {
+	lo := [3]float32{lower.X, lower.Y, lower.Z}
+	hi := [3]float32{upper.X, upper.Y, upper.Z}
+	for k := range 3 {
+		if math.IsInf(float64(p.Inverse[k]), 0) {
+			if p.Origin[k] < lo[k] || p.Origin[k] > hi[k] {
+				return 0, 0, false
+			}
+			continue
+		}
+		t0, t1 := (lo[k]-p.Origin[k])*p.Inverse[k], (hi[k]-p.Origin[k])*p.Inverse[k]
+		if t0 > t1 {
+			t0, t1 = t1, t0
+		}
+		near, far = max(near, t0), min(far, t1)
+		if !(far >= near) {
+			return 0, 0, false
+		}
+	}
+	return near, far, true
+}
+
 // Hits reports whether r, from its origin onward, meets the box. An empty box
 // is never met.
 func (b AABB) Hits(r Ray) bool {

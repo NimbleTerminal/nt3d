@@ -86,3 +86,34 @@ func TestMat4Outside(t *testing.T) {
 		}
 	}
 }
+
+// Span is the stretch of a ray inside a box: where it enters and where it
+// leaves, held to near..far, which is what a ray marcher steps across.
+func TestRayProbeSpan(t *testing.T) {
+	unit := box(Vec3{-1, -1, -1}, Vec3{1, 1, 1})
+	for _, c := range []struct {
+		name         string
+		ray          Ray
+		near, far    float32
+		enter, leave float32
+		hit          bool
+	}{
+		{"through the middle", Ray{Vec3{X: -5}, Vec3{X: 1}}, 0, inf, 4, 6, true},
+		{"origin inside starts at near", Ray{Vec3{}, Vec3{X: 1}}, 0, inf, 0, 1, true},
+		{"far cuts the stretch short", Ray{Vec3{X: -5}, Vec3{X: 1}}, 0, 5, 4, 5, true},
+		{"near starts it late", Ray{Vec3{X: -5}, Vec3{X: 1}}, 5.5, inf, 5.5, 6, true},
+		{"far before the box", Ray{Vec3{X: -5}, Vec3{X: 1}}, 0, 3, 0, 0, false},
+		{"pointing away", Ray{Vec3{X: -5}, Vec3{X: -1}}, 0, inf, 0, 0, false},
+		{"parallel outside a slab", Ray{Vec3{X: -5, Y: 2}, Vec3{X: 1}}, 0, inf, 0, 0, false},
+		{"direction need not be unit", Ray{Vec3{X: -5}, Vec3{X: 2}}, 0, inf, 2, 3, true},
+		{"diagonal", Ray{Vec3{X: -3, Y: -2}, Vec3{X: 1, Y: 1}}, 0, inf, 2, 3, true},
+	} {
+		enter, leave, ok := c.ray.Probe().Span(unit.Min, unit.Max, c.near, c.far)
+		if ok != c.hit || ok && (enter != c.enter || leave != c.leave) {
+			t.Errorf("%s: Span = %v..%v, %v; want %v..%v, %v", c.name, enter, leave, ok, c.enter, c.leave, c.hit)
+		}
+	}
+	if _, _, ok := (Ray{Vec3{X: -5}, Vec3{X: float32(math.NaN())}}).Probe().Span(unit.Min, unit.Max, 0, inf); ok {
+		t.Error("a ray with a NaN direction has no stretch inside a box")
+	}
+}
