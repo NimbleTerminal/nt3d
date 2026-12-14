@@ -15,6 +15,13 @@ vars:
   # the NimbleTerminal fuzzing fleet (fuzz.nimbleterminal.com) runs them continuously.
   FUZZ_TARGETS: .:FuzzCamera .:FuzzClipLine .:FuzzNewHDREnvironment .:FuzzNewHDRLightMap .:FuzzSceneFrame .:FuzzFramePickAndStats .:FuzzGaussianCloud .:FuzzSceneAssetLOD .:FuzzWGSLDeclarations cam:FuzzPathAndScale cam/spec:FuzzParse clod:FuzzBuildSelect fur:FuzzFur aabbtree:FuzzTreeOperations collide:FuzzRayCast collide:FuzzMoveCapsule geo:FuzzGeodetic geo:FuzzRegionBox globe:FuzzDecodeTile globe:FuzzUpdate tiles3d:FuzzParseTileset tiles3d:FuzzParseSubtree tiles3d:FuzzDecodePropertyTable tiles3d:FuzzUnwrapB3DM tiles3d:FuzzResolve tiles3d/scene:FuzzStream sh:FuzzRotateEvaluate water:FuzzWavesAndBuoyancy widget:FuzzUpdate mesh:FuzzDecodeSTL mesh:FuzzDecodeOBJ mesh:FuzzDecodePLY mesh:FuzzDecode3MF mesh:FuzzDecodeConf mesh:FuzzTriangulate mesh/gltf:FuzzDecode mesh/gltf:FuzzDecodeKTX2 mesh/gltf:FuzzDecodeMeshopt mesh/sog:FuzzDecode mesh/spz:FuzzDecode
   FUZZTIME: 10s
+  # The packages task bench runs, as a package of this module or
+  # MODULE_DIR:package for another module of the repository.
+  BENCH_PKGS: . ./math ./sh ./aabbtree ./cam ./clod ./collide ./mesh ./mesh/gltf ./mesh/sog ./mesh/spz ./tiles3d ./globe examples/demos:./internal/demo
+  # Every toolchain task bench knows: Go natively, Go's WebAssembly under Node
+  # (js) and wasmtime (wasip1), and TinyGo's under the same two.
+  BENCH_TOOLCHAINS: gc gc-js gc-wasip1 tinygo-js tinygo-wasip1
+  BENCHSTAT: go run golang.org/x/perf/cmd/benchstat@v0.0.0-20261009192801-be2c69fb417e
 
 tasks:
   default:
@@ -66,6 +73,86 @@ tasks:
       - GOMAXPROCS=1 go -C host test -mod=readonly -parallel=1 -run='^$' -fuzz='^FuzzRecognizer$' -fuzztime={{.FUZZTIME}} ./gesture
       - GOMAXPROCS=1 go -C host test -mod=readonly -parallel=1 -run='^$' -fuzz='^FuzzFit$' -fuzztime={{.FUZZTIME}} .
       - GOMAXPROCS=1 go -C examples/globe test -mod=readonly -parallel=1 -run='^$' -fuzz='^FuzzPMTiles$' -fuzztime={{.FUZZTIME}} .
+  bench:
+    desc: Run the benchmarks under each toolchain into dist/bench/TOOLCHAIN.txt and compare them with benchstat (vars BENCH, PKGS, TOOLCHAINS, COUNT, BENCHTIME, OUT, BASE)
+    silent: true
+    vars:
+      BENCH: '{{.BENCH | default "."}}'
+      PKGS: '{{.PKGS | default .BENCH_PKGS}}'
+      TOOLCHAINS: '{{.TOOLCHAINS | default .BENCH_TOOLCHAINS}}'
+      COUNT: '{{.COUNT | default "6"}}'
+      BENCHTIME: '{{.BENCHTIME | default "1s"}}'
+      OUT: '{{.OUT | default "dist/bench"}}'
+      BASE: '{{.BASE | default ""}}'
+    cmds:
+      - |
+        root=$(pwd)
+        out="$root/{{.OUT}}"
+        mkdir -p "$out"
+        # Go's own runners for js (Node) and wasip1 (wasmtime).
+        export PATH="$(go env GOROOT)/lib/wasm:$PATH"
+        bench='{{.BENCH}}'
+        done=""
+        for tc in {{.TOOLCHAINS}}; do
+          case $tc in
+            gc) need=go ;;
+            gc-js|tinygo-js) need=node ;;
+            gc-wasip1|tinygo-wasip1) need=wasmtime ;;
+            *) echo "bench: unknown toolchain $tc (one of {{.BENCH_TOOLCHAINS}})"; exit 1 ;;
+          esac
+          case $tc in tinygo-*) command -v tinygo >/dev/null 2>&1 || need=tinygo ;; esac
+          if ! command -v $need >/dev/null 2>&1; then
+            echo "bench: skipping $tc: no $need"
+            continue
+          fi
+          : > "$out/$tc.txt"
+          : > "$out/$tc.log"
+          for spec in {{.PKGS}}; do
+            case $spec in
+              *:*) dir=${spec%%:*}; pkg=${spec#*:} ;;
+              *) dir=.; pkg=$spec ;;
+            esac
+            echo "bench: $tc $spec"
+            status=0
+            case $tc in
+              gc) (cd "$root/$dir" && go test -mod=readonly -run '^$' -bench "$bench" -benchmem -count {{.COUNT}} -benchtime {{.BENCHTIME}} "$pkg") ;;
+              gc-js) (cd "$root/$dir" && GOOS=js GOARCH=wasm go test -mod=readonly -run '^$' -bench "$bench" -benchmem -count {{.COUNT}} -benchtime {{.BENCHTIME}} "$pkg") ;;
+              gc-wasip1) (cd "$root/$dir" && GOOS=wasip1 GOARCH=wasm go test -mod=readonly -run '^$' -bench "$bench" -benchmem -count {{.COUNT}} -benchtime {{.BENCHTIME}} "$pkg") ;;
+              tinygo-js) (cd "$root/$dir" && tinygo test -target=wasm -gc=boehm -run '^$' -bench "$bench" -benchmem -count {{.COUNT}} -benchtime {{.BENCHTIME}} "$pkg") ;;
+              tinygo-wasip1) (cd "$root/$dir" && tinygo test -target=wasip1 -gc=boehm -run '^$' -bench "$bench" -benchmem -count {{.COUNT}} -benchtime {{.BENCHTIME}} "$pkg") ;;
+            esac > "$out/.run" 2>&1 || status=$?
+            if [ $status -eq 0 ]; then
+              cat "$out/.run" >> "$out/$tc.txt"
+            else
+              # A package a toolchain cannot build or run is noted and passed over.
+              echo "bench: $tc could not run $spec; see {{.OUT}}/$tc.log"
+              { echo "=== $spec"; cat "$out/.run"; } >> "$out/$tc.log"
+            fi
+          done
+          rm -f "$out/.run"
+          done="$done $tc"
+        done
+        cd "$out"
+        bs() { {{.BENCHSTAT}} -ignore goos,goarch,cpu,/gomaxprocs "$@"; }
+        files=""
+        for tc in $done; do files="$files $tc.txt"; done
+        if [ -n "$files" ]; then
+          # The toolchains side by side, the first as the baseline.
+          bs $files > toolchains.txt 2>&1 || true
+          echo "bench: toolchains compared in {{.OUT}}/toolchains.txt"
+        fi
+        if [ -n '{{.BASE}}' ]; then
+          base='{{.BASE}}'
+          case $base in /*) ;; *) base="$root/$base" ;; esac
+          for tc in $done; do
+            if [ -f "$base/$tc.txt" ]; then
+              cp "$base/$tc.txt" "base-$tc.txt"
+              bs "base-$tc.txt" "$tc.txt" > "since-base-$tc.txt" 2>&1 || true
+              rm -f "base-$tc.txt"
+              echo "bench: $tc against {{.BASE}} in {{.OUT}}/since-base-$tc.txt"
+            fi
+          done
+        fi
   test-gpu:
     desc: Explicit hardware GPU tests (fail if no GPU is available)
     cmds:

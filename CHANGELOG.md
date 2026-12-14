@@ -61,6 +61,7 @@ away from it (see [Changed](#changed)).
 | Scene queries & bounds opt-out | `Scene.NodeParent`, `NodeName`, `NodeTransform`, `NodeWorldTransform`, `TopologyRevision`, `SetNodeBoundsExcluded` | Zero-alloc hierarchy and `float64` world-pose queries, topology-only counter, and `Scene.Bounds` exclusion for overlays and gizmos |
 | Widget keymaps & actions | `nt3d/widget` | Dependency-free `KeyMap`, `DefaultKeyMap`, `WithKeyMap`, `SetKeyMap`, and programmatic `ToggleProjection`, `SetForceGlyph`, `SetAutoRotate` |
 | Large-world buoyancy | `nt3d/water` | `BodyState.Origin`, `BodyStateFromMat4d`, and ULP-scaled `WaveSurface.AtWorld` preserve `float64` probe spacing and wave torque |
+| Benchmarks | `task bench` | Decoders, every gallery demo, scenes at scale, and math kernels, timed under Go and TinyGo, natively and as WebAssembly, and compared with `benchstat` |
 
 The guide has new pages for [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/), [A window or a page](https://nimbleterminal.github.io/nt3d/docs/guide/host/), and [The globe](https://nimbleterminal.github.io/nt3d/docs/guide/globe/).
 
@@ -146,6 +147,10 @@ replace github.com/charmbracelet/ultraviolet => github.com/neomantra/ultraviolet
 - `Scene.SetNodeBoundsExcluded` (`NodeBoundsExcluded`) omits a node and its descendants from `Scene.Bounds` while keeping them visible in rendered frames and shadow fitting, so debug wireframes, 3D gizmos, and reference grids do not inflate `Camera.Fit`.
 - `nt3d/widget` adds a dependency-free `KeyMap` (`DefaultKeyMap`, `WithKeyMap`, `Model.SetKeyMap`, `Model.KeyMap`) mapping `tea.KeyPressMsg.String()` slices to each built-in camera and display action so host programs can unbind or rebind individual keys without `WithDefaultKeyBindings(false)`'s all-or-nothing toggle, plus direct action methods `ToggleProjection`, `AutoRotate` / `SetAutoRotate`, and `ForceGlyph` / `SetForceGlyph` alongside `Fit`.
 - `nt3d/water` adds `BodyState.Origin [3]float64` (matching `Scene.SetNodeOrigin` and `Camera.Origin`) and `BodyStateFromMat4d`, evaluating hull probe world coordinates and water immersion in `float64` inside `BuoyantHull.Forces` and scaling `WaveSurface.AtWorld`'s Newton convergence tolerance with `float64` ULP so multi-probe hulls retain sub-millimeter probe spacing and wave pitch/roll torque at planetary coordinates (~25,000 km).
+
+### Benchmarks (`task bench`)
+
+- `task bench` runs the benchmarks under Go natively, Go's WebAssembly under Node (`js`) and wasmtime (`wasip1`), and TinyGo's under both, and compares them with `benchstat`, toolchain against toolchain and against an earlier run (`BASE`). New benchmarks cover the decoders (`nt3d/mesh`, `nt3d/mesh/gltf`, `nt3d/mesh/sog`, `nt3d/mesh/spz`, `nt3d/tiles3d`, globe tiles), every gallery demo drawn with the software renderer (`BenchmarkDemos`), picks and software frames of 64 splat tiles and 64 meshes, `GaussianCloud` patching, per-frame UV and color animation, `MergeGeometry`, and the kernels of `nt3d/math`, `nt3d/sh` and `nt3d/collide`. See the guide's [Benchmarks](https://nimbleterminal.github.io/nt3d/docs/guide/development/#benchmarks).
 
 ### Changed
 

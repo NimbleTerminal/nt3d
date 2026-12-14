@@ -26,6 +26,7 @@ The library (`nimbleterminal.dev/nt3d`) is one module, `host/` (`nimbleterminal.
 | `task ci` | format check, race tests (five of which load `examples/canvas`, `examples/globe`, `examples/splats`, `examples/shaders`, and `examples/video` in a headless Chrome and hold that they draw—including TinyGo `-gc=boehm` builds for `canvas` and `globe` when `tinygo` is installed, every gallery demo's shaders in `shaders`, and a video element in `video`; they are skipped where there is no Chrome with WebGPU, and fail there with `NT3D_BROWSER_TEST=required`), vet (which also type-checks the GPU tests across native and `js/wasm`), native builds, the WebAssembly gallery build, `check-ios` (when Xcode is installed), and `check-tinygo` (when `tinygo` is installed) |
 | `task test-gpu` | the GPU tests across `.`, `./clod`, `./globe`, `examples/demos`, and `examples/gpuboxes`, which need a real WebGPU adapter and fail without one |
 | `task fuzz-smoke` | run all 46 fuzz targets across the library, `host`, and `examples/globe` briefly on one CPU |
+| `task bench` | run the benchmarks under Go natively, Go's WebAssembly under Node and wasmtime, and TinyGo's under both, and compare them with `benchstat` (see [Benchmarks](#benchmarks)) |
 | `task build-web`, `task serve` | build the browser gallery into `dist/web`, and serve it at http://localhost:8768 (`task build-web-tinygo` and `task serve DIR=dist/web-tiny` build and serve it with TinyGo `-gc=boehm`) |
 | `task build-tinygo` | build the browser gallery (`dist/web-tiny`) and every browser host example (`dist/*-tiny`) for WebAssembly with TinyGo (`-target wasm -no-debug -gc=boehm`) |
 | `task build-canvas-web`, `task serve-tls` | build the smallest windowed example for the browser (`task build-canvas-tinygo` with TinyGo), and serve it over HTTPS to a phone (see [On a phone](#on-a-phone)) |
@@ -153,6 +154,59 @@ The list is posted when the walk ends, about twenty seconds in desktop Chrome. `
 What Safari on an iPhone made of them is in `docs/performance/phone-shaders.md`.
 
 `DIR`, `ADDR` and `REPORT` change what is served, where, and the report file. Any page can use the channel: `POST` one JSON value of up to 1 MB to `/report`. The server behind the task is `cmd/nt3d-serve`, which binds `127.0.0.1:8443` and serves plain HTTP when given no `-addr` or certificate (`task serve-tls` passes `-addr :8443` so phones on the local network can reach it). `task canvas` runs the same app in a native window, where the mouse makes the gestures.
+
+## Benchmarks
+
+`task bench` runs the library's benchmarks under five toolchains and writes
+what each measured to `dist/bench/TOOLCHAIN.txt`:
+
+| Toolchain | Runs as |
+| --- | --- |
+| `gc` | `go test`, natively |
+| `gc-js` | `GOOS=js GOARCH=wasm go test`, under Node |
+| `gc-wasip1` | `GOOS=wasip1 GOARCH=wasm go test`, under wasmtime |
+| `tinygo-js` | `tinygo test -target=wasm -gc=boehm`, under Node |
+| `tinygo-wasip1` | `tinygo test -target=wasip1 -gc=boehm`, under wasmtime |
+
+A toolchain whose runner is not installed is skipped, and a package one
+cannot build or run is noted in `dist/bench/TOOLCHAIN.log` and passed over.
+`dist/bench/toolchains.txt` is `benchstat`'s table of them side by side,
+native Go the baseline.
+
+What is measured:
+
+- **Decoders**: PLY, STL, OBJ, Gaussian PLY, glTF, SOG and SPZ in
+  `nt3d/mesh`, tilesets, subtrees and property tables in `nt3d/tiles3d`, and
+  globe tiles. They set the time to a first frame, and are where compilers
+  differ most.
+- **Every gallery demo** (`BenchmarkDemos` in `examples/demos`): the still
+  picture each draws with the software renderer, its scene built outside
+  the timer.
+- **Scenes at scale** in the root package: frames of a 4,081-node city
+  (`BenchmarkCityScene…`), picks and software frames of 64 splat tiles and
+  64 meshes, patching a `GaussianCloud`, and animating 1,000 panels' UVs and
+  colors.
+- **Kernels**: `nt3d/math`, `nt3d/sh`, `nt3d/collide`, `nt3d/aabbtree`,
+  `nt3d/clod`, `nt3d/cam`, `MergeGeometry` and `GenerateTangents`.
+
+Narrow a run with `BENCH` (a `-bench` pattern), `PKGS` (packages, or
+`MODULE_DIR:package` for another module of the repository) and `TOOLCHAINS`;
+`COUNT` (6) and `BENCHTIME` (`1s`) are passed to the test command. To see
+what a change did, keep a run and compare a later one with it: `BASE` names
+an earlier output directory, and `dist/bench/since-base-TOOLCHAIN.txt` is the
+comparison for each toolchain.
+
+```sh
+task bench OUT=dist/bench-before
+# … change something …
+task bench BASE=dist/bench-before PKGS=./mesh TOOLCHAINS="gc tinygo-wasip1"
+```
+
+A run worth keeping is recorded in `docs/performance/`, naming the kind of
+machine but nothing of the machine itself. A new benchmark keeps its result
+in a package variable after its loop, as TinyGo removes work whose result is
+unused, builds its input before the timer starts, and is small enough for a
+WebAssembly runtime's memory.
 
 ## Recording the demos
 

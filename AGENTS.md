@@ -99,6 +99,13 @@ packages and files and explains what holds the three renderers together.
   tablet, and the browser pages post back what they observed (see the guide's
   Development page). Record what is learned in `docs/performance/`, with
   nothing of the machine or network that served it.
+- `task bench` times the benchmarks under Go natively, Go's WebAssembly, and
+  TinyGo's, and compares them with `benchstat`; keep an earlier run and pass
+  it as `BASE` to see what a change did. A benchmark builds its input before
+  the timer, keeps its result in a package variable after the loop (TinyGo
+  removes unused work), fits a WebAssembly runtime's memory, and runs under
+  every toolchain in `BENCH_TOOLCHAINS`. A package with benchmarks is in
+  `BENCH_PKGS`.
 - `task fuzz-smoke` runs every fuzz target briefly. Add new targets to
   `FUZZ_TARGETS` in `Taskfile.yml` so both `task fuzz-smoke` and the
   NimbleTerminal fuzzing fleet run them, and keep seeds under about 1 KB so

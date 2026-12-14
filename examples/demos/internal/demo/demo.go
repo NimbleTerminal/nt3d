@@ -995,6 +995,10 @@ func mapImage(topo bool) *image.RGBA {
 // pictures, which the tests compare every demo against, are smaller.
 var snapshotSize = [2]int{960, 640}
 
+// snapshotHook, when a benchmark sets it, is handed the demo ready to take
+// its --snapshot picture and takes it instead of run, which writes no file.
+var snapshotHook func(d *demo, width, height int) error
+
 func run(proceduralDefault bool, kind sceneMode) error {
 	procedural := flag.Bool("procedural", proceduralDefault, "generate plasma textures with a GPU shader (CPU image fallback)")
 	animate := flag.Bool("animate", kind != sceneAABB, "animate the scene or procedural phase (a toggles pause); the AABB demo starts still")
@@ -1278,6 +1282,9 @@ func run(proceduralDefault bool, kind sceneMode) error {
 			if err := d.settleTiles(snapshotSize[0], snapshotSize[1]); err != nil {
 				return err
 			}
+		}
+		if snapshotHook != nil {
+			return snapshotHook(d, snapshotSize[0], snapshotSize[1])
 		}
 		img, used, err := d.view.Snapshot(snapshotSize[0], snapshotSize[1])
 		if err != nil {
