@@ -70,28 +70,57 @@ func findIPadSimulator() (string, error) {
 	return fallback, nil
 }
 
+func skipIOSSimulatorInCI() bool {
+	return os.Getenv("CI") != "" && os.Getenv("NT3D_IOS_SIM_TEST") != "required"
+}
+
+func requireIPadSimulator(t *testing.T) string {
+	t.Helper()
+	if skipIOSSimulatorInCI() {
+		t.Skip("skipping iOS Simulator runtime test in CI (set NT3D_IOS_SIM_TEST=required to run; task check-ios covers SDK vet, c-archive, and swiftc linking)")
+	}
+	required := os.Getenv("NT3D_IOS_SIM_TEST") == "required"
+	udid, err := findIPadSimulator()
+	if err != nil || udid == "" {
+		if required {
+			t.Fatalf("no iPad simulator available (err=%v); set NT3D_IOS_SIM_TEST=required outside sandbox", err)
+		}
+		t.Skipf("no iPad simulator available (err=%v); set NT3D_IOS_SIM_TEST=required outside sandbox", err)
+	}
+	return udid
+}
+
+// CI skips booting CoreSimulator during go test unless NT3D_IOS_SIM_TEST=required
+// opts in explicitly (task check-ios covers iphoneos SDK vet and linking in CI).
+func TestIOSSimulatorGateSkipsInCIUnlessRequired(t *testing.T) {
+	t.Setenv("CI", "true")
+	t.Setenv("NT3D_IOS_SIM_TEST", "")
+	if !skipIOSSimulatorInCI() {
+		t.Fatal("expected iOS Simulator tests to skip when CI=true and NT3D_IOS_SIM_TEST is unset")
+	}
+
+	t.Setenv("NT3D_IOS_SIM_TEST", "required")
+	if skipIOSSimulatorInCI() {
+		t.Fatal("expected NT3D_IOS_SIM_TEST=required to override CI skip")
+	}
+
+	t.Setenv("CI", "")
+	t.Setenv("NT3D_IOS_SIM_TEST", "")
+	if skipIOSSimulatorInCI() {
+		t.Fatal("expected local runs with CI unset not to skip via CI gate")
+	}
+}
+
 // A failed iOS start — whether from Setup returning an error, ShowFailure
 // called without Run, or ShowFailure called inside a running frame — lays out
 // the failure banner at a non-zero height bounded to half the view and exposes
 // its text on screen in the simulator's accessibility tree; a second Run after
 // a failure clears the old host failure and draws frames again.
 //
-// Needs Xcode and CoreSimulator; skipped where unavailable unless
+// Needs Xcode and CoreSimulator; skipped in CI or where unavailable unless
 // NT3D_IOS_SIM_TEST=required.
 func TestIOSSimulatorFailureBannerShowsText(t *testing.T) {
-	required := os.Getenv("NT3D_IOS_SIM_TEST") == "required"
-	unavailable := func(format string, args ...any) {
-		t.Helper()
-		if required {
-			t.Fatalf(format, args...)
-		}
-		t.Skipf(format, args...)
-	}
-
-	udid, err := findIPadSimulator()
-	if err != nil || udid == "" {
-		unavailable("no iPad simulator available (err=%v); set NT3D_IOS_SIM_TEST=required outside sandbox", err)
-	}
+	udid := requireIPadSimulator(t)
 
 	hostDir, err := filepath.Abs(".")
 	if err != nil {
@@ -559,19 +588,7 @@ CODE_SIGN_STYLE = Automatic
 // --framework names, sets --plist-key entries, and exposes the bundled files
 // through ResourceDir() at runtime in the simulator.
 func TestIOSSimulatorBuildResourcesTagsAndLinks(t *testing.T) {
-	required := os.Getenv("NT3D_IOS_SIM_TEST") == "required"
-	unavailable := func(format string, args ...any) {
-		t.Helper()
-		if required {
-			t.Fatalf(format, args...)
-		}
-		t.Skipf(format, args...)
-	}
-
-	udid, err := findIPadSimulator()
-	if err != nil || udid == "" {
-		unavailable("no iPad simulator available (err=%v); set NT3D_IOS_SIM_TEST=required outside sandbox", err)
-	}
+	udid := requireIPadSimulator(t)
 
 	hostDir, err := filepath.Abs(".")
 	if err != nil {
