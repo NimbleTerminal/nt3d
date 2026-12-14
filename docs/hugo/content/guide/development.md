@@ -26,8 +26,9 @@ The library is one module. The demos in `examples/demos` are a second module, so
 | `task ci` | format check, race tests (four of which load `examples/canvas`, `examples/splats`, `examples/shaders` and `examples/video` in a headless Chrome and hold that they draw, the third with every gallery demo's shaders and the last from a video element; they are skipped where there is no Chrome with WebGPU, and fail there with `NT3D_BROWSER_TEST=required`), vet (which also type-checks the GPU tests), native builds, and the complete WebAssembly gallery build |
 | `task test-gpu` | the GPU tests, which need a real WebGPU adapter and fail without one |
 | `task fuzz-smoke` | run every decoder, math, and geometry fuzz target briefly on one CPU |
-| `task build-web`, `task serve` | build the browser gallery, and serve it at http://localhost:8768 |
-| `task build-canvas-web`, `task serve-tls` | build the smallest windowed example for the browser, and serve it over HTTPS to a phone (see [On a phone](#on-a-phone)) |
+| `task build-web`, `task serve` | build the browser gallery into `dist/web`, and serve it at http://localhost:8768 (`task build-web-tinygo` and `task serve DIR=dist/web-tiny` build and serve it with TinyGo `-gc=boehm`) |
+| `task build-tinygo` | build the browser gallery (`dist/web-tiny`) and every browser host example (`dist/*-tiny`) for WebAssembly with TinyGo (`-target wasm -no-debug -gc=boehm`) |
+| `task build-canvas-web`, `task serve-tls` | build the smallest windowed example for the browser (`task build-canvas-tinygo` with TinyGo), and serve it over HTTPS to a phone (see [On a phone](#on-a-phone)) |
 | `task build-canvas-ios`, `task build-splats-ios` | build `examples/canvas` or `examples/splats` as an iOS/iPadOS `.app` bundle (`iphonesimulator`, `iphoneos`, or signed `device`; see [Native iOS and iPadOS](#native-ios-and-ipados)) |
 | `task splats`, `task build-splats-web` | fly around a cloud of Gaussian splats and show what it costs, in a window and built for the browser (see [Measuring a device](#measuring-a-device)) |
 | `task shaders`, `task build-shaders-web` | draw every gallery demo in every variant and list the shaders and pipelines the compiler refused, in a window and built for a browser (see [Every shader through a browser's compiler](#every-shader-through-a-browsers-compiler)) |
@@ -59,7 +60,7 @@ The page also records what the browser does of its own accord with touches (page
 | `?cold&trace` | also asks for each pipeline a second time, asynchronously, and records when it is ready; Chrome readies them one by one, Safari all at once, later |
 | `?bare` | leaves touches to the browser, to see what it does with them |
 
-`task build-canvas-tinygo` builds the same with TinyGo and its Boehm collector into `dist/canvas-tiny`, a binary well under half the size; it needs `tinygo` installed. Serve it with `task serve-tls DIR=dist/canvas-tiny`. Where `tinygo` is installed, `task ci` builds `examples/canvas` and `examples/splats` with it (`task check-tinygo`), and the canvas browser test also loads the TinyGo build in a headless Chrome; both are skipped where there is no `tinygo`, as `check-ios` is without Xcode.
+`task build-canvas-tinygo` builds the same with TinyGo and its Boehm collector (`-target wasm -no-debug -gc=boehm`) into `dist/canvas-tiny`, a binary well under half the size; it needs `tinygo` installed. Serve it with `task serve-tls DIR=dist/canvas-tiny`. Every browser host example and the gallery have matching `-gc=boehm` TinyGo tasks (`build-globe-tinygo`, `build-splats-tinygo`, `build-gpuboxes-tinygo`, `build-shaders-tinygo`, `build-video-tinygo`, `build-wasm-tinygo` / `build-web-tinygo`, and `build-tinygo` for all of them). Where `tinygo` is installed, `task ci` builds every browser host example and a gallery demo with it (`task check-tinygo`), and the canvas and globe browser tests also load their TinyGo builds in a headless Chrome; both are skipped where there is no `tinygo`, as `check-ios` is without Xcode.
 
 What the first runs on an iPhone and an iPad found is in `docs/performance/phone-canvas.md`.
 

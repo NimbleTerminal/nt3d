@@ -7,6 +7,8 @@ env:
 vars:
   # Every demo: a command in examples/demos/cmd, built to bin/nt3d-NAME.
   DEMOS: terrain procedural dynamic shapes meshes models large fur mipmaps forest lights particles gaussians animation animate characters cloud aabb water toon campath room tiles
+  # Every browser gallery demo (DEMOS without CLI-only meshes).
+  GALLERY_DEMOS: terrain procedural dynamic shapes models large fur mipmaps forest lights particles gaussians animation animate characters cloud aabb water toon campath room tiles
   # Every tool: a command in cmd/nt3d-NAME, built to bin/nt3d-NAME.
   TOOLS: palette serve
   # Every fuzz target, as package:Function; fuzz-smoke runs each briefly, and
@@ -199,6 +201,31 @@ tasks:
       - task: build-wasm
       - task: web-assets
       - cp -R web/. dist/web/
+  build-wasm-tinygo:
+    desc: Build every browser gallery demo for WebAssembly with TinyGo and its Boehm collector into dist/web-tiny (needs tinygo)
+    cmds:
+      - for: {var: GALLERY_DEMOS}
+        cmd: mkdir -p dist/web-tiny/{{.ITEM}} && cd examples/demos && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/web-tiny/{{.ITEM}}/app.wasm ./cmd/{{.ITEM}}
+  web-assets-tinygo:
+    cmds:
+      - for: {var: GALLERY_DEMOS}
+        cmd: go -C examples/demos tool booba-assets --toolchain tinygo ../../dist/web-tiny/{{.ITEM}}/
+  build-web-tinygo:
+    desc: Build the consolidated browser gallery with TinyGo and its Boehm collector into dist/web-tiny (needs tinygo)
+    cmds:
+      - task: build-wasm-tinygo
+      - task: web-assets-tinygo
+      - cp -R web/. dist/web-tiny/
+  build-tinygo:
+    desc: Build the browser gallery and every browser host example for WebAssembly with TinyGo and its Boehm collector (needs tinygo)
+    cmds:
+      - task: build-web-tinygo
+      - task: build-canvas-tinygo
+      - task: build-globe-tinygo
+      - task: build-splats-tinygo
+      - task: build-shaders-tinygo
+      - task: build-video-tinygo
+      - task: build-gpuboxes-tinygo
   build-site:
     desc: Build the gallery with the guide at its /docs/, as Pages serves them (needs hugo, extended)
     cmds:
@@ -298,9 +325,11 @@ tasks:
     desc: Remove what the docs tasks generate
     cmds: [rm -rf docs/hugo/public docs/hugo/resources]
   serve:
-    desc: Serve the browser gallery after task build-web
+    desc: "Serve the browser gallery after task build-web (or DIR=dist/web-tiny after task build-web-tinygo)"
+    vars:
+      DIR: '{{.DIR | default "dist/web"}}'
     cmds:
-      - python3 -m http.server 8768 --bind 127.0.0.1 -d dist/web
+      - python3 -m http.server 8768 --bind 127.0.0.1 -d {{.DIR}}
   ci:
     cmds:
       - GOOS=js GOARCH=wasm go build -mod=readonly ./webxr
@@ -318,7 +347,7 @@ tasks:
       - task: check-tinygo
 
   check-tinygo:
-    desc: Build examples/canvas, examples/globe, and examples/splats for WebAssembly with TinyGo when tinygo is installed
+    desc: Build every browser host example and a Booba gallery demo for WebAssembly with TinyGo (-gc=boehm) when tinygo is installed
     cmds:
       - |
         if command -v tinygo >/dev/null 2>&1; then
@@ -327,6 +356,10 @@ tasks:
           (cd examples/canvas && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/canvas.wasm .)
           (cd examples/globe && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/globe.wasm .)
           (cd examples/splats && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/splats.wasm .)
+          (cd examples/gpuboxes && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/gpuboxes.wasm .)
+          (cd examples/video && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/video.wasm .)
+          (cd examples/shaders && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/shaders.wasm .)
+          (cd examples/demos && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/shapes.wasm ./cmd/shapes)
         fi
 
   check-ios:
@@ -537,6 +570,14 @@ tasks:
       - cp examples/shaders/web/index.html examples/shaders/web/shaders.js dist/shaders/
       - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/shaders/wasm_exec.js
 
+  build-shaders-tinygo:
+    desc: Build examples/shaders for the browser with TinyGo and its Boehm collector into dist/shaders-tiny (needs tinygo)
+    cmds:
+      - mkdir -p dist/shaders-tiny
+      - cd examples/shaders && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/shaders-tiny/app.wasm .
+      - cp examples/shaders/web/index.html examples/shaders/web/shaders.js dist/shaders-tiny/
+      - install -m 644 "$(tinygo env TINYGOROOT)/targets/wasm_exec.js" dist/shaders-tiny/wasm_exec.js
+
   build:video:
     internal: true
     cmds:
@@ -560,6 +601,14 @@ tasks:
       - cp examples/video/web/index.html examples/video/web/video.js dist/video/
       - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/video/wasm_exec.js
 
+  build-video-tinygo:
+    desc: Build examples/video for the browser with TinyGo and its Boehm collector into dist/video-tiny (needs tinygo)
+    cmds:
+      - mkdir -p dist/video-tiny
+      - cd examples/video && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/video-tiny/app.wasm .
+      - cp examples/video/web/index.html examples/video/web/video.js dist/video-tiny/
+      - install -m 644 "$(tinygo env TINYGOROOT)/targets/wasm_exec.js" dist/video-tiny/wasm_exec.js
+
   build-splats-tinygo:
     desc: Build examples/splats for the browser with TinyGo and its Boehm collector into dist/splats-tiny (needs tinygo)
     cmds:
@@ -579,6 +628,14 @@ tasks:
       - go -C examples/gpuboxes build -mod=readonly -o ../../dist/gpuboxes/app.wasm .
       - cp examples/gpuboxes/web/index.html dist/gpuboxes/
       - install -m 644 "$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/gpuboxes/wasm_exec.js
+
+  build-gpuboxes-tinygo:
+    desc: Build examples/gpuboxes for the browser with TinyGo and its Boehm collector into dist/gpuboxes-tiny (needs tinygo)
+    cmds:
+      - mkdir -p dist/gpuboxes-tiny
+      - cd examples/gpuboxes && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/gpuboxes-tiny/app.wasm .
+      - cp examples/gpuboxes/web/index.html dist/gpuboxes-tiny/
+      - install -m 644 "$(tinygo env TINYGOROOT)/targets/wasm_exec.js" dist/gpuboxes-tiny/wasm_exec.js
 
   build-canvas-tinygo:
     desc: Build examples/canvas for the browser with TinyGo and its Boehm collector into dist/canvas-tiny (needs tinygo)
