@@ -380,3 +380,61 @@ func TestFurKeepsTheCoat(t *testing.T) {
 		}
 	}
 }
+
+// Shells and Fins produce valid Geometry on zero-extent unmapped meshes and
+// preserve Tangents, NormalUV, and LightMapUV when the skin keeps a base
+// material that requires them.
+func TestFurValidatesDegenerateAndNormalMappedBaseMeshes(t *testing.T) {
+	coat, err := New(Config{Length: .05, Shells: 3})
+	check(t, err)
+
+	degen := nt3d.Geometry{
+		Vertices: []nt3d.Vertex{
+			{Position: nt3dmath.Vec3{X: 1, Y: 1, Z: 1}, Normal: nt3dmath.Vec3{Z: 1}},
+			{Position: nt3dmath.Vec3{X: 1, Y: 1, Z: 1}, Normal: nt3dmath.Vec3{Z: 1}},
+			{Position: nt3dmath.Vec3{X: 1, Y: 1, Z: 1}, Normal: nt3dmath.Vec3{Z: 1}},
+		},
+		Indices: []uint32{0, 1, 2},
+	}
+	shells, err := coat.Shells(degen)
+	check(t, err)
+	for i, sh := range shells {
+		if err := sh.Validate(); err != nil {
+			t.Fatalf("degenerate shell %d invalid: %v", i, err)
+		}
+	}
+	fins, err := coat.Fins(degen)
+	check(t, err)
+	check(t, fins.Validate())
+
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	for i := range img.Pix {
+		img.Pix[i] = 255
+	}
+	tex, err := nt3d.NewTexture(img)
+	check(t, err)
+	nmap, err := nt3d.NewNormalMap(img)
+	check(t, err)
+	sphere, err := nt3d.BuildSphere(nt3d.Sphere{
+		Radius:   1,
+		Segments: 8,
+		Rings:    6,
+		Material: &nt3d.Material{
+			Shading: nt3d.ShadePBR,
+			Texture: tex,
+			Normal:  nt3d.NormalStyle{Map: nmap},
+			PBR:     nt3d.PBRStyle{Roughness: 0.6},
+		},
+	})
+	check(t, err)
+	sphere, err = nt3d.GenerateTangents(sphere)
+	check(t, err)
+
+	nmShells, err := coat.Shells(sphere)
+	check(t, err)
+	for i, sh := range nmShells {
+		if err := sh.Validate(); err != nil {
+			t.Fatalf("normal-mapped shell %d failed Validate: %v", i, err)
+		}
+	}
+}

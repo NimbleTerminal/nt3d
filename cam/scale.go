@@ -206,28 +206,36 @@ type ClipScheduleOptions struct {
 	Samples          int     // Base sample intervals along [0, Duration] (default 64).
 }
 
+func finiteClipValue(v, hi float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v <= hi
+}
+
+const maxClipDistance = 1e100
+
 func (o ClipScheduleOptions) withDefaults() ClipScheduleOptions {
-	if !(o.PlanetRadius > 0) {
+	if !(o.PlanetRadius > 0) || !finiteClipValue(o.PlanetRadius, maxClipDistance) {
 		o.PlanetRadius = defaultPlanetRadius
 	}
-	if o.AtmosphereHeight < 0 {
+	if !finiteClipValue(o.AtmosphereHeight, maxClipDistance) {
+		o.AtmosphereHeight = defaultAtmosphereHeight
+	} else if o.AtmosphereHeight < 0 {
 		o.AtmosphereHeight = 0
 	} else if o.AtmosphereHeight == 0 {
 		o.AtmosphereHeight = defaultAtmosphereHeight
 	}
-	if !(o.NearRatio > 0 && o.NearRatio <= 0.45) {
+	if !(o.NearRatio > 0 && o.NearRatio <= 0.45) || math.IsNaN(o.NearRatio) {
 		o.NearRatio = defaultNearRatio
 	}
-	if !(o.MinNear > 0) {
+	if !(o.MinNear > 0) || !finiteClipValue(o.MinNear, maxClipDistance) {
 		o.MinNear = defaultMinNear
 	}
-	if !(o.MaxNear >= o.MinNear) {
+	if !(o.MaxNear >= o.MinNear) || !finiteClipValue(o.MaxNear, maxClipDistance) {
 		o.MaxNear = max(o.MinNear, defaultMaxNear)
 	}
-	if !(o.MinFar > o.MinNear*4) {
+	if !(o.MinFar > o.MinNear*4) || !finiteClipValue(o.MinFar, maxClipDistance*4) {
 		o.MinFar = max(o.MinNear*10, defaultMinFar)
 	}
-	if !(o.HorizonMargin >= 1.05) {
+	if !(o.HorizonMargin >= 1.05) || !finiteClipValue(o.HorizonMargin, 1e6) {
 		o.HorizonMargin = defaultHorizonMargin
 	}
 	if o.Samples <= 0 {
@@ -247,6 +255,8 @@ func ClipPlanesForHeight(heightM float64, opts ...ClipScheduleOptions) (near, fa
 	h := math.Max(0, heightM)
 	if math.IsNaN(h) || math.IsInf(h, 0) {
 		h = 0
+	} else if h > maxClipDistance {
+		h = maxClipDistance
 	}
 
 	near = math.Max(o.MinNear, math.Min(o.MaxNear, h*o.NearRatio))
@@ -255,8 +265,8 @@ func ClipPlanesForHeight(heightM float64, opts ...ClipScheduleOptions) (near, fa
 	}
 
 	R := o.PlanetRadius
-	horizon := math.Sqrt(h * (2*R + h))
-	atmoLimb := math.Sqrt(o.AtmosphereHeight * (2*R + o.AtmosphereHeight))
+	horizon := math.Hypot(h, math.Sqrt(2*R)*math.Sqrt(h))
+	atmoLimb := math.Hypot(o.AtmosphereHeight, math.Sqrt(2*R)*math.Sqrt(o.AtmosphereHeight))
 	far = math.Max(o.MinFar, o.HorizonMargin*(horizon+atmoLimb*math.Min(1.0, h/20_000.0)))
 	if far <= near*4 {
 		far = near * 4

@@ -225,3 +225,33 @@ func TestHeightTimingDescentSpeedProportionalToHeight(t *testing.T) {
 		}
 	}
 }
+
+// ClipPlanesForHeight always produces finite 0 < near < far even when options
+// or height carry NaN, Inf, or near-MaxFloat64 magnitudes.
+func TestClipPlanesForHeightStaysFiniteOnExtremeOptions(t *testing.T) {
+	cases := []struct {
+		h    float64
+		opts ClipScheduleOptions
+	}{
+		{0, ClipScheduleOptions{PlanetRadius: math.Inf(1), AtmosphereHeight: 0.25, NearRatio: 0.25}},
+		{1e200, ClipScheduleOptions{PlanetRadius: 1e200, AtmosphereHeight: 1e200, HorizonMargin: math.Inf(1)}},
+		{math.NaN(), ClipScheduleOptions{MinNear: math.Inf(1), MaxNear: math.NaN(), MinFar: math.Inf(1)}},
+		{1e300, ClipScheduleOptions{MinNear: 1e300, MaxNear: 1e305, MinFar: 1e307, HorizonMargin: 1e10}},
+	}
+	for i, tc := range cases {
+		near, far := ClipPlanesForHeight(tc.h, tc.opts)
+		if math.IsNaN(near) || math.IsNaN(far) || math.IsInf(near, 0) || math.IsInf(far, 0) || !(near > 0) || !(far > near) {
+			t.Fatalf("case %d: ClipPlanesForHeight(%g, %+v) = (%g, %g), want finite 0 < near < far", i, tc.h, tc.opts, near, far)
+		}
+	}
+
+	// Waypoints whose squared distance would overflow float64 to +Inf/NaN are
+	// refused by NewPath rather than evaluating to NaN positions.
+	_, err := NewPath(PathConfig{
+		Duration: time.Second,
+		Position: PositionTrack{Points: []Vec3d{{}, {Y: 1e160}}},
+	})
+	if err == nil {
+		t.Fatal("NewPath accepted 1e160 waypoint that overflows float64 arc length")
+	}
+}

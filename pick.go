@@ -58,6 +58,9 @@ func (s *Scene) Pick(camera Camera, f Frame, x, y, tolerance float32) *Hit {
 // ErrCPUReleased naming the node when any candidate draw along the pick ray had
 // its CPU geometry or cutout/sprite texture released after GPU upload.
 func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, error) {
+	if err := validateDrawOrder(f.DrawOrder, len(f.Draws)); err != nil {
+		return nil, err
+	}
 	if x < 0 || y < 0 || x >= float32(f.Width) || y >= float32(f.Height) || !validFloat(x, y, tolerance) || tolerance < 0 {
 		return nil, nil
 	}
@@ -130,6 +133,9 @@ func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, 
 			}
 			px, py := (cx/cw+1)*float32(f.Width)*.5, (1-cy/cw)*float32(f.Height)*.5
 			if g.PointStyle.Texture != nil {
+				if !g.PointStyle.Texture.valid() {
+					continue
+				}
 				r := f.pointRadius(g.PointStyle, p.Radius, cw, 1)
 				dx, dy := x-px, y-py
 				if max(dx, -dx) <= max(tolerance, r) && max(dy, -dy) <= max(tolerance, r) {
@@ -152,7 +158,11 @@ func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, 
 			verts := displacedVertices(&g, inst.world())
 			twoSided := g.Material.doubleSided()
 			for j := 0; j+2 < len(g.Indices); j += 3 {
-				a, b, c := verts[g.Indices[j]].Position, verts[g.Indices[j+1]].Position, verts[g.Indices[j+2]].Position
+				i0, i1, i2 := int(g.Indices[j]), int(g.Indices[j+1]), int(g.Indices[j+2])
+				if i0 >= len(verts) || i1 >= len(verts) || i2 >= len(verts) {
+					continue
+				}
+				a, b, c := verts[i0].Position, verts[i1].Position, verts[i2].Position
 				if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) {
 					set(TrianglePrimitive, j/3, j/3, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
 				}
@@ -239,13 +249,20 @@ func rayTriangleSided(r nt3dmath.Ray, a, b, c nt3dmath.Vec3, twoSided bool) (t, 
 // texture's alpha falls below the threshold, so renderers draw nothing there.
 func cutAt(g *Geometry, tri int, u, w float32) bool {
 	m := g.Material
-	if m == nil || !m.cutout() || m.Texture == nil {
+	if m == nil || !m.cutout() || m.Texture == nil || !m.Texture.valid() {
 		return false
 	}
 	var uv UV
 	if len(g.UV) > 0 {
 		i := 3 * tri
-		a, b, c := g.UV[g.Indices[i]], g.UV[g.Indices[i+1]], g.UV[g.Indices[i+2]]
+		if i+2 >= len(g.Indices) {
+			return false
+		}
+		ia, ib, ic := int(g.Indices[i]), int(g.Indices[i+1]), int(g.Indices[i+2])
+		if ia >= len(g.UV) || ib >= len(g.UV) || ic >= len(g.UV) {
+			return false
+		}
+		a, b, c := g.UV[ia], g.UV[ib], g.UV[ic]
 		s := 1 - u - w
 		uv = materialUV(m, UV{s*a.U + u*b.U + w*c.U, s*a.V + u*b.V + w*c.V})
 	}
@@ -338,7 +355,7 @@ func (s *Scene) pickIndex(f Frame, i int) *meshBVH {
 		return nil
 	}
 	geometry, slot := n.pickTarget(f.Draws[i].Revision)
-	if geometry == nil {
+	if geometry == nil || len(g.Indices) < len(geometry.Indices) || len(g.Vertices) < len(geometry.Vertices) {
 		return nil
 	}
 	if *slot == nil {
@@ -471,6 +488,9 @@ func (s *Scene) hasUnindexedLargeMesh(f Frame) bool {
 }
 
 func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32, gpuWorld nt3dmath.Vec3, gpuDepth float32, gpuOK bool) *Hit {
+	if validateDrawOrder(f.DrawOrder, len(f.Draws)) != nil {
+		return nil
+	}
 	if x < 0 || y < 0 || x >= float32(f.Width) || y >= float32(f.Height) || !validFloat(x, y, tolerance) || tolerance < 0 {
 		return nil
 	}
@@ -538,6 +558,9 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 			}
 			px, py := (cx/cw+1)*float32(f.Width)*.5, (1-cy/cw)*float32(f.Height)*.5
 			if g.PointStyle.Texture != nil {
+				if !g.PointStyle.Texture.valid() {
+					continue
+				}
 				r := f.pointRadius(g.PointStyle, p.Radius, cw, 1)
 				dx, dy := x-px, y-py
 				if max(dx, -dx) <= max(tolerance, r) && max(dy, -dy) <= max(tolerance, r) {
@@ -574,7 +597,11 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 						localHit.Z >= g.Bounds.Min.Z-eps && localHit.Z <= g.Bounds.Max.Z+eps) {
 					prevBest := best
 					for j := 0; j+2 < len(g.Indices); j += 3 {
-						a, b, c := verts[g.Indices[j]].Position, verts[g.Indices[j+1]].Position, verts[g.Indices[j+2]].Position
+						i0, i1, i2 := int(g.Indices[j]), int(g.Indices[j+1]), int(g.Indices[j+2])
+						if i0 >= len(verts) || i1 >= len(verts) || i2 >= len(verts) {
+							continue
+						}
+						a, b, c := verts[i0].Position, verts[i1].Position, verts[i2].Position
 						if max(a.X, max(b.X, c.X)) < minX || min(a.X, min(b.X, c.X)) > maxX ||
 							max(a.Y, max(b.Y, c.Y)) < minY || min(a.Y, min(b.Y, c.Y)) > maxY ||
 							max(a.Z, max(b.Z, c.Z)) < minZ || min(a.Z, min(b.Z, c.Z)) > maxZ {
@@ -591,7 +618,11 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 			}
 			if !matchedGPU {
 				for j := 0; j+2 < len(g.Indices); j += 3 {
-					a, b, c := verts[g.Indices[j]].Position, verts[g.Indices[j+1]].Position, verts[g.Indices[j+2]].Position
+					i0, i1, i2 := int(g.Indices[j]), int(g.Indices[j+1]), int(g.Indices[j+2])
+					if i0 >= len(verts) || i1 >= len(verts) || i2 >= len(verts) {
+						continue
+					}
+					a, b, c := verts[i0].Position, verts[i1].Position, verts[i2].Position
 					if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) {
 						set(TrianglePrimitive, j/3, j/3, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
 					}

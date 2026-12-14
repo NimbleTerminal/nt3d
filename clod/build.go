@@ -180,7 +180,8 @@ func cluster(b nt3dmath.AABB, pad float32, first, count uint32) Cluster {
 	padded.Include(b.Min.Sub(grow))
 	padded.Include(b.Max.Add(grow))
 	d := padded.Max.Sub(padded.Min)
-	return Cluster{Bounds: padded, Center: padded.Min.Add(padded.Max).Scale(.5), Radius: float32(math.Sqrt(float64(d.Dot(d)))) / 2, First: first, Count: count}
+	center := padded.Min.Scale(.5).Add(padded.Max.Scale(.5))
+	return Cluster{Bounds: padded, Center: center, Radius: float32(math.Sqrt(float64(d.Dot(d)))) / 2, First: first, Count: count}
 }
 
 type builder struct {
@@ -261,7 +262,8 @@ func (s *Set) progressive(positions []nt3dmath.Vec3, items []uint32) {
 	for _, i := range items {
 		b.Include(positions[i])
 	}
-	lo, extent := components(b.Min), components(b.Max.Sub(b.Min))
+	lo := [3]float64{float64(b.Min.X), float64(b.Min.Y), float64(b.Min.Z)}
+	extent := [3]float64{float64(b.Max.X) - lo[0], float64(b.Max.Y) - lo[1], float64(b.Max.Z) - lo[2]}
 	keys := slices.Grow(s.keys[:0], n)[:n]
 	for k, i := range items {
 		p := components(positions[i])
@@ -269,7 +271,7 @@ func (s *Set) progressive(positions []nt3dmath.Vec3, items []uint32) {
 		for axis := range 3 {
 			var q uint64
 			if extent[axis] > 0 {
-				q = uint64(min(1023, max(0, (p[axis]-lo[axis])/extent[axis]*1024)))
+				q = uint64(min(1023, max(0, (float64(p[axis])-lo[axis])/extent[axis]*1024)))
 			}
 			code |= spread(q) << axis
 		}

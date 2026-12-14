@@ -357,6 +357,9 @@ func (t *Texture) sampleLinear(uv UV, repeat bool, lod float32, cutout bool) [4]
 	if cutout {
 		levels = t.cutoutLevels()
 	}
+	if len(levels) == 0 {
+		return [4]float32{}
+	}
 	lod = max(0, min(lod, float32(len(levels)-1)))
 	l0 := int(lod)
 	c := sampleLevelData(levels[l0], uv, repeat, t.data)

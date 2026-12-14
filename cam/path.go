@@ -319,6 +319,14 @@ type compiledLookSeg struct {
 	quatTrack         *nt3dframes.Track
 }
 
+// maxPathCoord bounds spatial coordinates so squared distances and cubic
+// derivatives never overflow float64 to +Inf/NaN during compilation or Eval.
+const maxPathCoord = 1e100
+
+func validPathVec(v Vec3d) bool {
+	return v.IsFinite() && math.Abs(v.X) <= maxPathCoord && math.Abs(v.Y) <= maxPathCoord && math.Abs(v.Z) <= maxPathCoord
+}
+
 // Path is an immutable, precompiled camera path safe for concurrent evaluation.
 type Path struct {
 	cfg        PathConfig
@@ -372,7 +380,7 @@ func NewPath(cfg PathConfig, opts ...Option) (*Path, error) {
 	if worldUp == (Vec3d{}) {
 		worldUp = DefaultUp
 	}
-	if !worldUp.IsFinite() || worldUp.LenSq() < 1e-24 {
+	if !validPathVec(worldUp) || worldUp.LenSq() < 1e-24 {
 		return nil, fmt.Errorf("nt3dcam: invalid world up vector %+v", cfg.Up)
 	}
 	worldUp = worldUp.Normalize()
@@ -382,6 +390,9 @@ func NewPath(cfg PathConfig, opts ...Option) (*Path, error) {
 		return nil, err
 	}
 	lut := nt3dcurve.NewLUT(spans, bo.samplesPerSpan, cfg.Position.Closed)
+	if math.IsNaN(lut.TotalLength()) || math.IsInf(lut.TotalLength(), 0) {
+		return nil, fmt.Errorf("nt3dcam: position curve arc length overflowed")
+	}
 	transport := nt3dframes.NewParallelTransport(lut, worldUp)
 
 	timingInit, timingSegs, err := compileTiming(cfg.Timing, cfg.Duration)
@@ -555,6 +566,9 @@ func compilePosition(pos PositionTrack) ([]nt3dcurve.CubicSpan, error) {
 		}
 		knots := make([]nt3dcurve.Knot, len(pos.Knots))
 		for i, k := range pos.Knots {
+			if !validPathVec(k.P) || !validPathVec(k.In) || !validPathVec(k.Out) {
+				return nil, fmt.Errorf("nt3dcam: knot %d exceeds finite coordinate bounds", i)
+			}
 			knots[i] = nt3dcurve.Knot{P: k.P, In: k.In, Out: k.Out}
 		}
 		return nt3dcurve.BuildBezier(knots, pos.Closed)
@@ -568,6 +582,9 @@ func compilePosition(pos PositionTrack) ([]nt3dcurve.CubicSpan, error) {
 	}
 	pts := make([]nt3dcurve.Vec3, len(pos.Points))
 	for i, pt := range pos.Points {
+		if !validPathVec(pt) {
+			return nil, fmt.Errorf("nt3dcam: point %d exceeds finite coordinate bounds", i)
+		}
 		pts[i] = pt
 	}
 	switch pos.Interp {
@@ -657,8 +674,8 @@ func compileLook(segments []LookSegment) ([]compiledLookSeg, error) {
 		}
 		switch s.Mode {
 		case LookTarget:
-			if !s.Point.IsFinite() || (s.HasFallback && !s.Fallback.IsFinite()) {
-				return nil, fmt.Errorf("nt3dcam: look segment %d has non-finite target point", i)
+			if !validPathVec(s.Point) || (s.HasFallback && !validPathVec(s.Fallback)) {
+				return nil, fmt.Errorf("nt3dcam: look segment %d has invalid target point", i)
 			}
 		case LookTangent:
 		case LookKeyframes:

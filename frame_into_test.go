@@ -4,6 +4,7 @@ package nt3d
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"slices"
 	"testing"
@@ -391,4 +392,108 @@ func TestFrameIntoSnapshotsPreserveMaterialsLightsAndProbes(t *testing.T) {
 		t.Fatalf("scene light slices aliased across FrameInto calls: f1=%v f2=%v",
 			fLight1.Lighting.Lights[0].Position, fLight2.Lighting.Lights[0].Position)
 	}
+}
+
+// Scene.Pick, Scene.TryPick, Frame.Stats, and Frame.SplatSelection never panic
+// on malformed Frame.DrawOrder slices or hand-built unvalidated Frames: TryPick
+// returns an error on invalid DrawOrder, Pick returns nil, and Stats /
+// SplatSelection return zeros.
+func TestPickAndStatsRejectMalformedDrawOrderAndHandBuiltFramesWithoutPanicking(t *testing.T) {
+	s := NewScene()
+	mesh, err := BuildCuboid(Cuboid{Size: nt3dmath.Vec3{X: 2, Y: 0.2, Z: 2}, Color: color.RGBA{R: 220, G: 50, B: 50, A: 255}})
+	check(t, err)
+	meshID, err := s.SetGeometry("wall", mesh)
+	check(t, err)
+
+	splat, _ := clusteredGaussians(t, 2)
+	_, err = s.SetGeometry("splat", splat)
+	check(t, err)
+
+	cam := DefaultCamera()
+	cam.Azimuth = 90
+	cam.Elevation = 0
+	base, err := s.StillFrame(cam, 32, 32)
+	check(t, err)
+
+	for _, badOrder := range [][]int32{
+		{},
+		{0},
+		{1},
+		{0, 1, 0},
+		{-1, 0},
+		{0, 99},
+		{0, 0},
+	} {
+		f := base
+		f.DrawOrder = badOrder
+		if hit, err := s.TryPick(cam, f, 16, 16, 2); err == nil || hit != nil {
+			t.Fatalf("TryPick accepted malformed DrawOrder %v: hit=%v err=%v", badOrder, hit, err)
+		}
+		if hit := s.Pick(cam, f, 16, 16, 2); hit != nil {
+			t.Fatalf("Pick returned hit on malformed DrawOrder %v: %+v", badOrder, hit)
+		}
+		if st := f.Stats(); st != (FrameStats{}) {
+			t.Fatalf("Stats on malformed DrawOrder %v = %+v, want zero", badOrder, st)
+		}
+		if drawn, resident := f.SplatSelection(); drawn != 0 || resident != 0 {
+			t.Fatalf("SplatSelection on malformed DrawOrder %v = (%d, %d), want (0, 0)", badOrder, drawn, resident)
+		}
+	}
+
+	// Zero-dimension Frame in SplatSelection returns (0, 0) cleanly.
+	if d, r := (Frame{Draws: base.Draws}).SplatSelection(); d != 0 || r != 0 {
+		t.Fatalf("zero-dimension SplatSelection = (%d, %d), want (0, 0)", d, r)
+	}
+
+	// Hand-built Frames with out-of-range Indices, partial UV slices on cutouts,
+	// uninitialized Texture pointers, extreme sprite grids, or truncated
+	// Draws sharing a real node's BVH Revision must never panic in Pick/TryPick.
+	bigMesh, err := BuildSphere(Sphere{Radius: 1, Segments: 32, Rings: 24, Color: color.RGBA{R: 200, G: 200, B: 200, A: 255}})
+	check(t, err)
+	bigID, err := s.SetGeometry("big", bigMesh)
+	check(t, err)
+	<-s.WarmPickIndices()
+	fBig, err := s.StillFrame(cam, 32, 32)
+	check(t, err)
+	for i := range fBig.Draws {
+		if fBig.Draws[i].Node == bigID {
+			fBig.Draws[i].Geometry.Indices = fBig.Draws[i].Geometry.Indices[:3]
+			fBig.Draws[i].Geometry.Vertices = nil
+		}
+		if fBig.Draws[i].Node == meshID {
+			fBig.Draws[i].Hidden = true
+		}
+	}
+	_ = s.Pick(cam, fBig, 16, 16, 2)
+
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	validTex, err := NewTexture(img)
+	check(t, err)
+	hand := Frame{
+		Width:  32,
+		Height: 32,
+		Matrix: cam.Matrix(1),
+		Draws: []Draw{
+			{Geometry: Geometry{
+				Vertices: []Vertex{{Position: nt3dmath.Vec3{X: -1, Z: -1}}, {Position: nt3dmath.Vec3{X: 1, Z: -1}}},
+				Indices:  []uint32{0, 1, 99},
+				UV:       []UV{{U: 0.5, V: 0.5}},
+				Material: &Material{Alpha: AlphaCutout, Texture: validTex},
+			}},
+			{Geometry: Geometry{
+				Vertices: []Vertex{
+					{Position: nt3dmath.Vec3{X: -1, Z: -1}},
+					{Position: nt3dmath.Vec3{X: 1, Z: -1}},
+					{Position: nt3dmath.Vec3{X: 1, Z: 1}},
+				},
+				Indices:  []uint32{0, 1, 2},
+				Material: &Material{Alpha: AlphaCutout, Texture: &Texture{}},
+			}},
+			{Geometry: Geometry{
+				PointStyle: PointStyle{Texture: &Texture{}, Columns: 1 << 31, Rows: 1 << 31},
+				Points:     []Point{{Radius: 8, Color: color.RGBA{A: 255}}},
+			}},
+		},
+	}
+	_, _ = s.TryPick(cam, hand, 16, 16, 4)
 }

@@ -244,6 +244,34 @@ func TestRefitKeepsOrderUpdatesBounds(t *testing.T) {
 	}
 }
 
+// Extreme finite float32 coordinates keep Cluster.Center finite instead of
+// overflowing Min+Max to +Inf, and Select refuses a nil Set or nil Selection.
+func TestBuildExtremeFiniteCoordinatesAndNilSelect(t *testing.T) {
+	pts := []nt3dmath.Vec3{
+		{X: 3e38, Y: -3e38, Z: 3e38},
+		{X: 3e38, Y: 3e38, Z: -3e38},
+	}
+	s, err := Build(pts, Options{ClusterSize: 4})
+	if err != nil {
+		t.Fatalf("Build extreme finite positions failed: %v", err)
+	}
+	for i, c := range s.Clusters {
+		if !nt3dmath.IsFinite(float64(c.Center.X)) || !nt3dmath.IsFinite(float64(c.Center.Y)) || !nt3dmath.IsFinite(float64(c.Center.Z)) {
+			t.Fatalf("cluster %d Center overflowed to non-finite %v", i, c.Center)
+		}
+	}
+	view := View{Matrix: nt3dmath.Identity(), Width: 64, Height: 64}
+	levels := []Level{{Fraction: 1}}
+	if err := s.Select(view, levels, nil); err == nil {
+		t.Fatal("Select accepted nil *Selection")
+	}
+	var nilSet *Set
+	var sel Selection
+	if err := nilSet.Select(view, levels, &sel); err == nil {
+		t.Fatal("Select accepted nil *Set")
+	}
+}
+
 func BenchmarkBuild1M(b *testing.B) {
 	positions := cube(1_000_000, 9)
 	b.ResetTimer()

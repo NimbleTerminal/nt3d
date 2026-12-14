@@ -145,6 +145,9 @@ func listed(count uint32, fraction float32) uint32 {
 // distance calls for, into out, whose slices it reuses. On an error, out
 // is untouched.
 func (s *Set) Select(v View, levels []Level, out *Selection) error {
+	if s == nil || out == nil {
+		return fmt.Errorf("nt3dclod: nil set or selection")
+	}
 	if err := validView(v); err != nil {
 		return err
 	}

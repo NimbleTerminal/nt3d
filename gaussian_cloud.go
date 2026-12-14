@@ -268,6 +268,9 @@ func (c *GaussianCloud) Geometry() Geometry {
 		c.dirty = false
 		c.shrunk = false
 		c.appended = len(c.patches)
+		c.ptsBuf = nil
+		c.shBuf = nil
+		c.labelsBuf = nil
 		c.orderBuf = nil
 		c.clustersBuf = nil
 		return c.built
@@ -277,7 +280,7 @@ func (c *GaussianCloud) Geometry() Geometry {
 	total := baseN + c.patchPoints
 	tailCap := min(c.maxPoints(), baseN+max(256, 2*c.patchPoints))
 
-	if cap(c.ptsBuf) < total {
+	if c.shrunk || cap(c.ptsBuf) < total {
 		next := make([]Point, baseN, tailCap)
 		copy(next, c.base.Points)
 		c.ptsBuf = next

@@ -86,7 +86,8 @@ func (f Frame) Stats() FrameStats {
 func (f Frame) StatsInto(scratch *StatsScratch) FrameStats {
 	if f.Width < 1 || f.Height < 1 ||
 		!validFloat(f.Matrix[:]...) ||
-		len(f.DynamicLines)%2 != 0 {
+		len(f.DynamicLines)%2 != 0 ||
+		validateDrawOrder(f.DrawOrder, len(f.Draws)) != nil {
 		return FrameStats{}
 	}
 	var local StatsScratch
@@ -100,7 +101,8 @@ func (f Frame) StatsInto(scratch *StatsScratch) FrameStats {
 func (f Frame) statsWithDrawn(drawn []bool, scratch *StatsScratch, precomputedSplats bool, splatDrawn int) FrameStats {
 	if f.Width < 1 || f.Height < 1 ||
 		!validFloat(f.Matrix[:]...) ||
-		len(f.DynamicLines)%2 != 0 {
+		len(f.DynamicLines)%2 != 0 ||
+		validateDrawOrder(f.DrawOrder, len(f.Draws)) != nil {
 		return FrameStats{}
 	}
 	stats := FrameStats{

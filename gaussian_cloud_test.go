@@ -257,3 +257,55 @@ func TestGaussianCloudUnclusteredBaseAndEmptyValidation(t *testing.T) {
 		t.Fatal("NewGaussianCloud accepted 0-point base with stray GaussianSH")
 	}
 }
+
+// Removing a patch and inserting another must never overwrite the Points,
+// GaussianSH, or GaussianSHLabels slices of an earlier Geometry() snapshot.
+func TestGaussianCloudRemoveDoesNotOverwriteEarlierGeometrySnapshot(t *testing.T) {
+	base, _ := clusteredGaussians(t, 4)
+	base.GaussianSH = make([]nt3dsh.RGB, len(base.Points)*4)
+	cloud, err := NewGaussianCloud(base)
+	check(t, err)
+
+	p1 := base.Points[0]
+	p1.Position = nt3dmath.Vec3{X: 11, Y: 22, Z: 33}
+	p1.Color = color.RGBA{R: 250, G: 10, B: 20, A: 255}
+	id1, err := cloud.Insert([]Point{p1})
+	check(t, err)
+
+	snap1 := cloud.Geometry()
+	wantPos := snap1.Points[len(snap1.Points)-1].Position
+	wantSH := snap1.GaussianSH[len(snap1.GaussianSH)-cloud.shStride]
+
+	if !cloud.Remove(id1) {
+		t.Fatal("Remove(id1) returned false")
+	}
+	p2 := base.Points[0]
+	p2.Position = nt3dmath.Vec3{X: -99, Y: -88, Z: -77}
+	p2.Color = color.RGBA{R: 10, G: 20, B: 250, A: 255}
+	_, err = cloud.Insert([]Point{p2})
+	check(t, err)
+	snap2 := cloud.Geometry()
+
+	if got := snap1.Points[len(snap1.Points)-1].Position; got != wantPos {
+		t.Fatalf("Remove + Insert overwrote earlier Geometry() Points: got %v, want %v", got, wantPos)
+	}
+	if got := snap1.GaussianSH[len(snap1.GaussianSH)-cloud.shStride]; got != wantSH {
+		t.Fatalf("Remove + Insert overwrote earlier Geometry() GaussianSH: got %v, want %v", got, wantSH)
+	}
+	if got := snap2.Points[len(snap2.Points)-1].Position; got != p2.Position {
+		t.Fatalf("new Geometry() Points = %v, want %v", got, p2.Position)
+	}
+
+	// Emptying all patches, calling Geometry() at 0 patch points, and inserting
+	// again must also preserve snap2's slices.
+	cloud.ClearPatches()
+	_ = cloud.Geometry()
+	p3 := base.Points[0]
+	p3.Position = nt3dmath.Vec3{X: 55, Y: 66, Z: 77}
+	_, err = cloud.Insert([]Point{p3})
+	check(t, err)
+	_ = cloud.Geometry()
+	if got := snap2.Points[len(snap2.Points)-1].Position; got != p2.Position {
+		t.Fatalf("ClearPatches + Geometry() + Insert overwrote snap2 Points: got %v, want %v", got, p2.Position)
+	}
+}

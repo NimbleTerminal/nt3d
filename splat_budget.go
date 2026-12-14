@@ -147,6 +147,9 @@ func (f Frame) SplatSelection() (drawn, resident int) {
 // SplatSelectionInto is Frame.SplatSelection reusing scratch's buffers so
 // steady-state callers allocate zero bytes per frame.
 func (f Frame) SplatSelectionInto(scratch *StatsScratch) (drawn, resident int) {
+	if f.Width < 1 || f.Height < 1 || !validFloat(f.Matrix[:]...) || validateDrawOrder(f.DrawOrder, len(f.Draws)) != nil {
+		return 0, 0
+	}
 	var local StatsScratch
 	if scratch == nil {
 		scratch = &local

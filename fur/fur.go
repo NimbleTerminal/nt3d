@@ -159,6 +159,9 @@ func (c *Coat) project(base nt3d.Geometry) nt3d.Geometry {
 		spacing = float64(max(size.X, size.Y, size.Z)) / float64(c.fur.Density)
 	}
 	tile := float32(spacing * furTile)
+	if !(tile > 0) || math.IsInf(float64(tile), 0) {
+		tile = 1
+	}
 	out := nt3d.Geometry{Vertices: make([]nt3d.Vertex, 0, len(base.Indices)), Indices: make([]uint32, 0, len(base.Indices)), UV: make([]nt3d.UV, 0, len(base.Indices))}
 	for i := 0; i+2 < len(base.Indices); i += 3 {
 		n := faceNormal(base, i)
@@ -364,7 +367,14 @@ func (c *Coat) Shells(base nt3d.Geometry) ([]nt3d.Geometry, error) {
 	}
 	f := c.fur
 	// Each shell has slices of its own: the caller may edit one.
-	skin := nt3d.Geometry{Vertices: slices.Clone(base.Vertices), Indices: slices.Clone(base.Indices), UV: slices.Clone(base.UV)}
+	skin := nt3d.Geometry{
+		Vertices:   slices.Clone(base.Vertices),
+		Indices:    slices.Clone(base.Indices),
+		UV:         slices.Clone(base.UV),
+		NormalUV:   slices.Clone(base.NormalUV),
+		LightMapUV: slices.Clone(base.LightMapUV),
+		Tangents:   slices.Clone(base.Tangents),
+	}
 	if key.source != nil {
 		// The skin wears the base's material, as the coat it is, but opaque.
 		skin.Material = cloneMaterial(base.Material)
@@ -378,6 +388,9 @@ func (c *Coat) Shells(base nt3d.Geometry) ([]nt3d.Geometry, error) {
 		}
 	}
 	skin.Bounds = nt3d.GeometryBounds(skin)
+	if err := skin.Validate(); err != nil {
+		return nil, err
+	}
 	shells := []nt3d.Geometry{skin}
 	uv := base.UV
 	if tiled {
@@ -530,6 +543,9 @@ func (c *Coat) Fins(base nt3d.Geometry) (nt3d.Geometry, error) {
 	}
 	f := c.fur
 	tile := float64(c.spacing(base)) * furTile
+	if !(tile > 0) || math.IsInf(tile, 0) {
+		tile = 1
+	}
 	source := (*nt3d.Texture)(nil)
 	if textured(base) {
 		source = base.Material.Texture
