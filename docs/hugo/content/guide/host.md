@@ -42,6 +42,8 @@ Because Go ignores `replace` directives in imported modules, an app's own `go.mo
 replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261213223344-84bcc0aa131c
 ```
 
+`nimbleterminal.dev/nt3d/host` itself stays untagged until `host/v0.1.0`, once `host/go.mod` no longer carries that replacement; require it at a commit pseudo-version until then.
+
 ## What the app is given
 
 Every function of `App` is optional, and all are called on one goroutine.

@@ -291,9 +291,9 @@ func TestSoftwareUVTransformShadingShadowsCreasesAndPicking(t *testing.T) {
 }
 
 // Steady-state SetNodeUV and ApplyUV allocate nothing per call across private,
-// SharedGeometry, LOD, and deformed mesh nodes (including in a FrameInto loop),
-// while preserving detached Frame and StillFrame snapshots across concurrent
-// software rendering.
+// SharedGeometry, LOD, and deformed mesh nodes (with 1 copy-on-write Material
+// clone per edited node across a FrameInto snapshot), while preserving detached
+// Frame and StillFrame snapshots across concurrent software rendering.
 func TestSetNodeUVAndApplyUVAllocateNothingAndPreserveSnapshots(t *testing.T) {
 	tex := makeFourBandStripTexture(t)
 	panel := Geometry{

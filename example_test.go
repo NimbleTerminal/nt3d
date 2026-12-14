@@ -876,3 +876,65 @@ func ExampleScene_NodeWorldTransform() {
 		parentName, world[12], world[13], world[14], scene.TopologyRevision() == topo)
 	// Output: parent: sector, world: (25000012.5, -18000000.0, 1.25), topology unchanged: true
 }
+
+// WithTexture attaches a secondary color texture to a MaterialShader — sampled
+// through nt3dSampleTexture in WGSL and MaterialColorInput.SampleTexture in
+// software — without recompiling the shader source across materials that share
+// the hook.
+func ExampleMaterialShader_WithTexture() {
+	base, err := nt3d.NewMaterialShader(`
+fn nt3dMaterial(in: NT3DMaterialInput) -> vec4<f32> {
+	let detail = nt3dSampleTexture(in.uv, in.uvDX, in.uvDY);
+	return vec4<f32>(in.color.rgb * detail.rgb, in.color.a);
+}
+`, func(in nt3d.MaterialColorInput) [4]float32 {
+		detail := in.SampleTexture(in.UV, in.UVDX, in.UVDY)
+		return [4]float32{
+			in.Color[0] * detail[0],
+			in.Color[1] * detail[1],
+			in.Color[2] * detail[2],
+			in.Color[3],
+		}
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	for y := range 2 {
+		for x := range 2 {
+			img.SetNRGBA(x, y, color.NRGBA{G: 255, A: 255})
+		}
+	}
+	detailTex, err := nt3d.NewTexture(img)
+	if err != nil {
+		log.Fatal(err)
+	}
+	hook, err := base.WithTexture(detailTex, true)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	panel, err := nt3d.BuildCuboid(nt3d.Cuboid{
+		Size:     nt3dmath.Vec3{X: 2, Y: 0.2, Z: 2},
+		Color:    color.RGBA{R: 255, G: 255, B: 255, A: 255},
+		Material: &nt3d.Material{Shading: nt3d.ShadeUnlit, Shader: hook},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	scene := nt3d.NewScene()
+	_, _ = scene.SetGeometry("panel", panel)
+
+	cam := nt3d.DefaultCamera()
+	cam.Azimuth = 90
+	cam.Elevation = 0
+	renderer := nt3d.NewSoftwareRenderer()
+	defer renderer.Close()
+	frame, _ := scene.StillFrame(cam, 16, 16)
+	out, _ := renderer.Render(frame)
+
+	tex, repeat := hook.Texture()
+	fmt.Println("attached:", tex == detailTex, "repeat:", repeat, "center:", rgba(out, 8, 8))
+	// Output: attached: true repeat: true center: {0 255 0 255}
+}

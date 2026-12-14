@@ -139,7 +139,7 @@ move to Done with their commit; git history has the details.
   upstream `naga` v0.22.8, and the rebased `local/v0.35.7-fixes` `wgpu` fork;
   all five GPU suites (`.`, `./clod`, `./globe`, `examples/demos` including
   all 22 reference pictures, and `examples/gpuboxes`) now pass on NVIDIA GB10
-  Vulkan (`dwarfspark`) under `VK_LAYER_KHRONOS_validation` synchronization
+  Vulkan under `VK_LAYER_KHRONOS_validation` synchronization
   validation with zero validation errors.
 - **Native Metal per-frame memory growth (`neomantra/wgpu@937fde3eb090`)**:
   `Queue.Present` now releases its retained presentation `MTLCommandBuffer`

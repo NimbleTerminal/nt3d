@@ -182,7 +182,7 @@ func TestSetNodeBaseColorAndApplyBaseColorFadeAllocateNothingAndPreserveSnapshot
 		t.Fatalf("reset BaseColor quad = %v, want white", restored)
 	}
 
-	// Zero-allocation verification across all node shapes and in a FrameInto fade loop.
+	// Zero-allocation verification across all node shapes (and 1 copy-on-write Material clone per FrameInto fade step).
 	alpha := uint8(0)
 	for _, tc := range []struct {
 		name string

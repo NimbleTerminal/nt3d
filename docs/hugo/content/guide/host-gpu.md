@@ -208,7 +208,7 @@ For per-frame HUDs and adaptive quality loops:
 
 - `Scene.GeometryCount()` returns the number of scene nodes carrying geometry or LOD tiers in `O(1)`, and `Frame.Omitted()` returns `(hidden, culled)` counts skipped by `FrameInto` under `FrameOptions{SkipHidden, SkipCulled}`.
 - `Frame.StatsInto(&statsScratch)` and `Frame.SplatSelectionInto(&statsScratch)` compute `FrameStats` and `SplatSelection` reusing a `StatsScratch` with zero per-frame allocations, and `session.LastFrameStats()` returns the `FrameStats` already computed during the most recent `GPUSession.Encode` / `Render` without re-walking `Frame.Draws`.
-- Where the native adapter supports `FeatureTimestampQuery`, `session.HasGPUTiming()` reports `true` and `session.SetGPUTiming(true)` opts into per-category GPU pass timestamps read back asynchronously via `session.GPUTimes()` (`GPUPassTimes`: `Total`, `Upload`, `Shadow`, `Prepass`, `Scene`, `Outline`, `Post`, `Pick`). GPU timing is off by default; on macOS and iOS Metal, active `MTLCounterSampleBuffer` pass timestamps can conflict with Xcode GPU Capture, so leave `SetGPUTiming` off while capturing a Metal frame trace.
+- Where the native adapter supports `FeatureTimestampQuery`, `session.HasGPUTiming()` reports `true` and `session.SetGPUTiming(true)` opts into per-category GPU pass timestamps read back asynchronously via `session.GPUTimes()` (`GPUPassTimes`: `Compute`, `Shadow`, `Scene`, `Post`, `Total`). GPU timing is off by default; on macOS and iOS Metal, active `MTLCounterSampleBuffer` pass timestamps can conflict with Xcode GPU Capture, so leave `SetGPUTiming` off while capturing a Metal frame trace.
 
 #### Releasing CPU copies (`SetReleaseCPU`)
 
