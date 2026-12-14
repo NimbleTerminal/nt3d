@@ -36,6 +36,12 @@ err := nt3dhost.Run(nt3dhost.App{
 
 `examples/gpuboxes` goes further, in a window (`task gpuboxes`) and in a page (`task build-gpuboxes-web`): its own compute passes write boxes and a texture into the frame's encoder ahead of nt3d's passes, which draw and sample them in place, and a tap picks on the GPU with the gesture's target pixel. `examples/canvas` is the least there can be, complete: `task canvas` runs it in a window, `task build-canvas-web` builds it for a page, and [On a phone](../development/#on-a-phone) says how to get it onto one.
 
+Because Go ignores `replace` directives in imported modules, an app's own `go.mod` should carry the same `wgpu` replacement as `nt3d` and `nt3d/host` until its Metal (`Present` command-buffer and autorelease cleanup, iOS selector guards), Vulkan (render-pass attachment synchronization), and browser (`Queue.CopyExternalImageToTexture`) fixes land in an upstream `gogpu/wgpu` release:
+
+```go
+replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261213223344-84bcc0aa131c
+```
+
 ## What the app is given
 
 Every function of `App` is optional, and all are called on one goroutine.

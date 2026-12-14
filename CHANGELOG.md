@@ -57,6 +57,12 @@ away from it (see [Changed](#changed)).
 
 The guide has a page for the first three: [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/).
 
+Because Go ignores `replace` directives in imported modules, downstream main modules running native Metal, iOS/iPadOS, or Vulkan GPU frames (or browser `Queue.CopyExternalImageToTexture`) should include nt3d's `wgpu` pin in their own `go.mod` until those HAL fixes land in an upstream `gogpu/wgpu` release:
+
+```go
+replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261213223344-84bcc0aa131c
+```
+
 Known limit: on Vulkan with an NVIDIA driver under `gogpu/wgpu` v0.34.5, GPU boxes and external textures written by a compute pass in the frame's own encoder drew nothing; nt3d has since moved to `ntgpuimage` v0.7.0 and `wgpu` v0.35.7 (`neomantra/wgpu@84bcc0aa131c`), and nt3d's own NVIDIA Vulkan suite awaits re-verification (see the roadmap). Metal, the browser, and Mesa's software Vulkan draw them.
 
 ### Host GPU data (`GPUSession`)
