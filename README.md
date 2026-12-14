@@ -26,7 +26,7 @@ Build a scene of meshes, points, lines, Gaussians, and textures, point a camera 
 go get nimbleterminal.dev/nt3d@latest
 ```
 
-Requires Go 1.26 or later.
+Requires Go 1.26.8 or later.
 
 ```go
 scene := nt3d.NewScene()
@@ -38,7 +38,7 @@ view := nt3dwidget.New(scene, 80, 24) // a Bubble Tea model you can drag to orbi
 
 See [Getting started](https://nimbleterminal.github.io/nt3d/docs/guide/getting-started/) for a complete runnable Bubble Tea program, or [Rendering](https://nimbleterminal.github.io/nt3d/docs/guide/rendering/) and [`examples/gogpu`](./examples/gogpu) to render offscreen frames or drive a native WebGPU swapchain.
 
-[`examples/gpuboxes`](./examples/gpuboxes) (`task gpuboxes`) draws boxes and a texture that compute shaders write each frame, and picks them on the GPU without stalling; see [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/). [`examples/canvas`](./examples/canvas), [`examples/globe`](./examples/globe), [`examples/splats`](./examples/splats), and [`examples/video`](./examples/video) run full screen in a browser, natively on iOS/iPadOS, and in a desktop window through [`nt3d/host`](./host); see [A window or a page](https://nimbleterminal.github.io/nt3d/docs/guide/host/).
+[`examples/gpuboxes`](./examples/gpuboxes) (`task gpuboxes`) draws boxes and a texture that compute shaders write each frame, and picks them on the GPU without stalling; see [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/). [`examples/canvas`](./examples/canvas), [`examples/globe`](./examples/globe), [`examples/splats`](./examples/splats), [`examples/shaders`](./examples/shaders), and [`examples/video`](./examples/video) run full screen in a browser (built with standard Go or TinyGo `-gc=boehm`), natively on iOS/iPadOS, and in a desktop window through [`nt3d/host`](./host); see [A window or a page](https://nimbleterminal.github.io/nt3d/docs/guide/host/).
 
 ## What's inside
 
@@ -68,6 +68,7 @@ See [Getting started](https://nimbleterminal.github.io/nt3d/docs/guide/getting-s
 | [`nimbleterminal.dev/nt3d/clod`](https://pkg.go.dev/nimbleterminal.dev/nt3d/clod) | `nt3dclod` | Clustered level of detail for large point clouds, instances, and label sets (CPU & WebGPU compute) |
 | [`nimbleterminal.dev/nt3d/aabbtree`](https://pkg.go.dev/nimbleterminal.dev/nt3d/aabbtree) | `nt3daabbtree` | Generic dynamic AABB spatial index (`Tree[T]`) for moving boxes, overlap queries, and ray casts |
 | [`nimbleterminal.dev/nt3d/collide`](https://pkg.go.dev/nimbleterminal.dev/nt3d/collide) | `nt3dcollide` | Leaf kinematic capsule collide-and-slide and ray casts against a static triangle mesh, Z-up and `float64` (`collide/scene` converts `nt3d.Geometry`) |
+| [`nimbleterminal.dev/nt3d/webxr`](https://pkg.go.dev/nimbleterminal.dev/nt3d/webxr) | `webxr` | Browser adapter presenting stereo `Camera.WebXREye` frames through an immersive WebXR session |
 | [`nimbleterminal.dev/nt3d/sh`](https://pkg.go.dev/nimbleterminal.dev/nt3d/sh) | `nt3dsh` | Shared Go/WGSL spherical harmonics math for degree-2 diffuse skies and degree-3 Gaussian splats |
 | [`nimbleterminal.dev/nt3d/math`](https://pkg.go.dev/nimbleterminal.dev/nt3d/math) | `nt3dmath` | Vectors, matrices, quaternions, rays, frustums, and bounding boxes, in `float32` and `float64` |
 
@@ -98,15 +99,17 @@ Every demo in the **[live browser gallery](https://nimbleterminal.github.io/nt3d
 | **[Toon city ↗](https://nimbleterminal.github.io/nt3d/toon/)** | `task toon` | Cel-shaded Spot, robot, glass shelter, and cloth pennant in Manhattan with soft shadows and crease ink |
 | **[Camera paths ↗](https://nimbleterminal.github.io/nt3d/campath/)** | `task campath` | Declarative YAML camera paths: banked flythrough, focal-length pull orbit, switcher, and 3D frustum rig |
 | **[3D Tiles ↗](https://nimbleterminal.github.io/nt3d/tiles/)** | `task tiles` | A generated town streamed as a 3D Tiles tileset: three levels of detail and a park of Gaussian splats, or a tileset of your own by URL or path |
-| **Lighting room** | `task room` | Toggle box-projected local probes and HDR irradiance lightmaps in a cutaway room |
+| **[Lighting room ↗](https://nimbleterminal.github.io/nt3d/room/)** | `task room` | Toggle box-projected local probes and HDR irradiance lightmaps in a cutaway room |
 
-To run demos, inspect your own 3D files, or launch the native desktop window viewer from a local checkout (using [Go Task](https://taskfile.dev)):
+To run demos, inspect your own 3D files, or launch the native desktop window and browser host examples from a local checkout (using [Go Task](https://taskfile.dev)):
 
 ```sh
 task fur                         # run any gallery demo in your terminal
 task meshes -- path/to/model.glb # inspect STL, OBJ, 3MF, PLY, glTF/GLB, SPZ, or SOG files
 task gogpu                       # native desktop WebGPU window viewer (examples/gogpu)
+task globe                       # tiled WGS84 Earth orbit-to-ground flight on nt3d/host
 task build-web && task serve     # serve the full browser gallery at http://localhost:8768
+task build-tinygo                # build gallery + all browser host apps with TinyGo (-gc=boehm)
 ```
 
 ## User Guide
@@ -134,7 +137,7 @@ Contributions and feedback are welcome. Please adhere to our [Code of Conduct](.
 
 `nt3d` was extracted from [ntcharts3d](https://github.com/NimbleMarkets/ntcharts3d) and builds on [ntpicture](https://github.com/NimbleTerminal/ntpicture), [ntgpuimage](https://github.com/NimbleTerminal/ntgpuimage), [ntcanvas](https://github.com/NimbleTerminal/ntcanvas), and [Booba](https://github.com/NimbleTerminal/booba) for the browser demos.
 
-Thanks to [Charm](https://charm.land) for [Bubble Tea](https://github.com/charmbracelet/bubbletea) and Lip Gloss, the [GoGPU organization](https://gogpu.io) for [`gogpu/wgpu`](https://github.com/gogpu/wgpu), [qmuntal/gltf](https://github.com/qmuntal/gltf), and the [Kitty](https://sw.kovidgoyal.net/kitty/) and [Ghostty](https://ghostty.org) terminal projects.
+Thanks to [Charm](https://charm.land) for [Bubble Tea](https://github.com/charmbracelet/bubbletea), [Ultraviolet](https://github.com/charmbracelet/ultraviolet), and Lip Gloss, the [GoGPU organization](https://gogpu.io) for [`gogpu/wgpu`](https://github.com/gogpu/wgpu), [qmuntal/gltf](https://github.com/qmuntal/gltf), and the [Kitty](https://sw.kovidgoyal.net/kitty/) and [Ghostty](https://ghostty.org) terminal projects.
 
 Sample assets include **Spot** the cow by [Keenan Crane](https://www.cs.cmu.edu/~kmcrane/Projects/ModelRepository/) (public domain; see [spot_README.txt](./examples/demos/internal/demo/models/spot_README.txt)), CC0 characters from [Gobkit](https://gobkit.com/) ([SOURCES.md](./examples/demos/internal/demo/gobkit/SOURCES.md)), Khronos glTF samples in `animate`, and OpenStreetMap building data (© OpenStreetMap contributors) in `toon`. Other sample models are generated by `nt3d` itself.
 

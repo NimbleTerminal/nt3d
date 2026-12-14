@@ -91,8 +91,8 @@ dc.MarkPreserveContent()
 - `session.Close()` releases only nt3d's pipelines, buffers, and textures, leaving the caller's `*wgpu.Device` open.
 - A session can also draw what the host's own shaders make on its device, with no copy: see [Host GPU data](../host-gpu/).
 
-Run `task gogpu` (or `task gogpu -- -demo water` for any of the 20 gallery demos, or `task gogpu -- -file scene.sog` for any `.glb`, `.gltf`, `.sog`, `.spz`, `.ply`, `.stl`, `.obj`, or `.3mf` file) in `examples/gogpu` for a complete native desktop application:
-- **20 gallery demos & file viewer**: switch between all 20 gallery demos with `[` / `]` or the interactive top-left HUD dropdown menu (`M`), or drag and drop 3D model and Gaussian splat files directly onto the window.
+Run `task gogpu` (or `task gogpu -- -demo water` for any of the 22 gallery demos, or `task gogpu -- -file scene.sog` for any `.glb`, `.gltf`, `.sog`, `.spz`, `.ply`, `.stl`, `.obj`, or `.3mf` file) in `examples/gogpu` for a complete native desktop application:
+- **22 gallery demos & file viewer**: switch between all 22 gallery demos with `[` / `]` or the interactive top-left HUD dropdown menu (`M`), or drag and drop 3D model and Gaussian splat files directly onto the window.
 - **Interactive 3D gizmo & orientation triad**: click to pick with `session.Pick` (with 3D callout labels, `DynamicLines`, and selection outlines), press `G` to cycle the 3D transform gizmo (`Translate` → `Rotate` → `Scale` → `Off`) and drag axes or the uniform-scale center handle to manipulate picked nodes, and click the top-right 3D Camera Orientation Triad (`+X`, `-X`, `+Y`, `-Y`, `+Z`, `-Z`) to snap the camera to cardinal views.
 - **Lighting, post-processing, variants/LOD, capture & multi-view**: switch lighting presets (`L`/`F7`), environment skies (`E`/`F6`), shadows (`K`/`F8`), 4× GPU MSAA (`M`/`4`), supersampling (`S`), and GPU post-processing presets (`X`/`F12`: Studio, Bloom+ACES, SSAO, Cinema Warm, Reinhard), cycle glTF `KHR_materials_variants` colorways (`V` / `Shift+V`), toggle auto-collapsed multi-LOD `.glb` inspection vs raw hierarchy (`D` / `Shift+L`, with `-` / `=` / `0` adjusting `SetLODBias` and live `LODTierInstances` in the HUD), capture PNG screenshots (`P`/`F9`) or animated GIF turntables (`T`/`F10`) via `RenderToImage` / `RenderToImageInto`, and toggle the 2D HUD (`I`/`F1`), animation clips (`C`), Gaussian SH and splat budget controls (`H`, `U`/`Y`/`Z`), picture-in-picture sub-viewport (`F2`, or `V` when no variants are present), `Load` compositing (`B`/`F3`), and a second window sharing the same GPU device (`2`/`F4`).
 
@@ -518,10 +518,11 @@ splats (640×360, camera inside a 10×10×2 slab) takes about 18 ms a frame, and
 2.5 million splats about 43 ms, each a whole `Render` call: sort, draw, and
 reading the image back to the CPU
 (`NT3D_GPU_BENCH=1 go test -tags webgpu -run TestGPUSortMillion -v .`); these
-depend on the GPU and on how much the splats overlap. CPU scene snapshots,
-coefficients, and the input file require additional memory. Large-scene
-optimization (level of detail and budgets) is deferred: every splat is still
-sorted and drawn each frame.
+depend on the GPU and on how much the splats overlap. For larger captures,
+cluster-based [splat budgeting](#budgeting-splats) keeps sort and draw cost
+proportional to `Frame.SplatBudget`, and
+[`GPUSession.SetReleaseCPU`](../host-gpu/#releasing-cpu-copies-setreleasecpu)
+reclaims the CPU point and SH arrays once uploaded.
 
 `Geometry.GaussianSH` is an optional flat slice with 1, 4, 9, or 16 RGB
 coefficients per point. Nil keeps ordinary point color behavior.

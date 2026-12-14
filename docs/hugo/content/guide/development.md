@@ -17,19 +17,21 @@ task ci
 
 To change ntpicture alongside nt3d, clone it beside nt3d and run `task workspace`, which copies `go.work.example` to `go.work` (git ignores it) so the build uses your checkout instead of the published module.
 
-The library is one module. The demos in `examples/demos` are a second module, so that booba and the Bubble Tea fork the browser needs never become requirements of the library.
+The library (`nimbleterminal.dev/nt3d`) is one module, `host/` (`nimbleterminal.dev/nt3d/host`) is a standalone window/browser/iOS host module that does not import the engine, and `examples/demos` and the GPU host examples (`examples/canvas`, `examples/globe`, `examples/splats`, `examples/gpuboxes`, `examples/shaders`, `examples/video`, `examples/gogpu`) are separate modules so browser and windowing dependencies never become requirements of the library.
 
 ## Tasks
 
 | Task | Does |
 | --- | --- |
-| `task ci` | format check, race tests (four of which load `examples/canvas`, `examples/splats`, `examples/shaders` and `examples/video` in a headless Chrome and hold that they draw, the third with every gallery demo's shaders and the last from a video element; they are skipped where there is no Chrome with WebGPU, and fail there with `NT3D_BROWSER_TEST=required`), vet (which also type-checks the GPU tests), native builds, and the complete WebAssembly gallery build |
-| `task test-gpu` | the GPU tests, which need a real WebGPU adapter and fail without one |
-| `task fuzz-smoke` | run every decoder, math, and geometry fuzz target briefly on one CPU |
+| `task ci` | format check, race tests (five of which load `examples/canvas`, `examples/globe`, `examples/splats`, `examples/shaders`, and `examples/video` in a headless Chrome and hold that they draw—including TinyGo `-gc=boehm` builds for `canvas` and `globe` when `tinygo` is installed, every gallery demo's shaders in `shaders`, and a video element in `video`; they are skipped where there is no Chrome with WebGPU, and fail there with `NT3D_BROWSER_TEST=required`), vet (which also type-checks the GPU tests across native and `js/wasm`), native builds, the WebAssembly gallery build, `check-ios` (when Xcode is installed), and `check-tinygo` (when `tinygo` is installed) |
+| `task test-gpu` | the GPU tests across `.`, `./clod`, `./globe`, `examples/demos`, and `examples/gpuboxes`, which need a real WebGPU adapter and fail without one |
+| `task fuzz-smoke` | run all 46 fuzz targets across the library, `host`, and `examples/globe` briefly on one CPU |
 | `task build-web`, `task serve` | build the browser gallery into `dist/web`, and serve it at http://localhost:8768 (`task build-web-tinygo` and `task serve DIR=dist/web-tiny` build and serve it with TinyGo `-gc=boehm`) |
 | `task build-tinygo` | build the browser gallery (`dist/web-tiny`) and every browser host example (`dist/*-tiny`) for WebAssembly with TinyGo (`-target wasm -no-debug -gc=boehm`) |
 | `task build-canvas-web`, `task serve-tls` | build the smallest windowed example for the browser (`task build-canvas-tinygo` with TinyGo), and serve it over HTTPS to a phone (see [On a phone](#on-a-phone)) |
-| `task build-canvas-ios`, `task build-splats-ios` | build `examples/canvas` or `examples/splats` as an iOS/iPadOS `.app` bundle (`iphonesimulator`, `iphoneos`, or signed `device`; see [Native iOS and iPadOS](#native-ios-and-ipados)) |
+| `task build-canvas-ios`, `task build-globe-ios`, `task build-splats-ios` | build `examples/canvas`, `examples/globe`, or `examples/splats` as an iOS/iPadOS `.app` bundle (`iphonesimulator`, `iphoneos`, or signed `device`; see [Native iOS and iPadOS](#native-ios-and-ipados)) |
+| `task globe`, `task build-globe-web` | fly a continuous orbit-to-ground path over a tiled WGS84 Earth (`nt3d/globe`), in a window and built for a browser (see [The globe](../globe/)) |
+| `task gpuboxes`, `task build-gpuboxes-web` | draw compute-animated GPU boxes and an external compute texture with non-blocking GPU picking, in a window and built for a browser (see [Host GPU data](../host-gpu/)) |
 | `task splats`, `task build-splats-web` | fly around a cloud of Gaussian splats and show what it costs, in a window and built for the browser (see [Measuring a device](#measuring-a-device)) |
 | `task shaders`, `task build-shaders-web` | draw every gallery demo in every variant and list the shaders and pipelines the compiler refused, in a window and built for a browser (see [Every shader through a browser's compiler](#every-shader-through-a-browsers-compiler)) |
 | `task video`, `task build-video-web` | draw a moving picture on a screen in a scene: a video element's frames in a page, the camera's with `?camera` (see [A video](../host-gpu/#a-video)) |

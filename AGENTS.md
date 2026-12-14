@@ -31,17 +31,18 @@ packages and files and explains what holds the three renderers together.
 - **A zero value should draw something sensible.** `Draw{Geometry: g}` alone
   draws `g`. Prefer `Hidden`-style flags, where zero is the usual case.
 - **The engine links no terminal UI.** Only `widget` imports Bubble Tea; a
-  test fails if the root package, `water`, `fur`, `mesh`, `clod`, `cam`, `sh`,
-  `aabbtree`, `geo`, `tiles3d`, or `math` does.
+  test fails if the root package, `water`, `fur`, `globe`, `mesh`, `clod`,
+  `cam`, `sh`, `aabbtree`, `collide`, `geo`, `tiles3d`, or `math` does.
 - **The engine knows nothing of camera paths.** `nt3d/cam` does not import the
   engine and the engine does not import it; `nt3d/cam/scene` joins them.
 - **The engine and the host do not know each other.** `nt3d/host` is a
   module of its own: it hands an app a device, a target and gestures, and
   the app makes its own `GPUSession`. Neither imports the other, the page's
-  build of the host links no window library, and `host/gesture` imports only
-  the standard library; tests in `host` hold all three. What a page and a
-  native window cannot do alike is said in `Run`'s documentation, never
-  worked around in an app.
+  and iOS/iPadOS (`GOOS=ios`, where `cgo` is confined to `nt3d/host`) builds
+  of the host link no desktop window library, and `host/gesture` imports only
+  the standard library; tests in `host` hold these boundaries. What a page, an
+  iPad or iPhone, and a native window cannot do alike is said in `Run`'s
+  documentation, never worked around in an app.
 - **Shading is written twice,** in Go and in WGSL. Change both, and add or
   extend a `_gpu_test.go` that compares them.
 - **Go and WGSL layouts are mirrored by hand.** A layout test compares byte
@@ -50,16 +51,25 @@ packages and files and explains what holds the three renderers together.
 - **Math lives in `math`.** Vectors, quaternions, matrices, bounds, and ray
   and view-volume tests are written there once, in float32 and float64, and
   used from everywhere else, the camera packages included.
-- **Untrusted input never panics.** Decoders return errors; each has a fuzz
-  target.
+- **Untrusted and malformed input never panics.** Decoders, `Validate`
+  methods, `Scene.TryPick`, and renderers return errors; value queries
+  (`Scene.Pick`, `Frame.Stats`, `Frame.SplatSelection`, `Frame.PointsReach`)
+  return zero or `nil`; and every decoder and input package has fuzz targets
+  listed in `Taskfile.yml` (`FUZZ_TARGETS`).
 
 ## Workflow
 
-- `task ci` is the gate: format check, race tests, vet (which type-checks the
-  GPU tests), native builds, and the WebAssembly gallery build.
-- `task test-gpu` runs the GPU tests. They need a real adapter, carry the
-  `webgpu` build tag, and must be named `TestGPU…` to be run. CI does not run
-  them, so run them yourself after touching a renderer, a shader, or a frame.
+- `task ci` is the gate: format check, race tests (including headless Chrome
+  browser tests where Chrome offers WebGPU), vet (which type-checks the GPU
+  tests across native and `js/wasm`), native builds, the WebAssembly gallery
+  and host builds, `check-ios` (when Xcode's iOS SDK is installed), and
+  `check-tinygo` (`-target wasm -no-debug -gc=boehm`, when `tinygo` is
+  installed).
+- `task test-gpu` runs the GPU tests across `.`, `./clod`, `./globe`,
+  `examples/demos`, and `examples/gpuboxes`. They need a real adapter, carry
+  the `webgpu` build tag, and must be named `TestGPU…` to be run. CI does not
+  run them, so run them yourself after touching a renderer, a shader, or a
+  frame.
 - **A shader change is not verified until a browser has compiled it.** Browsers
   use Tint, which rejects some WGSL the native translator accepts.
   `TestBrowserCompilesEveryDemosShaders` (in `task ci`) draws every gallery
@@ -73,19 +83,26 @@ packages and files and explains what holds the three renderers together.
   what each demo draws with `examples/demos/internal/demo/testdata`. When a
   picture changes on purpose, look at the pictures the failure writes, then
   record again with `-update-reference`; never to make a failure go away.
-- **The page's half of the host is tested in a browser.**
-  `TestBrowserDrawsAFrameThatIsNotBlank` (in `task ci`) loads
-  `examples/canvas` in a headless Chrome and holds that it draws. It is
-  skipped where no Chrome offers WebGPU, so after touching `host`'s browser
-  code run it with `NT3D_BROWSER_TEST=required`, which fails there instead.
+- **The page's and simulator's halves of the host are tested.**
+  Headless Chrome tests in `examples/canvas`, `examples/globe`,
+  `examples/splats`, `examples/shaders`, and `examples/video` (in `task ci`,
+  including TinyGo `-gc=boehm` wasm builds for `canvas` and `globe` when
+  `tinygo` is installed) hold that the browser host draws; they are skipped
+  where no Chrome offers WebGPU, so after touching `host`'s browser code run
+  with `NT3D_BROWSER_TEST=required` (and `task build-tinygo` when touching
+  wasm compatibility). On macOS with an iOS Simulator runtime installed, run
+  `host`'s simulator test with `NT3D_IOS_SIM_TEST=required` after touching
+  `host/ios` or `host`'s iOS code.
 - **What only a device can show is asked of a device.** `task
-  build-canvas-web` and `task serve-tls` put `examples/canvas` on a phone,
-  and its page posts back what it observed (see the guide's Development
-  page). Record what is learned in `docs/performance/`, with nothing of the
-  machine or network that served it.
-- `task fuzz-smoke` runs every fuzz target briefly. The targets also run on
-  the NimbleTerminal fuzzing fleet, where a seed over about 1 KB stalls
-  minimization: keep seeds small.
+  build-canvas-web` (or `task build-canvas-ios -- device`) and `task serve-tls`
+  put `examples/canvas`, `examples/globe`, or `examples/splats` on a phone or
+  tablet, and the browser pages post back what they observed (see the guide's
+  Development page). Record what is learned in `docs/performance/`, with
+  nothing of the machine or network that served it.
+- `task fuzz-smoke` runs every fuzz target briefly. Add new targets to
+  `FUZZ_TARGETS` in `Taskfile.yml` so both `task fuzz-smoke` and the
+  NimbleTerminal fuzzing fleet run them, and keep seeds under about 1 KB so
+  fleet minimization never stalls.
 - Build and test against published modules. A `go.work` is ignored by git and
   only for trying a sibling checkout; nothing committed may depend on it. A
   change that needs an unreleased sibling waits for its tag.
