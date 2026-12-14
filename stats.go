@@ -57,9 +57,9 @@ type FrameStats struct {
 }
 
 // hasPrimitives reports whether g holds something to draw. GPU boxes count:
-// their number is the GPU's to know, but the node is drawn.
+// their number is the GPU's to know, but the node is drawn. So does a volume.
 func hasPrimitives(g *Geometry) bool {
-	return len(g.Vertices) > 0 || len(g.Boxes) > 0 || len(g.Lines) > 0 || len(g.Arrows) > 0 || len(g.Points) > 0 || g.GPUBoxes != nil || g.GPUPoints != nil
+	return len(g.Vertices) > 0 || len(g.Boxes) > 0 || len(g.Lines) > 0 || len(g.Arrows) > 0 || len(g.Points) > 0 || g.GPUBoxes != nil || g.GPUPoints != nil || g.Volume != nil
 }
 
 func geometryTriangles(g *Geometry) int {

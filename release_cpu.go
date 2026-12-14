@@ -406,8 +406,11 @@ func (d *Draw) creased() bool {
 	return d.Geometry.Outline.Width > 0 && d.Geometry.Outline.Crease > 0 && d.indexCount() >= 3
 }
 func (d *Draw) hasPrimitives() bool {
-	return d.vertexCount() > 0 || d.boxCount() > 0 || d.lineCount() > 0 || d.arrowCount() > 0 || d.pointCount() > 0 || d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil
+	return d.vertexCount() > 0 || d.boxCount() > 0 || d.lineCount() > 0 || d.arrowCount() > 0 || d.pointCount() > 0 || d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil || d.Geometry.Volume != nil
 }
+
+// volume reports whether the draw shows a volume.
+func (d *Draw) volume() bool { return d.Geometry.Volume != nil }
 func (d *Draw) triangles() int {
 	tris := d.boxCount() * 12
 	if idx := d.indexCount(); idx > 0 {
@@ -580,6 +583,11 @@ func (s *Scene) HeldCPUBytes() int64 {
 }
 
 func validateReleasedFrameGeometry(g Geometry, st *geometryState) error {
+	if g.Volume != nil {
+		if err := validateVolumeGeometry(&g); err != nil {
+			return err
+		}
+	}
 	if g.GPUBoxes != nil {
 		if err := validateGPUBoxGeometry(&g); err != nil {
 			return err

@@ -175,6 +175,14 @@ type Geometry struct {
 	// item-index (such as nt3dclod.GPU.Items), and indirect buffers through a
 	// GPUSession only (see GPUPoints).
 	GPUPoints *GPUPoints
+	// Volume optionally shows a dense 3D scalar field, ray marched by the
+	// software and GPU renderers as VolumeStyle says (see Volume). A geometry
+	// with one holds nothing else, and its bounds are Volume.Bounds. The
+	// volume is shared by pointer with scene copies and frames.
+	Volume *Volume
+	// VolumeStyle is how Volume is drawn: its mode, scalar range, transfer
+	// function, step and clip planes.
+	VolumeStyle VolumeStyle
 	// KeepCPU opts out of CPU slice release when a GPUSession has
 	// SetReleaseCPU(true), keeping CPU vertex, index, and primitive arrays for
 	// nodes that are picked with Scene.Pick / Scene.TryPick or rendered in
@@ -292,6 +300,13 @@ func validateGeometryCert(g Geometry, certifiedMesh bool) error {
 		if err := validateGPUPointGeometry(&g); err != nil {
 			return err
 		}
+	}
+	if g.Volume != nil {
+		if err := validateVolumeGeometry(&g); err != nil {
+			return err
+		}
+	} else if !g.VolumeStyle.zero() {
+		return fmt.Errorf("%w: a volume style without a volume", ErrVolume)
 	}
 	if g.Displacement != nil && !g.Displacement.valid() {
 		return fmt.Errorf("nt3d: invalid vertex displacement")

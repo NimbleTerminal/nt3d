@@ -47,7 +47,7 @@ func lerpRGBA(a, b color.RGBA, t float64) color.RGBA {
 // Clone returns a copy of g that can be changed without changing g: every
 // slice is copied, and so are the Material and Billboard. What a geometry
 // only points at and never changes, its textures, shaders, Displacement,
-// Clusters, and GaussianSHPalette, is shared.
+// Clusters, GaussianSHPalette, and Volume, is shared.
 //
 // A scene clones what it is given, so Clone is for an application that keeps
 // geometry of its own to edit, or hands a geometry from a frame back to a
@@ -66,6 +66,8 @@ func (g Geometry) Clone() Geometry {
 	g.LightMapUV = slices.Clone(g.LightMapUV)
 	g.Tangents = slices.Clone(g.Tangents)
 	g.Material = cloneMaterial(g.Material)
+	g.VolumeStyle.Transfer = slices.Clone(g.VolumeStyle.Transfer)
+	g.VolumeStyle.Clip = slices.Clone(g.VolumeStyle.Clip)
 	if g.Billboard != nil {
 		b := *g.Billboard
 		g.Billboard = &b
@@ -119,6 +121,10 @@ func geometryBoundsPair(g Geometry) (padded, rest nt3dmath.AABB) {
 		rest.Include(g.GPUPoints.Bounds.Min)
 		rest.Include(g.GPUPoints.Bounds.Max)
 	}
+	if g.Volume != nil && g.Volume.bounds.IsValid() {
+		rest.Include(g.Volume.bounds.Min)
+		rest.Include(g.Volume.bounds.Max)
+	}
 	padded = rest
 	if mesh.IsValid() {
 		rest.Include(mesh.Min)
@@ -141,6 +147,9 @@ func Clip(g Geometry, b nt3dmath.AABB) (Geometry, error) {
 	}
 	if g.GPUPoints != nil {
 		return Geometry{}, fmt.Errorf("%w: GPU points cannot be clipped on the CPU", ErrGPUPoints)
+	}
+	if g.Volume != nil {
+		return Geometry{}, fmt.Errorf("%w: a volume is clipped as it is drawn, by VolumeStyle.Clip", ErrVolume)
 	}
 	if !b.IsValid() || !finiteVec(b.Min) || !finiteVec(b.Max) || b.Min.X > b.Max.X || b.Min.Y > b.Max.Y || b.Min.Z > b.Max.Z {
 		return Geometry{}, errBounds

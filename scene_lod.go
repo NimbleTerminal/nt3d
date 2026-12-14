@@ -235,7 +235,7 @@ func isZeroGeometry(g Geometry) bool {
 		g.Clusters == nil && g.LineWidth == 0 && g.WireGrid == ([2]int{}) &&
 		g.PointStyle == (PointStyle{}) && g.DropShadow == (DropShadow{}) &&
 		g.Outline == (OutlineStyle{}) && g.GaussianSHTransform == (nt3dmath.Mat4{}) &&
-		g.GPUBoxes == nil && g.GPUPoints == nil && !g.KeepCPU &&
+		g.GPUBoxes == nil && g.GPUPoints == nil && g.Volume == nil && g.VolumeStyle.zero() && !g.KeepCPU &&
 		!g.Bounds.IsValid()
 }
 

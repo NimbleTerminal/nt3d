@@ -1,0 +1,203 @@
+// Copyright (c) 2026 Neomantra Corp.
+
+package nt3d
+
+import (
+	"errors"
+	"math"
+	"testing"
+
+	nt3dmath "nimbleterminal.dev/nt3d/math"
+)
+
+// fuzzSizes are the sizes a fuzzed grid is given along an axis: the ones
+// that fit, and the ones whose products overflow or are refused.
+var fuzzSizes = [...]int{1, 1, 2, 2, 3, 4, 5, 8, 0, -1, MaxVolumeDimension, MaxVolumeDimension + 1, 1 << 20, 1 << 31, math.MaxInt, math.MinInt}
+
+// fuzzGridSamples is the most samples a fuzzed grid is given: its sizes may
+// claim any number, but nothing larger is allocated for them.
+const fuzzGridSamples = 4096
+
+// grid is any grid at all, over at most fuzzGridSamples samples: its sizes
+// may not match them, or multiply past an int.
+func (r *fuzzStream) grid() VolumeGrid {
+	g := VolumeGrid{Size: [3]int{fuzzSizes[int(r.u8())%len(fuzzSizes)], fuzzSizes[int(r.u8())%len(fuzzSizes)], fuzzSizes[int(r.u8())%len(fuzzSizes)]}}
+	// Usually as many samples as the sizes ask for, when that is few.
+	n := int(r.u8()) * 16
+	if count := int64(g.Size[0]) * int64(g.Size[1]) * int64(g.Size[2]); r.u8() < 224 && g.Size[0] > 0 && g.Size[1] > 0 && g.Size[2] > 0 &&
+		g.Size[0] <= 64 && g.Size[1] <= 64 && g.Size[2] <= 64 && count <= fuzzGridSamples {
+		n = int(count)
+	}
+	kind := r.u8()
+	if kind%4 == 0 || kind >= 250 {
+		g.Uint8 = make([]uint8, n)
+		for i := range g.Uint8 {
+			g.Uint8[i] = r.u8()
+		}
+	}
+	if kind%4 == 1 || kind >= 250 {
+		g.Int16 = make([]int16, n)
+		for i := range g.Int16 {
+			g.Int16[i] = int16(uint16(r.u8())<<8 | uint16(r.u8()))
+		}
+	}
+	if kind%4 == 2 {
+		g.Uint16 = make([]uint16, n)
+		for i := range g.Uint16 {
+			g.Uint16[i] = uint16(r.u8())<<8 | uint16(r.u8())
+		}
+	}
+	if r.bit() {
+		g.Spacing = r.vec()
+	}
+	if r.bit() {
+		g.Origin = r.vec()
+	}
+	switch r.u8() % 4 {
+	case 1:
+		g.Axes = [3]nt3dmath.Vec3{{Y: 1}, {X: -1}, {Z: 1}}
+	case 2:
+		g.Axes = [3]nt3dmath.Vec3{{X: 1}, {Y: 1}, {Y: .6, Z: -.8}}
+	case 3:
+		g.Axes = [3]nt3dmath.Vec3{r.vec(), r.vec(), r.vec()}
+	}
+	return g
+}
+
+// volumeStyle is any style at all.
+func (r *fuzzStream) volumeStyle() VolumeStyle {
+	s := VolumeStyle{Mode: VolumeMode(r.u8() % 3), Step: r.f32(), OpacityLength: r.f32()}
+	if r.bit() {
+		s.Range = [2]float32{r.f32(), r.f32()}
+	}
+	for range r.u8() % 5 {
+		s.Transfer = append(s.Transfer, VolumeStop{Value: float32(r.u8()) / 200, Color: r.rgba()})
+	}
+	for range r.u8() % 4 {
+		s.Clip = append(s.Clip, VolumeClip{Normal: r.vec(), Offset: r.f32()})
+	}
+	return s
+}
+
+// NewVolume checks any grid without panicking or allocating for sizes it
+// was not given samples for, whatever the sizes multiply to; and a volume it
+// makes can be read anywhere, in or out of its field.
+func FuzzNewVolume(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte{2, 2, 2, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8})
+	f.Add([]byte{10, 10, 10, 0, 255, 1})                                            // 2048³ of int16: past MaxVolumeBytes.
+	f.Add([]byte{14, 14, 14, 3, 255, 2})                                            // MaxInt cubed.
+	f.Add([]byte{3, 4, 5, 0, 0, 1, 9, 9, 9, 9, 1, 3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9}) // Spacing and axes.
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 1024 {
+			return
+		}
+		r := &fuzzStream{data}
+		g := r.grid()
+		v, err := NewVolume(g)
+		if err != nil {
+			if !errors.Is(err, ErrVolume) {
+				t.Fatalf("NewVolume: %v is not ErrVolume", err)
+			}
+			return
+		}
+		size := v.Size()
+		if n := len(g.Uint8) + len(g.Int16) + len(g.Uint16); size != g.Size || size[0]*size[1]*size[2] != n || v.Bytes() != n*v.Format().Bytes() {
+			t.Fatalf("a volume of %v over %d samples", size, n)
+		}
+		b := v.Bounds()
+		if !b.IsValid() || !finiteVec(b.Min) || !finiteVec(b.Max) {
+			t.Fatalf("bounds %v..%v", b.Min, b.Max)
+		}
+		lo, hi := v.Range()
+		for range 8 {
+			p := r.vec()
+			if s, ok := v.Sample(p); ok && !(s >= lo && s <= hi) {
+				t.Fatalf("Sample(%v) = %v, outside the samples' range %v..%v", p, s, lo, hi)
+			}
+			if s, ok := v.Sample(v.LocalToGrid().Point(p)); ok && !(s >= lo && s <= hi) {
+				t.Fatalf("Sample through LocalToGrid(%v) = %v, outside %v..%v", p, s, lo, hi)
+			}
+			v.At(int(r.u8())-4, int(r.u8())-4, int(r.u8())-4)
+		}
+		if err := (Geometry{Volume: v}).Validate(); err != nil {
+			t.Fatalf("a geometry of a valid volume: %v", err)
+		}
+	})
+}
+
+// A scene takes a volume with any style, transform and camera, or refuses
+// them with an error; what it takes, the software renderer and the
+// wireframe draw without panicking, in bounded work, and a frame built by
+// hand around the same volume is drawn or refused the same way.
+func FuzzVolumeFrame(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte{2, 2, 2, 0, 0, 0, 10, 20, 30, 40, 50, 60, 70, 80, 0, 0, 0, 0, 1, 0, 0, 0})
+	f.Add([]byte{3, 3, 3, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 0, 0, 0, 0, 1, 5, 5, 1, 2, 3, 2, 100, 9, 9, 9, 255, 1, 3, 3, 3, 5})
+	renderer := NewSoftwareRenderer()
+	f.Cleanup(func() { renderer.Close() })
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 512 {
+			return
+		}
+		r := &fuzzStream{data}
+		v, err := NewVolume(r.grid())
+		if err != nil {
+			return
+		}
+		g := Geometry{Volume: v, VolumeStyle: r.volumeStyle()}
+		s := NewScene()
+		id, err := s.SetGeometry("volume", g)
+		if err != nil {
+			if !errors.Is(err, ErrVolume) {
+				t.Fatalf("SetGeometry: %v is not ErrVolume", err)
+			}
+			return
+		}
+		if r.bit() {
+			var m nt3dmath.Mat4
+			for i := range m {
+				m[i] = r.f32()
+			}
+			if s.SetTransform(id, m) != nil {
+				_ = s.SetTransform(id, nt3dmath.Scaling(nt3dmath.Vec3{X: .5, Y: 2, Z: 1}))
+			}
+		}
+		if r.bit() {
+			// Something opaque for the rays to stop at.
+			if box, err := s.SetGeometry("box", Geometry{Boxes: []Box{{Min: r.vec(), Size: nt3dmath.Vec3{X: 1, Y: 1, Z: 1}}}}); err == nil {
+				_ = box
+			}
+		}
+		camera := Camera{
+			Projection: Projection(r.u8() % 2), Elevation: r.f64(), Azimuth: r.f64(), Distance: r.f64(),
+			Target: r.vec(), Near: r.f64(), Far: r.f64(), FOV: r.f64(), Xmag: r.f64(), Ymag: r.f64(),
+		}
+		if r.bit() {
+			camera = DefaultCamera().Fit(s.Bounds(), 1)
+			camera.Projection = Projection(r.u8() % 2)
+		}
+		w, h := 1+int(r.u8()%12), 1+int(r.u8()%12)
+		frame, err := s.StillFrame(camera, w, h)
+		if err == nil {
+			if _, err := renderer.Render(frame); err != nil {
+				t.Fatalf("a scene's frame was refused: %v", err)
+			}
+			if _, err := RenderWireframe(frame, 8, 4); err != nil {
+				t.Fatalf("wireframe: %v", err)
+			}
+			frame.Stats()
+			_, _ = s.TryPick(camera, frame, float32(w)/2, float32(h)/2, 1)
+		}
+		// By hand: any matrix, and no word from a scene about the geometry.
+		manual := Frame{Width: w, Height: h, Perspective: r.bit(), Eye: r.vec(), Forward: r.vec(), Linear: r.bit(), Draws: []Draw{{Geometry: g}}}
+		for i := range manual.Matrix {
+			manual.Matrix[i] = r.f32()
+		}
+		if r.bit() {
+			manual.Draws[0].Geometry.VolumeStyle = r.volumeStyle()
+		}
+		_, _ = renderer.Render(manual)
+		_, _ = RenderWireframe(manual, 8, 4)
+	})
+}

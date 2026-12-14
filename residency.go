@@ -8,7 +8,7 @@ import (
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
 
-// sceneLiveSet snapshots the geometry keys and textures owned by a Scene at a
+// sceneLiveSet snapshots the geometry keys, textures and volumes owned by a Scene at a
 // given asset-retirement sequence. Scene.Frame and Scene.FrameInto attach it to
 // Frame without copying: it is rebuilt only when a geometry or texture is
 // added, replaced, or removed on the Scene, so steady-state frames (including
@@ -19,6 +19,7 @@ type sceneLiveSet struct {
 	seq     uint64
 	geoms   map[geometryKey]struct{}
 	texs    map[*Texture]struct{}
+	vols    map[*Volume]struct{}
 }
 
 // lodUploadItem carries an additional LOD tier for Scene.UploadFrame so every
@@ -117,6 +118,15 @@ func (s *Scene) liveAssets() *sceneLiveSet {
 	}
 	geoms := make(map[geometryKey]struct{}, len(s.order))
 	texs := make(map[*Texture]struct{}, 32)
+	var vols map[*Volume]struct{}
+	volume := func(g *Geometry) {
+		if g.Volume != nil {
+			if vols == nil {
+				vols = make(map[*Volume]struct{}, 1)
+			}
+			vols[g.Volume] = struct{}{}
+		}
+	}
 	for _, id := range s.order {
 		n := s.nodes[id]
 		if n == nil || n.geometry == nil {
@@ -131,6 +141,7 @@ func (s *Scene) liveAssets() *sceneLiveSet {
 					geoms[geometryKey{node: id, revision: lvl.geometryRevision}] = struct{}{}
 				}
 				recordMaterialTextures(texs, &lvl.geometry.Geometry)
+				volume(&lvl.geometry.Geometry)
 			}
 			continue
 		}
@@ -142,12 +153,14 @@ func (s *Scene) liveAssets() *sceneLiveSet {
 			geoms[geometryKey{node: id, revision: n.geometryRevision}] = struct{}{}
 		}
 		recordMaterialTextures(texs, &n.geometry.Geometry)
+		volume(&n.geometry.Geometry)
 	}
 	s.liveSet = &sceneLiveSet{
 		sceneID: s.sceneID,
 		seq:     nextRevision.Add(1),
 		geoms:   geoms,
 		texs:    texs,
+		vols:    vols,
 	}
 	return s.liveSet
 }

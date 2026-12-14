@@ -40,6 +40,8 @@
 //     node, and [Scene.SetNodeDrawOrder] says when it is drawn.
 //   - Many copies of one mesh: [SharedGeometry]. Detail by distance:
 //     [Scene.SetLOD]. Whole models with animation: [SceneAsset].
+//   - A dense 3D scalar field, such as a scan: [NewVolume] makes a [Volume],
+//     which a geometry shows as its [VolumeStyle] says.
 //
 // # What nt3d is not
 //

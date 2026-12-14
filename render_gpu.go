@@ -193,6 +193,7 @@ type gpuShared struct {
 	depthPickPipelines     [2]*wgpu.ComputePipeline
 	post                   gpuPostShared
 	oit                    gpuOITShared
+	volume                 gpuVolumeShared
 	geometries             map[geometryKey]*sharedGeometry
 	textures               map[textureKey]*sharedTexture
 	texData                map[sharedTexDataKey]*sharedTexData
@@ -530,6 +531,7 @@ func (s *gpuShared) release() {
 	}
 	s.post.release()
 	s.oit.release()
+	s.volume.release()
 	for i := range s.msaaSets {
 		s.msaaSets[i].release()
 	}
@@ -786,6 +788,7 @@ type gpuRenderer struct {
 	target              sceneTarget
 	post                gpuPost
 	oit                 gpuOITTarget
+	volumes             gpuVolumes
 	depthPick           gpuDepthPicker
 	// deviceLimit is the most bytes one storage binding on the device holds,
 	// the smaller of its binding and buffer limits, read at setup; a geometry
@@ -1129,6 +1132,10 @@ func (g *gpuRenderer) encodeWithDrawn(dev *wgpu.Device, encoder *wgpu.CommandEnc
 			g.activeDraws = append(g.activeDraws, i)
 		}
 	}
+	// Volumes are drawn by a shader of their own, from a texture apiece.
+	if err = g.prepareVolumes(dev, f); err != nil {
+		return err
+	}
 
 	if err = g.activateSampleCount(dev, f.MSAA); err != nil {
 		return err
@@ -1271,6 +1278,9 @@ func (g *gpuRenderer) encodeWithDrawn(dev *wgpu.Device, encoder *wgpu.CommandEnc
 		if err = g.prepareSnapshot(dev, g.target.w, g.target.h); err != nil {
 			return err
 		}
+	}
+	if err = g.bindVolumes(dev); err != nil {
+		return err
 	}
 	if err = g.prepareOutlines(dev, f, g.activeDraws); err != nil {
 		return err
@@ -1548,6 +1558,8 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 						for _, index := range g.plan.bySlice[slice] {
 							if di, ok := g.blendDraw[index]; ok {
 								g.drawBlended(pass, f, g.draws[di])
+							} else if v := g.volumeDraw(index); v != nil {
+								g.drawVolume(pass, v)
 							}
 						}
 						last = nil
@@ -1984,6 +1996,7 @@ func (g *gpuRenderer) releaseResources() {
 	}
 	g.noShadow.release()
 	g.shadowTarget.release()
+	g.releaseVolumes()
 	g.screen.release()
 	g.oit.release()
 	g.lightingAO = nil

@@ -644,7 +644,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 	}
 
 	// Blended work goes over everything opaque, far to near in depth slices:
-	// each slice's transparent meshes and additive points, then its alpha
+	// each slice's transparent meshes, additive points and volumes, then its alpha
 	// points, ordered across geometries by the plan's keys, as the GPU does.
 	// validateFrame refuses a frame with too many alpha geometries, but it
 	// plans at scale 1 and a supersampled culling frame draws a padded mask,
@@ -703,6 +703,10 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 	for slice, list := range plan.bySlice {
 		for _, gi := range list {
 			g, world := &f.Draws[gi].Geometry, f.Draws[gi].world()
+			if g.Volume != nil {
+				dst.drawVolume(&f, &f.Draws[gi])
+				continue
+			}
 			m := f.Matrix.Mul(world)
 			if transparent(g) {
 				drawOutline(gi, outlineTransparent)

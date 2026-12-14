@@ -1073,6 +1073,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 	if f.sceneLive != nil {
 		sceneID = f.sceneLive.sceneID
 		g.evictRetiredTextures(f.sceneLive, nil)
+		g.evictVolumes(f.sceneLive, nil)
 		g.evictRetiredGeometries(f.sceneLive, nil)
 		newestLive = g.sceneLiveSeen[sceneID]
 	}
@@ -1113,7 +1114,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 	for pos := range f.Draws {
 		i := f.drawIndex(pos)
 		d := &f.Draws[i]
-		if d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil {
+		if d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil || d.Geometry.Volume != nil {
 			continue
 		}
 		k := frameGeometryKey(f, i)
@@ -1312,6 +1313,27 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 		if d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil {
 			continue
 		}
+		if v := d.Geometry.Volume; v != nil {
+			// A volume's upload is its texture, held by its own identity.
+			if v.id == 0 {
+				continue
+			}
+			if g.volumes.held[v] == nil && budgetBytes > 0 && uploadedBytes >= budgetBytes {
+				remaining++
+				continue
+			}
+			h, added, err := g.holdVolume(dev, v)
+			uploadedBytes += added
+			if err != nil {
+				return uploadedBytes, remaining, err
+			}
+			if sceneID != 0 {
+				h.owner.addScene(sceneID)
+			} else {
+				h.owner.manual = true
+			}
+			continue
+		}
 		key := frameGeometryKey(f, i)
 		if !geomStillLive(key) {
 			continue
@@ -1502,7 +1524,7 @@ func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingI
 	for pos := range f.Draws {
 		i := f.drawIndex(pos)
 		d := &f.Draws[i]
-		if d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil {
+		if d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil || d.Geometry.Volume != nil {
 			continue
 		}
 		k := frameGeometryKey(f, i)
@@ -1660,10 +1682,22 @@ func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingI
 		}
 	}
 
+	var countedVolumes map[*Volume]bool
 	for pos := range f.Draws {
 		i := f.drawIndex(pos)
 		d := &f.Draws[i]
 		if d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil {
+			continue
+		}
+		if v := d.Geometry.Volume; v != nil {
+			if v.id != 0 && g.volumes.held[v] == nil && !g.volumeUploaded(v) && !countedVolumes[v] {
+				if countedVolumes == nil {
+					countedVolumes = make(map[*Volume]bool)
+				}
+				countedVolumes[v] = true
+				remainingBytes += int64(v.Bytes())
+				remainingItems++
+			}
 			continue
 		}
 		inspectItem(frameGeometryKey(f, i), &d.Geometry, &d.state)

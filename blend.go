@@ -19,8 +19,8 @@ const (
 	bothFaces // Both sides, opaque, negating normals and tangent handedness on back faces.
 )
 
-// blendOrder lists the drawn geometries with transparent triangles or
-// blended points in the order they are blended: farthest first, by the clip-space depth of their
+// blendOrder lists the drawn geometries with transparent triangles,
+// blended points or a volume in the order they are blended: farthest first, by the clip-space depth of their
 // bounds' centers, which grows away from the viewer in both projections.
 // Ties keep the frame's order.
 func (f Frame) blendOrder(drawn []bool) []int {
@@ -33,7 +33,7 @@ func (f Frame) blendOrder(drawn []bool) []int {
 		i := f.drawIndex(pos)
 		d := &f.Draws[i]
 		g := &d.Geometry
-		if !drawn[i] || !d.transparent() && !d.blendedPoints() {
+		if !drawn[i] || !d.transparent() && !d.blendedPoints() && !d.volume() {
 			continue
 		}
 		b := blendBounds(g)
@@ -95,7 +95,7 @@ type blendPlan struct {
 	keySlots     []int
 	shared       int
 	sharedSlices [2]int
-	bySlice      [][]int // per slice (64), frame geometry indices of transparent meshes and additive point geometries, in blendOrder
+	bySlice      [][]int // per slice (64), frame geometry indices of transparent meshes, additive point geometries and volumes, in blendOrder
 	near, far    float32 // clip-space depth range over the eight bounds corners of every blended geometry, from the near plane on
 	points       int     // total alpha points in slots
 }
@@ -164,7 +164,7 @@ func (f Frame) planBlend(drawn []bool) (blendPlan, error) {
 			}
 			plan.points += d.pointCount()
 		}
-		if (!f.OIT && d.transparent()) || d.blendedPoints() && g.PointStyle.Blend == AdditiveBlend {
+		if (!f.OIT && d.transparent()) || d.blendedPoints() && g.PointStyle.Blend == AdditiveBlend || d.volume() {
 			b := blendBounds(g)
 			_, _, z, _ := f.Matrix.Mul(f.Draws[gi].world()).Transform(b.Min.Add(b.Max).Scale(.5))
 			s := plan.sliceOf(z)

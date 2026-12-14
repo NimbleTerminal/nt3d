@@ -128,6 +128,16 @@ func wireRender(f Frame, cols, rows int) string {
 				}
 			}
 		}
+		if v := g.Volume; v != nil && v.id != 0 {
+			// A volume shows as the edges of its field's box, as it lies.
+			for i := range 8 {
+				for _, bit := range []int{1, 2, 4} {
+					if i&bit == 0 {
+						line(v.gridToLocal.Point(v.corner(i)), v.gridToLocal.Point(v.corner(i|bit)))
+					}
+				}
+			}
+		}
 		for i := 0; i+1 < len(g.Lines); i += 2 {
 			drawLine(cells, g.Lines[i].Position, g.Lines[i+1].Position, g.Lines[i].Color, false)
 		}

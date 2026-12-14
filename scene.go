@@ -632,7 +632,7 @@ func NewSharedGeometry(in Geometry) (*SharedGeometry, error) {
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
-	if len(in.Points)+len(in.Boxes)+len(in.Lines)+len(in.Arrows) != 0 || in.GPUBoxes != nil || in.GPUPoints != nil {
+	if len(in.Points)+len(in.Boxes)+len(in.Lines)+len(in.Arrows) != 0 || in.GPUBoxes != nil || in.GPUPoints != nil || in.Volume != nil {
 		return nil, errors.New("nt3d: shared geometry holds triangles only")
 	}
 	g := sceneGeometry{Geometry: in.Clone()}

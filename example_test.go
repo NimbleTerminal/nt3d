@@ -938,3 +938,98 @@ fn nt3dMaterial(in: NT3DMaterialInput) -> vec4<f32> {
 	fmt.Println("attached:", tex == detailTex, "repeat:", repeat, "center:", rgba(out, 8, 8))
 	// Output: attached: true repeat: true center: {0 255 0 255}
 }
+
+// A dense scalar field is a Volume: samples kept as they are, signed 16-bit
+// here, with the spacing that makes them a shape. A geometry shows it, ray
+// marched as its VolumeStyle says, and changing the style is all it takes to
+// see the same samples another way.
+func ExampleNewVolume() {
+	// A ball of 400 in a field of -1000, 16×16 samples in 8 slices twice as
+	// far apart: sample (i, j, k) is at index i + 16·(j + 16·k).
+	const nx, ny, nz = 16, 16, 8
+	samples := make([]int16, nx*ny*nz)
+	for k := range nz {
+		for j := range ny {
+			for i := range nx {
+				x, y, z := float32(i)-7.5, float32(j)-7.5, (float32(k)-3.5)*2
+				samples[i+nx*(j+ny*k)] = -1000
+				if x*x+y*y+z*z < 25 {
+					samples[i+nx*(j+ny*k)] = 400
+				}
+			}
+		}
+	}
+	volume, err := nt3d.NewVolume(nt3d.VolumeGrid{
+		Size:    [3]int{nx, ny, nz},
+		Int16:   samples,
+		Spacing: nt3dmath.Vec3{X: 1, Y: 1, Z: 2},
+		Origin:  nt3dmath.Vec3{X: -7.5, Y: -7.5, Z: -7}, // Sample (0, 0, 0): the field is centered.
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	lo, hi := volume.Range()
+	fmt.Println("samples:", volume.Size(), volume.Format(), "from", lo, "to", hi)
+	fmt.Println("bounds:", volume.Bounds().Min, "to", volume.Bounds().Max)
+
+	scene := nt3d.NewScene()
+	scene.SetLook(nt3d.Look{Background: color.RGBA{A: 255}})
+	id, _ := scene.SetGeometry("field", nt3d.Geometry{Volume: volume})
+	camera := nt3d.DefaultCamera().Fit(scene.Bounds(), 1)
+	renderer := nt3d.NewSoftwareRenderer()
+	defer renderer.Close()
+
+	// The zero style: a maximum intensity projection, white where the
+	// largest sample is.
+	frame, _ := scene.StillFrame(camera, 64, 64)
+	projection, _ := renderer.Render(frame)
+	fmt.Println("projection, center and corner:", rgba(projection, 32, 32), rgba(projection, 2, 2))
+
+	// Composited through a transfer function instead: the lower half of the
+	// range clear, the top opaque orange.
+	orange := color.RGBA{R: 255, G: 120, A: 255}
+	style := nt3d.VolumeStyle{
+		Mode:     nt3d.VolumeComposite,
+		Range:    [2]float32{-1000, 400},
+		Transfer: []nt3d.VolumeStop{{Value: .5, Color: color.RGBA{R: 255, G: 120}}, {Value: 1, Color: orange}},
+	}
+	_ = scene.SetNodeGeometry(id, nt3d.Geometry{Volume: volume, VolumeStyle: style})
+	frame, _ = scene.StillFrame(camera, 64, 64)
+	composite, _ := renderer.Render(frame)
+	c := rgba(composite, 32, 32)
+	fmt.Println("composite, center is orange:", c.R > 250 && c.G > 115 && c.G < 125 && c.B < 5)
+	fmt.Println("the same samples:", frame.Draws[0].Geometry.Volume == volume)
+	// Output:
+	// samples: [16 16 8] int16 from -1000 to 400
+	// bounds: {-8 -8 -8} to {8 8 8}
+	// projection, center and corner: {255 255 255 255} {0 0 0 255}
+	// composite, center is orange: true
+	// the same samples: true
+}
+
+// Sample reads a volume anywhere, as the renderers do, in grid coordinates;
+// LocalToGrid takes a position in the geometry's own units there. A slice
+// through a volume, on any plane, is its points read this way.
+func ExampleVolume_Sample() {
+	// Each slice holds 100 more than the one below, and the slices are 2.5
+	// apart.
+	samples := make([]uint16, 4*4*3)
+	for i := range samples {
+		samples[i] = uint16(100 * (i / 16))
+	}
+	volume, err := nt3d.NewVolume(nt3d.VolumeGrid{Size: [3]int{4, 4, 3}, Uint16: samples, Spacing: nt3dmath.Vec3{X: 1, Y: 1, Z: 2.5}})
+	if err != nil {
+		log.Fatal(err)
+	}
+	toGrid := volume.LocalToGrid()
+	for _, z := range []float32{0, 1.25, 5, 6, 6.5} {
+		value, ok := volume.Sample(toGrid.Point(nt3dmath.Vec3{X: 1.5, Y: 2, Z: z}))
+		fmt.Println("at height", z, "the field is", value, ok)
+	}
+	// Output:
+	// at height 0 the field is 0 true
+	// at height 1.25 the field is 50 true
+	// at height 5 the field is 200 true
+	// at height 6 the field is 200 true
+	// at height 6.5 the field is 0 false
+}

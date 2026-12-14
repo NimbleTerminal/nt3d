@@ -21,14 +21,15 @@ func opticalParams(m *Material, p PointStyle) (o [8]float32) {
 }
 
 // needsSceneSnapshot reports whether a drawn node samples the opaque scene:
-// hidden and culled transmitters cost no capture passes.
+// hidden and culled transmitters cost no capture passes. A volume reads its
+// depth, where each of its rays stops.
 func needsSceneSnapshot(f Frame, drawn []bool) bool {
 	for i := range f.Draws {
 		d := &f.Draws[i]
 		if !drawn[i] {
 			continue
 		}
-		if d.transmitting() || d.blendedPoints() && d.Geometry.PointStyle.SoftDistance > 0 {
+		if d.transmitting() || d.blendedPoints() && d.Geometry.PointStyle.SoftDistance > 0 || d.volume() {
 			return true
 		}
 	}
