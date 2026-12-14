@@ -73,3 +73,9 @@ Each widget opens its own terminal session. To show several on one terminal, cre
 Kitty graphics are sent directly, or through shared memory where the terminal and program share a machine; ntpicture chooses, and paces the stream so the terminal keeps up. Kitty graphics work over SSH. Glyphs use one pixel column and two pixel rows per character cell, and work in any terminal with color.
 
 The same programs run in a browser through [booba](https://github.com/NimbleTerminal/booba), as the [demo gallery](../demos/#in-a-browser) does.
+
+Because Go ignores `replace` directives in imported modules, a Bubble Tea or `booba` program's own `go.mod` should carry the same temporary Ultraviolet replacement as `nt3d` pending upstream adoption—optimizing Kitty placeholder rendering, Unicode width checks, unchanged-row handling, cursor movement, color conversion, and TrueColor pen updates while preserving Kitty protocol colors under reduced color profiles:
+
+```go
+replace github.com/charmbracelet/ultraviolet => github.com/neomantra/ultraviolet v0.0.0-20261214174418-9b407e825b29
+```
