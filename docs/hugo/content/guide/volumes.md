@@ -7,6 +7,8 @@ weight: 49
 
 [Try the volume demo](../demos/#volume) with `task volume`: a synthetic scan with an opaque bar through it; `m` switches between a maximum intensity projection and compositing, `t` the transfer function, `[` and `]` the range, `x` cuts it open, and `f` shows another field.
 
+> **Experimental.** `VolumeGrid`, `VolumeStyle` and the rest of the volume API may change in a later release without the usual before-and-after notice, until an application has been built on them.
+
 A `Volume` is a dense 3D scalar field: a box of samples on a regular grid, such as a CT or MR scan, a simulation's density, or a measured field. A geometry shows one, and the software and GPU renderers draw it by marching a ray through it for every pixel. Nothing about it is medical: the engine knows samples, spacing and a transfer function, and leaves file formats, units, orientation conventions and windowing presets to the application.
 
 ```go

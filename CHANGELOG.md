@@ -61,7 +61,7 @@ away from it (see [Changed](#changed)).
 | Scene queries & bounds opt-out | `Scene.NodeParent`, `NodeName`, `NodeTransform`, `NodeWorldTransform`, `TopologyRevision`, `SetNodeBoundsExcluded` | Zero-alloc hierarchy and `float64` world-pose queries, topology-only counter, and `Scene.Bounds` exclusion for overlays and gizmos |
 | Widget keymaps & actions | `nt3d/widget` | Dependency-free `KeyMap`, `DefaultKeyMap`, `WithKeyMap`, `SetKeyMap`, and programmatic `ToggleProjection`, `SetForceGlyph`, `SetAutoRotate` |
 | Large-world buoyancy | `nt3d/water` | `BodyState.Origin`, `BodyStateFromMat4d`, and ULP-scaled `WaveSurface.AtWorld` preserve `float64` probe spacing and wave torque |
-| Volumes | `NewVolume`, `Geometry.Volume`, `VolumeStyle`, `task volume` | Dense 3D scalar fields, 8- or 16-bit as stored, ray marched in software and on the GPU as a maximum intensity projection or through a transfer function, around opaque geometry |
+| Volumes (experimental) | `NewVolume`, `Geometry.Volume`, `VolumeStyle`, `task volume` | Dense 3D scalar fields, 8- or 16-bit as stored, ray marched in software and on the GPU as a maximum intensity projection or through a transfer function, around opaque geometry |
 | Benchmarks | `task bench` | Decoders, every gallery demo, scenes at scale, and math kernels, timed under Go and TinyGo, natively and as WebAssembly, and compared with `benchstat` |
 
 The guide has new pages for [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/), [A window or a page](https://nimbleterminal.github.io/nt3d/docs/guide/host/), [The globe](https://nimbleterminal.github.io/nt3d/docs/guide/globe/), and [Volumes](https://nimbleterminal.github.io/nt3d/docs/guide/volumes/).
@@ -149,7 +149,9 @@ replace github.com/charmbracelet/ultraviolet => github.com/neomantra/ultraviolet
 - `nt3d/widget` adds a dependency-free `KeyMap` (`DefaultKeyMap`, `WithKeyMap`, `Model.SetKeyMap`, `Model.KeyMap`) mapping `tea.KeyPressMsg.String()` slices to each built-in camera and display action so host programs can unbind or rebind individual keys without `WithDefaultKeyBindings(false)`'s all-or-nothing toggle, plus direct action methods `ToggleProjection`, `AutoRotate` / `SetAutoRotate`, and `ForceGlyph` / `SetForceGlyph` alongside `Fit`.
 - `nt3d/water` adds `BodyState.Origin [3]float64` (matching `Scene.SetNodeOrigin` and `Camera.Origin`) and `BodyStateFromMat4d`, evaluating hull probe world coordinates and water immersion in `float64` inside `BuoyantHull.Forces` and scaling `WaveSurface.AtWorld`'s Newton convergence tolerance with `float64` ULP so multi-probe hulls retain sub-millimeter probe spacing and wave pitch/roll torque at planetary coordinates (~25,000 km).
 
-### Volumes (`Volume`, `VolumeStyle`)
+### Volumes (`Volume`, `VolumeStyle`), experimental
+
+Volumes are experimental: `VolumeGrid`, `VolumeStyle` and the rest of the volume API may change in a later release without the usual before-and-after notice, until an application has been built on them.
 
 - A `Volume` (`NewVolume`, `VolumeGrid`, `VolumeFormat`, `ErrVolume`, `MaxVolumeDimension`, `MaxVolumeBytes`) is a dense 3D scalar field: a grid of `uint8`, `int16` or `uint16` samples kept as they are given, i fastest, each a point at its integer grid coordinates, placed in local coordinates by an `Origin`, unit `Axes` (tilted or left-handed ones included) and a `Spacing` that is applied there and nowhere else. It never changes and is shared by pointer, so a frame snapshot costs a pointer. `Geometry.Volume` shows one, alone in its geometry; its `Bounds` count in culling, `Scene.Bounds` and `Camera.Fit`. `Volume.Sample` and `At` read the field as the renderers do, for slices and probes, through `LocalToGrid` and `GridToLocal`.
 

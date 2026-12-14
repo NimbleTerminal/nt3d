@@ -107,6 +107,9 @@ type VolumeGrid struct {
 // an old snapshot stays valid, and a GPU renderer uploads the samples once
 // however often the camera, the node's transform or the VolumeStyle changes.
 // Geometry.Volume shows one. To show other samples, make another Volume.
+//
+// Volumes are experimental: this type, VolumeGrid, VolumeStyle and what goes
+// with them may change in a later release.
 type Volume struct {
 	size                     [3]int
 	format                   VolumeFormat

@@ -147,7 +147,8 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
-- **Volume rendering** (`Volume`, `VolumeStyle`, `task volume`): dense 3D
+- **Volume rendering**, experimental until an application is built on it
+  (`Volume`, `VolumeStyle`, `task volume`): dense 3D
   scalar fields of 8- and 16-bit samples, kept as stored and placed by an
   origin, axes and spacing, ray marched by the software renderer and by a
   GPU shader of its own from one 3D texture uploaded once, as a maximum
