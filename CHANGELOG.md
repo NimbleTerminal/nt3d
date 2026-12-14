@@ -3,12 +3,19 @@
 ## Unreleased
 
 A `GPUSession` can now draw, and pick, what its host's own shaders make,
-with no copy through the CPU: a texture a compute shader writes is sampled
-in place, boxes are drawn from a buffer a compute shader fills, and a pick
-asks the GPU what a frame shows at a pixel without stalling it. Gaussian
-clouds that overlap, such as the neighboring tiles of a streamed capture,
-now blend splat by splat where they meet, and a 3D Tiles scene asks again
-for a tile whose load failed.
+with no copy through the CPU — sampling textures written by compute shaders
+in place, drawing boxes and indexed point clouds straight from GPU buffers,
+picking pixels asynchronously without stalling, staging hidden subtrees
+ahead of time (`UploadFrame` / `GPUSession.Upload`), freeing uploaded CPU
+copies (`SetReleaseCPU`), and building pruned zero-allocation frames
+(`FrameInto`) — while a new standalone module, `nimbleterminal.dev/nt3d/host`
+(`host/gesture`), runs one WebGPU app full screen in a browser page, natively
+on iOS and iPadOS (`CAMetalLayer`), and in a desktop window. Package
+`nt3d/globe` renders an adaptive tiled WGS84 Earth from orbit down to local
+`nt3dgeo.ENU` scenes; glTF and streamed 3D Tiles decode and pick
+`EXT_mesh_features` and `EXT_structural_metadata` entities and retry failed
+tile loads; and overlapping Gaussian clouds now blend splat by splat where
+they meet.
 
 Nothing that compiled against v0.14.0 stops compiling. Seven behaviours
 change: overlapping Gaussian clouds draw in a corrected order (a frame with

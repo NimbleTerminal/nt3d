@@ -5,7 +5,7 @@ go 1.26.8
 require (
 	github.com/gogpu/gputypes v0.9.2
 	github.com/gogpu/wgpu v0.35.7
-	nimbleterminal.dev/nt3d v0.12.0
+	nimbleterminal.dev/nt3d v0.14.0
 	nimbleterminal.dev/nt3d/host v0.0.0
 )
 
