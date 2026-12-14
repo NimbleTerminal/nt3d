@@ -36,10 +36,13 @@ move to Done with their commit; git history has the details.
   nt3d ships with this known: Metal, the browser and Mesa's software Vulkan
   (`lvp_icd.json`) pass. Reproduce with
   `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json`, running the
-  root, `clod`, and demo GPU suites separately (`task test-gpu` stops at
-  the first failing package); the Khronos validation layers name each
-  fault. Report the three upstream with their validation output, and raise
-  the wgpu requirement when they are fixed.
+  root, `clod`, `globe`, and demo GPU suites separately (`task test-gpu`
+  stops at the first failing package); the Khronos validation layers name
+  each fault. Now that nt3d is on `ntgpuimage` v0.7.0, `wgpu` v0.35.7
+  (`neomantra/wgpu@84bcc0aa131c`, which passed `ntgpuimage`'s 89-test GB10
+  Vulkan suite with zero Khronos synchronization validation errors), and
+  `naga` v0.22.8, re-run nt3d's GPU suites on dwarfspark and report upstream
+  whatever still fails, with its validation output.
 - [ ] **Clustered LOD follow-ups**: hierarchical levels that draw an interior
   node as one aggregate (a preprocessing tool's job); per-frame rebuilds
   cheap enough for moving particles.
@@ -160,6 +163,11 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **Adopt `ntgpuimage` v0.7.0, `gogpu/wgpu` v0.35.7 (`neomantra/wgpu@84bcc0aa131c`), and `gogpu/naga` v0.22.8 (`0788322`)**:
+  root, `host`, and example modules build against tagged `ntgpuimage` v0.7.0
+  (direct-to-level mip passes and `wgpu` v0.35 subresource tracking, verified
+  89/89 on NVIDIA GB10 Vulkan under Khronos synchronization validation),
+  upstream `naga` v0.22.8, and the rebased `local/v0.35.7-fixes` `wgpu` fork.
 - **Native Metal per-frame memory growth (`neomantra/wgpu@937fde3eb090`)**:
   `Queue.Present` now releases its retained presentation `MTLCommandBuffer`
   after `commit` (~1.65 KB/frame C malloc leak on iOS and macOS),

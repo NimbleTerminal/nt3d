@@ -57,7 +57,7 @@ away from it (see [Changed](#changed)).
 
 The guide has a page for the first three: [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/).
 
-Known limit: on Vulkan with an NVIDIA driver, GPU boxes and external textures written by a compute pass in the frame's own encoder draw nothing, through faults in `gogpu/wgpu` v0.34.5's Vulkan backend that nt3d cannot work around (see the roadmap). Metal, the browser, and Mesa's software Vulkan draw them.
+Known limit: on Vulkan with an NVIDIA driver under `gogpu/wgpu` v0.34.5, GPU boxes and external textures written by a compute pass in the frame's own encoder drew nothing; nt3d has since moved to `ntgpuimage` v0.7.0 and `wgpu` v0.35.7 (`neomantra/wgpu@84bcc0aa131c`), and nt3d's own NVIDIA Vulkan suite awaits re-verification (see the roadmap). Metal, the browser, and Mesa's software Vulkan draw them.
 
 ### Host GPU data (`GPUSession`)
 
