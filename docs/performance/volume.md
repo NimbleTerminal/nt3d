@@ -50,6 +50,24 @@ uniform included, allocates nothing.
 Compositing is faster than projecting on the GPU where rays end early in
 opaque samples; a projection samples every ray's whole stretch.
 
+### NVIDIA GB10, Vulkan
+
+The same test on 2026-12-14 on an NVIDIA GB10 (Vulkan, linux/arm64, Go
+1.27.4). The volume tests pass there as on Metal, with the Khronos
+validation layer loaded and silent, and the volume demo matches the
+reference picture recorded on Metal.
+
+| Grid | Samples | Mode | On the GPU | Upload | Frame, mean | Frame, best | Software frame |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 128×128×48, spacing 1×1×2.5 | int16 | MIP | 1.5 MB | 4.4 ms | 1.1 ms | 0.6 ms | 33 ms |
+| 128×128×48, spacing 1×1×2.5 | int16 | composite | 1.5 MB | 3.9 ms | 1.2 ms | 0.9 ms | 60 ms |
+| 256×256×128, spacing 1×1×2 | uint16 | MIP | 16 MB | 11 ms | 1.6 ms | 1.0 ms | 63 ms |
+| 256×256×128, spacing 1×1×2 | uint16 | composite | 16 MB | 8.9 ms | 2.2 ms | 1.6 ms | 52 ms |
+| 512×512×256, spacing 1×1×2 | int16 | MIP | 128 MB | 58 ms | 3.3 ms | 2.5 ms | 69 ms |
+| 512×512×256, spacing 1×1×2 | int16 | composite | 128 MB | 75 ms | 2.6 ms | 2.0 ms | 81 ms |
+
+A steady frame allocates about 670 times there.
+
 ## Software
 
 `go test -run '^$' -bench Volume .`: a frame and its picture at 320×320 from
@@ -73,6 +91,7 @@ samples for their range.
 ## Not measured here
 
 Phones and integrated GPUs, where eight texture reads a sample for 16-bit
-volumes will cost more than they do here; browsers, where the shader was
+and float volumes will cost more than they do here; float volumes' frame
+times, which the parity tests draw but this test does not time; browsers, where the shader was
 compiled and drawn by headless Chrome but not timed; and WebAssembly, which
 `task bench` times for the software benchmarks.
