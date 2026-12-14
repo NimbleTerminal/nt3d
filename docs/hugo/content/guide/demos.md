@@ -225,6 +225,15 @@ Only `cmd/toon` embeds the block, robot, and cow.
 
 `task tiles -- path/to/tileset.json` or `task tiles -- https://…/tileset.json` streams a tileset of your own, drawn around the middle of its root's bounds. `--snapshot` waits for every tile the view needs before it writes the picture.
 
+
+## Volume
+
+<img class="poster" src="../../posters/volume.png" alt="A translucent blue shell with an amber seam and two bright inclusions, an orange bar passing through it">
+
+`task volume`. A [volume](../volumes/), ray marched: a synthetic scan of a hollow shell with a brighter seam and two inclusions, one bright and near, one dimmer and deeper, 128×128 signed 16-bit samples in 48 slices two and a half times as far apart. An opaque bar runs through it, and every ray stops where it meets the bar, so the bar shows clear outside the field, hazed inside it and hidden behind the inclusions. `m` switches between compositing through a transfer function and a maximum intensity projection; `t` cycles transfer functions (plain gray, colored layers, and a solid with a step for an edge); `[` and `]` change the part of the samples' range the transfer function spans; `x` cuts the volume open with a clip plane; `f` shows another field, the standing pattern of two wave sources in bytes; `a` stops and starts the volume turning on its node. Every control but `f` changes the style alone: the samples are made once and uploaded once. The status line gives the field's size, spacing and bytes. `3` shows the field's box in wireframe.
+
+To show a field of your own, add a `volumeField` to `volumeFields` in `examples/demos/internal/demo/volume.go`: a name, a size, a spacing, and a function from a position to a value.
+
 ## Camera paths
 
 <img class="poster" src="../../posters/campath.png" alt="Terracotta portals framing a golden beacon, cobalt sculpture, and cyan 3D camera spline with an orange frustum">

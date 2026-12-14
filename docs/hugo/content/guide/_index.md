@@ -14,6 +14,7 @@ How to build scenes with nt3d, render them, and show them in a terminal, a brows
 - [Particles and sprites](particles/)
 - [Clustering and LOD](clustering/)
 - [Spatial index](spatial-index/)
+- [Volumes](volumes/)
 - [Fur](fur/)
 - [Mesh files](meshes/)
 - [Animation and skinning](animation/)

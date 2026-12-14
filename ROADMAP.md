@@ -24,6 +24,19 @@ move to Done with their commit; git history has the details.
   sorted index from a 2.5× larger buffer, which only compacting the
   selection into a dense per-frame buffer would address.
 
+- [ ] **Volume follow-ups** (`Volume`, drawn whole and dense today):
+  `float32` samples, which simulations write (an `r32float` texture read
+  as the 16-bit kind is, with no new shader path); grids larger than a 3D
+  texture, bricked and streamed; skipping empty space (a
+  coarse occupancy grid would cut most of a sparse scan's samples);
+  gradient lighting and isosurfaces; slice planes and reformatted stacks
+  drawn by the engine, not only read through `Volume.Sample`; mixing
+  overlapping volumes, and transparent meshes inside one, sample by sample
+  instead of whole; picking what a ray meets inside; jittered ray starts
+  against the banding a coarse slice spacing shows; filtered `r16unorm`
+  where a device offers it, in place of eight reads a sample; releasing
+  the CPU samples after upload (`SetReleaseCPU`); and measuring the
+  shader on phones.
 - [ ] **Shared points, lines, and boxes**, only if something needs them
   (particles don't: they are many positions, not many copies): charts
   keep all their markers in one geometry, already one upload and draw,
@@ -134,6 +147,14 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **Volume rendering** (`Volume`, `VolumeStyle`, `task volume`): dense 3D
+  scalar fields of 8- and 16-bit samples, kept as stored and placed by an
+  origin, axes and spacing, ray marched by the software renderer and by a
+  GPU shader of its own from one 3D texture uploaded once, as a maximum
+  intensity projection or emission/absorption compositing through a range,
+  a transfer function and clip planes, with rays stopped at opaque
+  surfaces; software and GPU pixels compared, both shader kinds compiled
+  in a browser, fuzzed, and benchmarked (`docs/performance/volume.md`).
 - **NVIDIA GB10 Vulkan parity across `nt3d` (`ntgpuimage` v0.7.0, `gogpu/wgpu` v0.35.7 / `neomantra/wgpu@84bcc0aa131c`, `gogpu/naga` v0.22.8)**:
   root, `host`, and example modules build against tagged `ntgpuimage` v0.7.0,
   upstream `naga` v0.22.8, and the rebased `local/v0.35.7-fixes` `wgpu` fork;
