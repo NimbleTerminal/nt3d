@@ -300,7 +300,7 @@ func TestDecodePropertyTableRejectsOverflowingArrayCount(t *testing.T) {
 	}
 
 	schema := &Schema{Classes: map[string]Class{"Item": {Properties: map[string]Property{
-		"arr": {Type: "SCALAR", ComponentType: "UINT8", Array: true, Count: 1 << 60, Offset: float64(0)},
+		"arr": {Type: "SCALAR", ComponentType: "UINT8", Array: true, Count: min(1<<60, math.MaxInt), Offset: float64(0)},
 	}}}}
 	if _, err := schema.PreparePropertyDecoder("Item", "arr", nil, nil); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("PreparePropertyDecoder err = %v, want ErrTooLarge", err)
