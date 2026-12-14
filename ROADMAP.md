@@ -14,35 +14,6 @@ move to Done with their commit; git history has the details.
 
 ## Rendering
 
-- [ ] **Help fix `gogpu/wgpu` on Vulkan**: on dwarfspark (Linux ARM64, NVIDIA
-  GB10, driver 580.178.04) with wgpu v0.34.5/naga v0.20.4, GPU boxes and
-  external textures draw nothing, and image comparisons fail for
-  environments, textured and normal-mapped geometry, sprites, outlines,
-  Gaussian splats, particle sorting and clustered LOD; the water GPU demo
-  reports `vkQueueSubmit` error -4 (device lost). The causes found
-  (2026-11-28) are in wgpu's Vulkan backend, and nt3d cannot work around
-  them: its API has `TransitionTextures` but no buffer barrier, and maps
-  every render attachment to the color layout.
-  - The barrier at the end of a compute pass covers compute, transfer and
-    host stages only, so a render pass in the same command buffer reads what
-    was there before. Widening it to all stages makes GPU boxes and their
-    picks pass.
-  - Image layouts are not tracked: a texture drawn to and then sampled is
-    left in `GENERAL` (color) or `DEPTH_STENCIL_ATTACHMENT_OPTIMAL` (depth)
-    while its descriptor says `SHADER_READ_ONLY_OPTIMAL`, and a texture
-    never written is sampled in `UNDEFINED`.
-  - A storage texture binding is written as a sampled-image descriptor.
-
-  nt3d ships with this known: Metal, the browser and Mesa's software Vulkan
-  (`lvp_icd.json`) pass. Reproduce with
-  `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json`, running the
-  root, `clod`, `globe`, and demo GPU suites separately (`task test-gpu`
-  stops at the first failing package); the Khronos validation layers name
-  each fault. Now that nt3d is on `ntgpuimage` v0.7.0, `wgpu` v0.35.7
-  (`neomantra/wgpu@84bcc0aa131c`, which passed `ntgpuimage`'s 89-test GB10
-  Vulkan suite with zero Khronos synchronization validation errors), and
-  `naga` v0.22.8, re-run nt3d's GPU suites on dwarfspark and report upstream
-  whatever still fails, with its validation output.
 - [ ] **Clustered LOD follow-ups**: hierarchical levels that draw an interior
   node as one aggregate (a preprocessing tool's job); per-frame rebuilds
   cheap enough for moving particles.
@@ -101,12 +72,12 @@ move to Done with their commit; git history has the details.
   multisampled or not 2D, and a decoded unorm view not the fallback's size.
   `gogpu/wgpu` v0.34.5's `Texture` reports only its format; ask upstream for
   size, usage, sample count and dimension accessors, then check them.
-- [ ] **Verify a nonzero first vertex in `DrawIndirect` on D3D12 and
-  Vulkan.** A GPU box pick column reaches the shader in the high bits of
-  its indirect draw's `firstVertex` (`{36, count, column<<28, 0}`), and the
-  shader reads it through `vertex_index`. Only Metal has run it; a backend
-  that drops or rebases an indirect first vertex would pick every column as
-  column 0.
+- [ ] **Verify a nonzero first vertex in `DrawIndirect` on D3D12.** A GPU box
+  pick column reaches the shader in the high bits of its indirect draw's
+  `firstVertex` (`{36, count, column<<28, 0}`), and the shader reads it
+  through `vertex_index`. Metal and NVIDIA GB10 Vulkan have run 8-column
+  `TestGPUPickBoxes`; a D3D12 backend that drops or rebases an indirect first
+  vertex would pick every column as column 0.
 - [ ] **Test a real GPU running out of memory**; failure reporting is only
   tested with a fake renderer.
 ## Web demos
@@ -163,11 +134,13 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
-- **Adopt `ntgpuimage` v0.7.0, `gogpu/wgpu` v0.35.7 (`neomantra/wgpu@84bcc0aa131c`), and `gogpu/naga` v0.22.8 (`0788322`)**:
-  root, `host`, and example modules build against tagged `ntgpuimage` v0.7.0
-  (direct-to-level mip passes and `wgpu` v0.35 subresource tracking, verified
-  89/89 on NVIDIA GB10 Vulkan under Khronos synchronization validation),
-  upstream `naga` v0.22.8, and the rebased `local/v0.35.7-fixes` `wgpu` fork.
+- **NVIDIA GB10 Vulkan parity across `nt3d` (`ntgpuimage` v0.7.0, `gogpu/wgpu` v0.35.7 / `neomantra/wgpu@84bcc0aa131c`, `gogpu/naga` v0.22.8)**:
+  root, `host`, and example modules build against tagged `ntgpuimage` v0.7.0,
+  upstream `naga` v0.22.8, and the rebased `local/v0.35.7-fixes` `wgpu` fork;
+  all five GPU suites (`.`, `./clod`, `./globe`, `examples/demos` including
+  all 22 reference pictures, and `examples/gpuboxes`) now pass on NVIDIA GB10
+  Vulkan (`dwarfspark`) under `VK_LAYER_KHRONOS_validation` synchronization
+  validation with zero validation errors.
 - **Native Metal per-frame memory growth (`neomantra/wgpu@937fde3eb090`)**:
   `Queue.Present` now releases its retained presentation `MTLCommandBuffer`
   after `commit` (~1.65 KB/frame C malloc leak on iOS and macOS),

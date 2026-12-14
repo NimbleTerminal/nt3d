@@ -38,7 +38,7 @@ The library is one module. The demos in `examples/demos` are a second module, so
 | `task tapes` | record the demos' GIFs and the gallery's posters |
 | `task docs:hugo:serve` | serve this guide while editing it |
 
-GPU tests check, among other things, that changing one node uploads only that node, that buffers survive other nodes coming and going, and that old frames replay to identical pixels. The GPU path is tested on Metal; ntgpuimage itself has been checked on Vulkan, but these demos haven't. CI compiles the WebAssembly build.
+GPU tests check, among other things, that changing one node uploads only that node, that buffers survive other nodes coming and going, and that old frames replay to identical pixels. The GPU path is tested on Metal, in Chrome WebGPU, and on NVIDIA Vulkan under the Khronos validation layer. CI compiles the WebAssembly build.
 
 ## On a phone
 
