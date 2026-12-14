@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+Nothing that compiled against v0.15.0 stops compiling. The guide has a new page for [Volumes](https://nimbleterminal.github.io/nt3d/docs/guide/volumes/).
+
+### Volumes (`Volume`, `VolumeStyle`), experimental
+
+Volumes are experimental: `VolumeGrid`, `VolumeStyle` and the rest of the volume API may change in a later release without the usual before-and-after notice, until an application has been built on them.
+
+- A `Volume` (`NewVolume`, `VolumeGrid`, `VolumeFormat`, `ErrVolume`, `MaxVolumeDimension`, `MaxVolumeBytes`) is a dense 3D scalar field: a grid of `uint8`, `int16` or `uint16` samples kept as they are given, i fastest, each a point at its integer grid coordinates, placed in local coordinates by an `Origin`, unit `Axes` (tilted or left-handed ones included) and a `Spacing` that is applied there and nowhere else. It never changes and is shared by pointer, so a frame snapshot costs a pointer. `Geometry.Volume` shows one, alone in its geometry; its `Bounds` count in culling, `Scene.Bounds` and `Camera.Fit`. `Volume.Sample` and `At` read the field as the renderers do, for slices and probes, through `LocalToGrid` and `GridToLocal`.
+
+- `Geometry.VolumeStyle` (`VolumeStyle`, `VolumeMode`, `VolumeMIP`, `VolumeComposite`, `VolumeStop`, `VolumeClip`, `MaxVolumeStops`, `MaxVolumeClips`, `MaxVolumeSteps`) is how it is drawn, and changing it copies and uploads no samples: a maximum intensity projection (the maximum taken of the interpolated samples, then mapped) or front-to-back emission and absorption; the scalar `Range` the transfer function spans, in stored values, with the ends held and inversion allowed; a color and opacity `Transfer` function of stops; an `OpacityLength` and a `Step` in local units, with each step's opacity corrected for its length so the picture does not depend on the step; and up to six clip planes. The zero style is a white projection of the samples' own range.
+
+- The software renderer marches one ray a pixel with trilinear interpolation, from the near plane (so a camera inside sees ahead of it) to the far plane or the nearest opaque surface in the depth buffer, whole steps then one shorter one, at most `MaxVolumeSteps`, stopping early once opaque. The GPU renderer does the same in a shader of its own (`wgsl/volume.wgsl`) over one 3D texture per volume: `r8unorm`, filtered by the sampler, for bytes, and `r16uint`, read and mixed in the shader, for 16-bit samples, both core WebGPU and exact. The texture is uploaded once however the camera, node or style change, shared by the nodes and views that show the volume, staged by `GPUSession.Upload` and `Warm`, counted by `UploadStats` and `UploadRemaining`, and released when no scene shows the volume. A volume past a device's `maxTextureDimension3D` is `ErrVolume` at encode; software still draws it.
+
+- A volume draws with the blended work, in the depth order of its bounds' center. Opaque, cutout and transmissive surfaces stop its rays, inside it or not; transparent meshes and other volumes blend wholly before or after it; picks pass through it; lighting, fog and shadows do not touch it; wireframe shows its box. `Clip`, `TransformGeometry`, `MergeGeometry` and `NewSharedGeometry` refuse a geometry with a volume.
+
+- `task volume` is a synthetic scan of a shell and two inclusions at 1×1×2.5 spacing with an opaque bar through it, in both modes, with transfer functions, ranges, a cut and a second field to switch among. The shader walk (`examples/shaders`) presses a demo's listed controls for its last variant, so that a browser compiles both kinds of the volume shader. `nt3dmath.RayProbe.Span` gives the stretch of a ray inside a box. Fuzz targets `FuzzNewVolume` and `FuzzVolumeFrame` and benchmarks `BenchmarkSoftwareVolumeMIP`, `BenchmarkSoftwareVolumeComposite`, `BenchmarkVolumeStyleEdit` and `BenchmarkNewVolume` cover it; [docs/performance/volume.md](docs/performance/volume.md) records a run.
+
 ## v0.15.0 (2026-12-14)
 
 A `GPUSession` can now draw, and pick, what its host's own shaders make,
@@ -61,10 +79,9 @@ away from it (see [Changed](#changed)).
 | Scene queries & bounds opt-out | `Scene.NodeParent`, `NodeName`, `NodeTransform`, `NodeWorldTransform`, `TopologyRevision`, `SetNodeBoundsExcluded` | Zero-alloc hierarchy and `float64` world-pose queries, topology-only counter, and `Scene.Bounds` exclusion for overlays and gizmos |
 | Widget keymaps & actions | `nt3d/widget` | Dependency-free `KeyMap`, `DefaultKeyMap`, `WithKeyMap`, `SetKeyMap`, and programmatic `ToggleProjection`, `SetForceGlyph`, `SetAutoRotate` |
 | Large-world buoyancy | `nt3d/water` | `BodyState.Origin`, `BodyStateFromMat4d`, and ULP-scaled `WaveSurface.AtWorld` preserve `float64` probe spacing and wave torque |
-| Volumes (experimental) | `NewVolume`, `Geometry.Volume`, `VolumeStyle`, `task volume` | Dense 3D scalar fields, 8- or 16-bit as stored, ray marched in software and on the GPU as a maximum intensity projection or through a transfer function, around opaque geometry |
 | Benchmarks | `task bench` | Decoders, every gallery demo, scenes at scale, and math kernels, timed under Go and TinyGo, natively and as WebAssembly, and compared with `benchstat` |
 
-The guide has new pages for [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/), [A window or a page](https://nimbleterminal.github.io/nt3d/docs/guide/host/), [The globe](https://nimbleterminal.github.io/nt3d/docs/guide/globe/), and [Volumes](https://nimbleterminal.github.io/nt3d/docs/guide/volumes/).
+The guide has new pages for [Host GPU data](https://nimbleterminal.github.io/nt3d/docs/guide/host-gpu/), [A window or a page](https://nimbleterminal.github.io/nt3d/docs/guide/host/), and [The globe](https://nimbleterminal.github.io/nt3d/docs/guide/globe/).
 
 Because Go ignores `replace` directives in imported modules, downstream main modules running native Metal, iOS/iPadOS, or Vulkan GPU frames (or browser `Queue.CopyExternalImageToTexture`) should include nt3d's temporary `wgpu` pin, and downstream `nt3d/widget` (Bubble Tea and `booba` WASM) modules should include nt3d's temporary `ultraviolet` pin, in their own `go.mod` pending upstream adoption:
 
@@ -148,20 +165,6 @@ replace github.com/charmbracelet/ultraviolet => github.com/neomantra/ultraviolet
 - `Scene.SetNodeBoundsExcluded` (`NodeBoundsExcluded`) omits a node and its descendants from `Scene.Bounds` while keeping them visible in rendered frames and shadow fitting, so debug wireframes, 3D gizmos, and reference grids do not inflate `Camera.Fit`.
 - `nt3d/widget` adds a dependency-free `KeyMap` (`DefaultKeyMap`, `WithKeyMap`, `Model.SetKeyMap`, `Model.KeyMap`) mapping `tea.KeyPressMsg.String()` slices to each built-in camera and display action so host programs can unbind or rebind individual keys without `WithDefaultKeyBindings(false)`'s all-or-nothing toggle, plus direct action methods `ToggleProjection`, `AutoRotate` / `SetAutoRotate`, and `ForceGlyph` / `SetForceGlyph` alongside `Fit`.
 - `nt3d/water` adds `BodyState.Origin [3]float64` (matching `Scene.SetNodeOrigin` and `Camera.Origin`) and `BodyStateFromMat4d`, evaluating hull probe world coordinates and water immersion in `float64` inside `BuoyantHull.Forces` and scaling `WaveSurface.AtWorld`'s Newton convergence tolerance with `float64` ULP so multi-probe hulls retain sub-millimeter probe spacing and wave pitch/roll torque at planetary coordinates (~25,000 km).
-
-### Volumes (`Volume`, `VolumeStyle`), experimental
-
-Volumes are experimental: `VolumeGrid`, `VolumeStyle` and the rest of the volume API may change in a later release without the usual before-and-after notice, until an application has been built on them.
-
-- A `Volume` (`NewVolume`, `VolumeGrid`, `VolumeFormat`, `ErrVolume`, `MaxVolumeDimension`, `MaxVolumeBytes`) is a dense 3D scalar field: a grid of `uint8`, `int16` or `uint16` samples kept as they are given, i fastest, each a point at its integer grid coordinates, placed in local coordinates by an `Origin`, unit `Axes` (tilted or left-handed ones included) and a `Spacing` that is applied there and nowhere else. It never changes and is shared by pointer, so a frame snapshot costs a pointer. `Geometry.Volume` shows one, alone in its geometry; its `Bounds` count in culling, `Scene.Bounds` and `Camera.Fit`. `Volume.Sample` and `At` read the field as the renderers do, for slices and probes, through `LocalToGrid` and `GridToLocal`.
-
-- `Geometry.VolumeStyle` (`VolumeStyle`, `VolumeMode`, `VolumeMIP`, `VolumeComposite`, `VolumeStop`, `VolumeClip`, `MaxVolumeStops`, `MaxVolumeClips`, `MaxVolumeSteps`) is how it is drawn, and changing it copies and uploads no samples: a maximum intensity projection (the maximum taken of the interpolated samples, then mapped) or front-to-back emission and absorption; the scalar `Range` the transfer function spans, in stored values, with the ends held and inversion allowed; a color and opacity `Transfer` function of stops; an `OpacityLength` and a `Step` in local units, with each step's opacity corrected for its length so the picture does not depend on the step; and up to six clip planes. The zero style is a white projection of the samples' own range.
-
-- The software renderer marches one ray a pixel with trilinear interpolation, from the near plane (so a camera inside sees ahead of it) to the far plane or the nearest opaque surface in the depth buffer, whole steps then one shorter one, at most `MaxVolumeSteps`, stopping early once opaque. The GPU renderer does the same in a shader of its own (`wgsl/volume.wgsl`) over one 3D texture per volume: `r8unorm`, filtered by the sampler, for bytes, and `r16uint`, read and mixed in the shader, for 16-bit samples, both core WebGPU and exact. The texture is uploaded once however the camera, node or style change, shared by the nodes and views that show the volume, staged by `GPUSession.Upload` and `Warm`, counted by `UploadStats` and `UploadRemaining`, and released when no scene shows the volume. A volume past a device's `maxTextureDimension3D` is `ErrVolume` at encode; software still draws it.
-
-- A volume draws with the blended work, in the depth order of its bounds' center. Opaque, cutout and transmissive surfaces stop its rays, inside it or not; transparent meshes and other volumes blend wholly before or after it; picks pass through it; lighting, fog and shadows do not touch it; wireframe shows its box. `Clip`, `TransformGeometry`, `MergeGeometry` and `NewSharedGeometry` refuse a geometry with a volume.
-
-- `task volume` is a synthetic scan of a shell and two inclusions at 1×1×2.5 spacing with an opaque bar through it, in both modes, with transfer functions, ranges, a cut and a second field to switch among. The shader walk (`examples/shaders`) presses a demo's listed controls for its last variant, so that a browser compiles both kinds of the volume shader. `nt3dmath.RayProbe.Span` gives the stretch of a ray inside a box. Fuzz targets `FuzzNewVolume` and `FuzzVolumeFrame` and benchmarks `BenchmarkSoftwareVolumeMIP`, `BenchmarkSoftwareVolumeComposite`, `BenchmarkVolumeStyleEdit` and `BenchmarkNewVolume` cover it; [docs/performance/volume.md](docs/performance/volume.md) records a run.
 
 ### Benchmarks (`task bench`)
 
