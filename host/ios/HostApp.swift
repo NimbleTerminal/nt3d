@@ -200,6 +200,7 @@ final class HostViewController: UIViewController {
             }
         }
 
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             let vSafe = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
             top = max(top, vSafe.top)
@@ -216,7 +217,9 @@ final class HostViewController: UIViewController {
                 bottom = botR
             }
         }
+        #endif
 
+        #if compiler(>=6.4.1)
         if #available(iOS 27.1, *) {
             for region in view.reservedRegions(kind: .occlusion) where region.isActive {
                 let r = region.frame.intersection(bounds)
@@ -241,6 +244,7 @@ final class HostViewController: UIViewController {
                 }
             }
         }
+        #endif
 
         return UIEdgeInsets(top: ceil(top), left: ceil(left), bottom: ceil(bottom), right: ceil(right))
     }
