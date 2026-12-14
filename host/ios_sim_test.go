@@ -115,7 +115,7 @@ func TestIOSSimulatorFailureBannerShowsText(t *testing.T) {
 		}
 	}
 
-	goMod := "module example.com/bannertest\n\ngo 1.26.8\n\nrequire (\n\tgithub.com/gogpu/gputypes v0.9.2\n\tgithub.com/gogpu/wgpu v0.35.6\n\tnimbleterminal.dev/nt3d/host v0.0.0\n)\n\nreplace nimbleterminal.dev/nt3d/host => " + hostDir + "\n" + extraReplaces.String()
+	goMod := "module example.com/bannertest\n\ngo 1.26.8\n\nrequire (\n\tgithub.com/gogpu/gputypes v0.9.2\n\tgithub.com/gogpu/wgpu v0.35.7\n\tnimbleterminal.dev/nt3d/host v0.0.0\n)\n\nreplace nimbleterminal.dev/nt3d/host => " + hostDir + "\n" + extraReplaces.String()
 	if err := os.WriteFile(filepath.Join(appSrc, "go.mod"), []byte(goMod), 0o600); err != nil {
 		t.Fatal(err)
 	}

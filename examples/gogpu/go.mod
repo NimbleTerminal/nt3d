@@ -24,8 +24,8 @@ require (
 	github.com/go-webgpu/goffi v0.6.8 // indirect
 	github.com/go-webgpu/webgpu v0.5.5 // indirect
 	github.com/gogpu/gputypes v0.9.2 // indirect
-	github.com/gogpu/naga v0.22.7 // indirect
-	github.com/gogpu/wgpu v0.35.6 // indirect
+	github.com/gogpu/naga v0.22.8 // indirect
+	github.com/gogpu/wgpu v0.35.7 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/lrstanley/bubblezone/v2 v2.0.1 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
@@ -37,10 +37,10 @@ require (
 	github.com/xo/terminfo v1.3.1 // indirect
 	golang.org/x/image v0.48.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	nimbleterminal.dev/booba v0.13.0 // indirect
 	nimbleterminal.dev/ntcanvas v0.2.0 // indirect
-	nimbleterminal.dev/ntgpuimage v0.6.1-0.20261130053512-9a9455b2ce00 // indirect
+	nimbleterminal.dev/ntgpuimage v0.7.0 // indirect
 	nimbleterminal.dev/ntpicture v0.2.0 // indirect
 )
 
@@ -50,4 +50,4 @@ replace nimbleterminal.dev/nt3d/examples/demos => ../demos
 
 replace charm.land/bubbletea/v2 => github.com/neomantra/bubbletea/v2 v2.0.0-20261020122444-536722b0bdb6
 
-replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261206181207-937fde3eb090
+replace github.com/gogpu/wgpu => github.com/neomantra/wgpu v0.0.0-20261213223344-84bcc0aa131c
