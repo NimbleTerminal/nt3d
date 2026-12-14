@@ -4,11 +4,13 @@
 // from 0. fs_volume is volumeCaster.cast (volume_cast.go) written again:
 // change both, and TestGPUVolume… compares them.
 //
-// The module is compiled twice. Between FILTERED markers is what an 8-bit
-// volume uses: an r8unorm texture the sampler filters. Between LOADED
-// markers is what a 16-bit volume uses: an r16uint texture holding the
-// samples' bits, read eight at a time and mixed here, since no 16-bit
-// format that keeps every value is filterable on every device.
+// The module is compiled once for each kind of sample texture. Between
+// FILTERED markers is what an 8-bit volume uses: an r8unorm texture the
+// sampler filters. Between LOADED markers is what the others use: samples
+// read eight at a time and mixed here, since no 16-bit or float format
+// that keeps every value is filterable on every device. They read an
+// r16uint texture holding 16-bit samples' bits (UINT) or an r32float
+// texture (FLOAT).
 const maxSteps: f32 = MAX_STEPS;
 const lutSize: u32 = LUT_SIZE;
 const lutQuarter: u32 = LUT_QUARTER;
@@ -47,13 +49,19 @@ fn field(g: vec3<f32>) -> f32 {
  return textureSampleLevel(samples, sampleFilter, (p + 0.5) / v.size.xyz, 0.0).r * 255.0;
 }
 // END_FILTERED
-// BEGIN_LOADED
+// BEGIN_UINT
 @group(0) @binding(2) var samples: texture_3d<u32>;
 fn stored(c: vec3<i32>) -> f32 {
  let bits = textureLoad(samples, c, 0).r;
  if v.forward.w > 0.5 && bits >= 32768u {return f32(bits) - 65536.0;}
  return f32(bits);
 }
+// END_UINT
+// BEGIN_FLOAT
+@group(0) @binding(2) var samples: texture_3d<f32>;
+fn stored(c: vec3<i32>) -> f32 {return textureLoad(samples, c, 0).r;}
+// END_FLOAT
+// BEGIN_LOADED
 fn field(g: vec3<f32>) -> f32 {
  let last = v.size.xyz - 1.0;
  let p = clamp(g, vec3<f32>(0.0), last);

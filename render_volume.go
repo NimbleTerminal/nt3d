@@ -5,6 +5,7 @@ package nt3d
 import (
 	_ "embed"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -15,7 +16,7 @@ import (
 //go:embed wgsl/volume.wgsl
 var volumeShaderFile string
 
-// A volume's samples are one of two kinds of 3D texture, each with its own
+// A volume's samples are one of three kinds of 3D texture, each with its own
 // compilation of the volume shader, bind group layout and pipelines.
 //
 // An 8-bit volume is an r8unorm texture, which every device filters: one
@@ -26,17 +27,22 @@ var volumeShaderFile string
 // (texture-formats-tier1), r32float is filterable only with another
 // (float32-filterable) and doubles the memory, and r16float keeps whole
 // numbers only to 2048. r16uint is exact, as small as the samples, and core
-// WebGPU.
+// WebGPU. A float32 volume is an r32float texture, read and mixed the same
+// way, as a texture that is not filtered: also core WebGPU.
 const (
 	volumeFiltered = iota
 	volumeLoaded
+	volumeLoadedFloat
 	volumeVariants
 )
 
 // volumeVariant is the kind of texture a volume's samples make.
 func volumeVariant(v *Volume) int {
-	if v.format == VolumeUint8 {
+	switch v.format {
+	case VolumeUint8:
 		return volumeFiltered
+	case VolumeFloat32:
+		return volumeLoadedFloat
 	}
 	return volumeLoaded
 }
@@ -48,14 +54,16 @@ const volumeUniformSize = 3*64 + 6*16 + MaxVolumeClips*16 + volumeLUTSize*16 + v
 // volumeShaderSource is the volume shader for one kind of texture: the
 // file with the other kind's section cut out and its constants filled in.
 func volumeShaderSource(variant int) string {
-	cut := "FILTERED"
-	if variant == volumeFiltered {
-		cut = "LOADED"
-	}
+	keep := map[string]bool{"FILTERED": variant == volumeFiltered, "LOADED": variant != volumeFiltered, "UINT": variant == volumeLoaded, "FLOAT": variant == volumeLoadedFloat}
 	src := volumeShaderFile
-	begin, end := "// BEGIN_"+cut+"\n", "// END_"+cut+"\n"
-	if i, j := strings.Index(src, begin), strings.Index(src, end); i >= 0 && j > i {
-		src = src[:i] + src[j+len(end):]
+	for _, section := range []string{"FILTERED", "LOADED", "UINT", "FLOAT"} {
+		if keep[section] {
+			continue
+		}
+		begin, end := "// BEGIN_"+section+"\n", "// END_"+section+"\n"
+		if i, j := strings.Index(src, begin), strings.Index(src, end); i >= 0 && j > i {
+			src = src[:i] + src[j+len(end):]
+		}
 	}
 	return strings.NewReplacer(
 		"MAX_STEPS", strconv.Itoa(MaxVolumeSteps)+".0",
@@ -199,9 +207,12 @@ func uploadVolume(dev *wgpu.Device, v *Volume) (*sharedVolume, error) {
 	if limit > 0 && uint32(max(nx, ny, nz)) > limit {
 		return nil, fmt.Errorf("%w: a %d×%d×%d volume needs a 3D texture larger than this device's limit of %d a side", ErrVolume, nx, ny, nz, limit)
 	}
-	format, bpp := gputypes.TextureFormatR8Unorm, 1
-	if v.format != VolumeUint8 {
-		format, bpp = gputypes.TextureFormatR16Uint, 2
+	format, bpp := gputypes.TextureFormatR8Unorm, v.format.Bytes()
+	switch v.format {
+	case VolumeInt16, VolumeUint16:
+		format = gputypes.TextureFormatR16Uint
+	case VolumeFloat32:
+		format = gputypes.TextureFormatR32Float
 	}
 	tex, err := dev.CreateTexture(&wgpu.TextureDescriptor{
 		Label: "nt3d volume", Size: wgpu.Extent3D{Width: uint32(nx), Height: uint32(ny), DepthOrArrayLayers: uint32(nz)},
@@ -227,10 +238,17 @@ func uploadVolume(dev *wgpu.Device, v *Volume) (*sharedVolume, error) {
 				scratch = append(scratch, byte(s), byte(uint16(s)>>8))
 			}
 			data = scratch
-		default:
+		case VolumeUint16:
 			scratch = scratch[:0]
 			for _, s := range v.u16[first:end] {
 				scratch = append(scratch, byte(s), byte(s>>8))
+			}
+			data = scratch
+		default:
+			scratch = scratch[:0]
+			for _, s := range v.f32[first:end] {
+				bits := math.Float32bits(s)
+				scratch = append(scratch, byte(bits), byte(bits>>8), byte(bits>>16), byte(bits>>24))
 			}
 			data = scratch
 		}
@@ -455,8 +473,12 @@ func (s *gpuVolumeShared) ensureVariant(dev *wgpu.Device, variant int) (err erro
 				gputypes.BindGroupLayoutEntry{Binding: 2, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: gputypes.TextureSampleTypeFloat, ViewDimension: gputypes.TextureViewDimension3D}},
 				gputypes.BindGroupLayoutEntry{Binding: 3, Visibility: wgpu.ShaderStageFragment, Sampler: &gputypes.SamplerBindingLayout{Type: gputypes.SamplerBindingTypeFiltering}})
 		} else {
+			kind := gputypes.TextureSampleTypeUint
+			if variant == volumeLoadedFloat {
+				kind = gputypes.TextureSampleTypeUnfilterableFloat
+			}
 			entries = append(entries,
-				gputypes.BindGroupLayoutEntry{Binding: 2, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: gputypes.TextureSampleTypeUint, ViewDimension: gputypes.TextureViewDimension3D}})
+				gputypes.BindGroupLayoutEntry{Binding: 2, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: kind, ViewDimension: gputypes.TextureViewDimension3D}})
 		}
 		if s.groups[variant], err = dev.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{Label: "nt3d volume", Entries: entries}); err != nil {
 			return err

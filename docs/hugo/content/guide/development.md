@@ -144,7 +144,7 @@ If an app cannot start before `nt3dhost.Run` (such as missing bundled data), cal
 
 ### Every shader through a browser's compiler
 
-Each browser compiles WGSL with a compiler of its own: Chrome's rejects some shaders the native one accepts, and Safari's is a third. `examples/shaders` draws every demo of the gallery in turn, each plain, multisampled, supersampled and post-processed, then once more after pressing the controls that bring it other shaders (`controls` in `walk.go`: the volume demo's other field, whose samples take the volume shader's other compilation), on the host, and its page lists what each demo asked for and what the browser said of it: compiler messages with their line, pipelines it would not make, and device errors.
+Each browser compiles WGSL with a compiler of its own: Chrome's rejects some shaders the native one accepts, and Safari's is a third. `examples/shaders` draws every demo of the gallery in turn, each plain, multisampled, supersampled and post-processed, then once more after pressing the controls that bring it other shaders (`controls` in `walk.go`: the volume demo's other fields, whose samples take the volume shader's other compilations), on the host, and its page lists what each demo asked for and what the browser said of it: compiler messages with their line, pipelines it would not make, and device errors.
 
 ```sh
 task build-shaders-web                        # dist/shaders: app.wasm (about 25 MB) and its page

@@ -25,15 +25,19 @@ type volumeField struct {
 	name    string
 	size    [3]int
 	spacing nt3dmath.Vec3
-	signed  bool // Stored as int16 from -1000 to 3000, as a CT scan's values run, or as bytes.
-	value   func(p nt3dmath.Vec3) float32
+	// format is how the samples are stored: int16 from -1000 to 3000, as a
+	// CT scan's values run; bytes; or float32 as computed, less a half so
+	// that they run negative.
+	format nt3d.VolumeFormat
+	value  func(p nt3dmath.Vec3) float32
 }
 
 var volumeFields = []volumeField{
 	// 128×128 samples a millimeter apart in 48 slices 2.5 apart: a scan's
 	// proportions, where spacing along the slices is much the coarsest.
-	{"phantom", [3]int{128, 128, 48}, nt3dmath.Vec3{X: 1, Y: 1, Z: 2.5}, true, phantomField},
-	{"interference", [3]int{96, 96, 96}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1}, false, interferenceField},
+	{"phantom", [3]int{128, 128, 48}, nt3dmath.Vec3{X: 1, Y: 1, Z: 2.5}, nt3d.VolumeInt16, phantomField},
+	{"interference", [3]int{96, 96, 96}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1}, nt3d.VolumeUint8, interferenceField},
+	{"gyroid", [3]int{80, 80, 80}, nt3dmath.Vec3{X: 1.25, Y: 1.25, Z: 1.25}, nt3d.VolumeFloat32, gyroidField},
 }
 
 // phantomField is a hollow shell with a brighter seam around it, a bright
@@ -68,6 +72,16 @@ func interferenceField(p nt3dmath.Vec3) float32 {
 	return fade * (.5 + .5*wave(nt3dmath.Vec3{X: -22})*wave(nt3dmath.Vec3{X: 20, Y: 10, Z: 14}))
 }
 
+// gyroidField is a gyroid, the triply periodic surface, as the density of a
+// thin sheet about it inside a ball: a field given by a formula, in floats.
+func gyroidField(p nt3dmath.Vec3) float32 {
+	const k = 2 * math.Pi / 46
+	x, y, z := float64(p.X)*k, float64(p.Y)*k, float64(p.Z)*k
+	g := math.Sin(x)*math.Cos(y) + math.Sin(y)*math.Cos(z) + math.Sin(z)*math.Cos(x)
+	inside := max(0, 1-float32(p.Dot(p))/(48*48))
+	return float32(math.Exp(-g*g*9)) * min(1, inside*6)
+}
+
 // build samples the field into a volume. Sample (i, j, k) is at the grid's
 // center less half its extent, plus its index times the spacing: the grid's
 // Origin puts the center of the field at the local origin.
@@ -75,9 +89,12 @@ func (f volumeField) build() (*nt3d.Volume, error) {
 	n := f.size[0] * f.size[1] * f.size[2]
 	half := nt3dmath.Vec3{X: float32(f.size[0]-1) * f.spacing.X / 2, Y: float32(f.size[1]-1) * f.spacing.Y / 2, Z: float32(f.size[2]-1) * f.spacing.Z / 2}
 	grid := nt3d.VolumeGrid{Size: f.size, Spacing: f.spacing, Origin: half.Scale(-1)}
-	if f.signed {
+	switch f.format {
+	case nt3d.VolumeInt16:
 		grid.Int16 = make([]int16, n)
-	} else {
+	case nt3d.VolumeFloat32:
+		grid.Float32 = make([]float32, n)
+	default:
 		grid.Uint8 = make([]uint8, n)
 	}
 	at := 0
@@ -85,9 +102,12 @@ func (f volumeField) build() (*nt3d.Volume, error) {
 		for j := range f.size[1] {
 			for i := range f.size[0] {
 				v := f.value(nt3dmath.Vec3{X: float32(i)*f.spacing.X - half.X, Y: float32(j)*f.spacing.Y - half.Y, Z: float32(k)*f.spacing.Z - half.Z})
-				if f.signed {
+				switch f.format {
+				case nt3d.VolumeInt16:
 					grid.Int16[at] = int16(-1000 + 4000*v)
-				} else {
+				case nt3d.VolumeFloat32:
+					grid.Float32[at] = v - .5
+				default:
 					grid.Uint8[at] = uint8(255 * v)
 				}
 				at++
@@ -136,7 +156,7 @@ const volumeScale = 1.0 / 60
 // volumeScene is the volume demo's state. Each field's volume is made when
 // first shown and kept: switching back uploads nothing.
 type volumeScene struct {
-	volumes        [2]*nt3d.Volume
+	volumes        []*nt3d.Volume
 	node, bar      nt3d.NodeID
 	field          int
 	mode           nt3d.VolumeMode
@@ -152,7 +172,7 @@ func volumeCamera(c *nt3d.Camera) {
 }
 
 func (d *demo) setupVolume() error {
-	d.volume = &volumeScene{mode: nt3d.VolumeComposite, look: 1}
+	d.volume = &volumeScene{mode: nt3d.VolumeComposite, look: 1, volumes: make([]*nt3d.Volume, len(volumeFields))}
 	d.scene.SetLook(nt3d.Look{
 		Background: color.RGBA{10, 12, 20, 255},
 		Lighting: nt3d.Lighting{

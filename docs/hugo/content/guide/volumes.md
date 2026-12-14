@@ -39,13 +39,13 @@ err = scene.SetNodeGeometry(id, nt3d.Geometry{Volume: volume, VolumeStyle: style
 
 A `Volume` never changes once `NewVolume` has made it. It keeps the grid's sample slice rather than copying it, so do not alter the samples afterward; to show other samples, make another volume. Scenes, frames and renderers share it by pointer, so a frame snapshot costs a pointer and an old snapshot stays valid.
 
-- **Samples** are `uint8`, `int16` or `uint16`, in exactly one of `VolumeGrid.Uint8`, `Int16` and `Uint16`. They are kept, interpolated and uploaded in that type. A scan's rescale slope and intercept stay the application's: give `VolumeStyle.Range` in stored values.
+- **Samples** are `uint8`, `int16`, `uint16` or `float32`, in exactly one of `VolumeGrid.Uint8`, `Int16`, `Uint16` and `Float32`. Floats must be finite. They are kept, interpolated and uploaded in that type. A scan's rescale slope and intercept stay the application's: give `VolumeStyle.Range` in stored values.
 - **Order.** Sample (i, j, k) is at index `i + Size[0]·(j + Size[1]·k)`: i runs fastest, then j, then k.
 - **Voxel centers.** A sample is a point at its integer grid coordinates, the center of its voxel. The field reaches half a voxel beyond the outermost samples, from -0.5 to `Size`-0.5 on each axis; within that outer half voxel the outermost samples continue unchanged, and beyond it there is nothing.
 - **Placement.** `Origin`, `Axes` and `Spacing` take grid coordinates to the geometry's local coordinates: sample (i, j, k) is at `Origin + i·Spacing.X·Axes[0] + j·Spacing.Y·Axes[1] + k·Spacing.Z·Axes[2]`. `Axes` are unit directions, independent but not necessarily perpendicular or right-handed, so a tilted or mirrored acquisition is described as it is; all zero means X, Y and Z. `Spacing` all zero means 1.
 - **Spacing is applied once**, there. The node's transform then places the local coordinates in the world as it does any geometry's, and should not repeat the spacing as a scale. `Volume.GridToLocal` is the whole placement as one matrix and `LocalToGrid` its inverse.
 
-`NewVolume` returns `ErrVolume` for a grid that cannot mean anything: a size outside 1..`MaxVolumeDimension` (2048), more than `MaxVolumeBytes` (1 GiB) of samples, a sample count that is not the product of the sizes (the product is checked before anything is read, and cannot overflow), no sample slice or more than one, spacing that is not positive and finite, axes that are not independent unit directions, or corners that are not finite.
+`NewVolume` returns `ErrVolume` for a grid that cannot mean anything: a size outside 1..`MaxVolumeDimension` (2048), more than `MaxVolumeBytes` (1 GiB) of samples, a sample count that is not the product of the sizes (the product is checked before anything is read, and cannot overflow), no sample slice or more than one, a float sample that is not finite, spacing that is not positive and finite, axes that are not independent unit directions, or corners that are not finite.
 
 `Volume.Bounds` is the local box holding the whole field. It is the geometry's bounds: a volume counts in `Scene.Bounds` and `Camera.Fit`, and is culled when it leaves the view.
 
@@ -96,12 +96,13 @@ A volume is one 3D texture, uploaded when a frame first shows it (or ahead of ti
 | --- | --- | --- |
 | `uint8` | `r8unorm` | The sampler, which filters it: one read a sample |
 | `int16`, `uint16` | `r16uint`, holding the samples' bits | Eight reads a sample, mixed in the shader |
+| `float32` | `r32float`, as a texture that is not filtered | Eight reads a sample, mixed in the shader |
 
-Both are core WebGPU and keep every value. The 16-bit formats a sampler could filter are not to be had everywhere: `r16unorm` and `r16snorm` need a device feature, `r32float` is filterable only with another and doubles the memory, and `r16float` keeps whole numbers only to 2048.
+All three are core WebGPU and keep every value. The 16-bit formats a sampler could filter are not to be had everywhere: `r16unorm` and `r16snorm` need a device feature, `r32float` is filterable only with another and doubles the memory, and `r16float` keeps whole numbers only to 2048.
 
 A device holds 3D textures up to its `maxTextureDimension3D` a side, 2048 where WebGPU's default limits apply. A volume past the device's limit is `ErrVolume` when the frame is encoded or uploaded; the software renderer draws it all the same, so an application can fall back.
 
-The shader is a module of its own (`wgsl/volume.wgsl`), compiled when a frame first draws a volume and once more for the other kind of texture. Each ray reads the scene's depth from the snapshot the scene pass takes after its opaque work, which costs a frame with a volume two short extra passes.
+The shader is a module of its own (`wgsl/volume.wgsl`), compiled when a frame first draws a volume, once for each kind of texture it meets. Each ray reads the scene's depth from the snapshot the scene pass takes after its opaque work, which costs a frame with a volume two short extra passes.
 
 ## Slices
 
@@ -116,4 +117,4 @@ A slice on any plane, or a reformatted stack, is the plane's points read this wa
 
 ## What is not here
 
-Volumes are whole, dense grids of 8- or 16-bit samples; a `float32` field is quantized to 16 bits by the application for now. There is no bricking or streaming of grids larger than a texture, no skipping of empty space, no gradient lighting or isosurfaces, no sample-by-sample mixing of overlapping volumes or of transparent meshes inside one, and no picking of what a ray meets inside. `ROADMAP.md` lists them.
+Volumes are whole, dense grids. There is no bricking or streaming of grids larger than a texture, no skipping of empty space, no gradient lighting or isosurfaces, no sample-by-sample mixing of overlapping volumes or of transparent meshes inside one, and no picking of what a ray meets inside. `ROADMAP.md` lists them.

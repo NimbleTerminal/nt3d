@@ -47,6 +47,12 @@ func (r *fuzzStream) grid() VolumeGrid {
 			g.Uint16[i] = uint16(r.u8())<<8 | uint16(r.u8())
 		}
 	}
+	if kind%4 == 3 && kind < 250 {
+		g.Float32 = make([]float32, n)
+		for i := range g.Float32 {
+			g.Float32[i] = r.f32() // Sometimes not a number, which is refused.
+		}
+	}
 	if r.bit() {
 		g.Spacing = r.vec()
 	}
@@ -102,7 +108,7 @@ func FuzzNewVolume(f *testing.F) {
 			return
 		}
 		size := v.Size()
-		if n := len(g.Uint8) + len(g.Int16) + len(g.Uint16); size != g.Size || size[0]*size[1]*size[2] != n || v.Bytes() != n*v.Format().Bytes() {
+		if n := len(g.Uint8) + len(g.Int16) + len(g.Uint16) + len(g.Float32); size != g.Size || size[0]*size[1]*size[2] != n || v.Bytes() != n*v.Format().Bytes() {
 			t.Fatalf("a volume of %v over %d samples", size, n)
 		}
 		b := v.Bounds()

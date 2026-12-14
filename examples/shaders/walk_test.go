@@ -69,6 +69,11 @@ func TestControlsAreOfGalleryDemosAndPressed(t *testing.T) {
 			t.Errorf("controls name %q, which is no gallery demo", demo)
 		}
 	}
+	for demo, keys := range controls {
+		if (len(keys)-1)*drawFrames >= drawFrames+settleFrames {
+			t.Errorf("%s has %d controls, more than its last variant's frames draw", demo, len(keys))
+		}
+	}
 	pressed := false
 	for _, v := range variants {
 		pressed = pressed || v.controls

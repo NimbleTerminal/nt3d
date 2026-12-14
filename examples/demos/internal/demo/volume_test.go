@@ -27,9 +27,9 @@ func volumeDraw(t *testing.T, r *Runner) nt3d.Draw {
 
 // The volume demo's controls change how the volume is drawn and never its
 // samples: mode, transfer function, range and cut keep the same Volume.
-// Only the field key shows other samples, bytes where the first field's are
-// signed 16-bit, and switching back shows the first Volume again, not a
-// copy. Turning moves the node alone.
+// Only the field key shows other samples, bytes and then floats where the
+// first field's are signed 16-bit, and coming round shows the first Volume
+// again, not a copy. Turning moves the node alone.
 func TestVolumeDemoControlsKeepTheSamples(t *testing.T) {
 	r, err := NewRunner("volume", nil, nil, nt3dmesh.ZUp, false)
 	if err != nil {
@@ -72,6 +72,10 @@ func TestVolumeDemoControlsKeepTheSamples(t *testing.T) {
 	other := volumeDraw(t, r).Geometry.Volume
 	if other == v || other.Format() != nt3d.VolumeUint8 {
 		t.Fatalf("f shows a %v volume; want the other field's bytes", other.Format())
+	}
+	r.SendKey("f")
+	if third := volumeDraw(t, r).Geometry.Volume; third.Format() != nt3d.VolumeFloat32 {
+		t.Fatalf("f again shows a %v volume; want the third field's floats", third.Format())
 	}
 	r.SendKey("f")
 	if back := volumeDraw(t, r); back.Geometry.Volume != v {

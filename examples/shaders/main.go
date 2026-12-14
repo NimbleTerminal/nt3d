@@ -41,9 +41,11 @@ type app struct {
 	extras  *hostGPUExtras
 	current int // The demo the runner is of, or -1.
 	variant int
-	began   time.Time
-	failed  int
-	done    bool
+	// variantFrame counts the frames drawn of the variant.
+	variantFrame int
+	began        time.Time
+	failed       int
+	done         bool
 }
 
 func main() {
@@ -98,13 +100,15 @@ func (a *app) draw(f *nt3dhost.Frame) error {
 			a.runner.SetMSAA(v.msaa)
 			a.runner.SetSupersample(v.supersample)
 			a.runner.SetEffects(v.post)
-			if v.controls {
-				for _, key := range controls[a.demos[s.demo]] {
-					a.runner.SendKey(key)
-				}
-			}
+			a.variantFrame = 0
 			variantBegins(v.name)
 		}
+		// A control every drawFrames, so each one's picture is drawn before
+		// the next replaces it.
+		if keys := controls[a.demos[s.demo]]; variants[s.variant].controls && a.variantFrame%drawFrames == 0 && a.variantFrame/drawFrames < len(keys) {
+			a.runner.SendKey(keys[a.variantFrame/drawFrames])
+		}
+		a.variantFrame++
 		if err := a.encode(f); err != nil {
 			problem(a.demos[s.demo], fmt.Sprintf("%s: %v", variants[s.variant].name, err))
 			a.failed++

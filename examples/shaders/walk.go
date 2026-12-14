@@ -29,13 +29,14 @@ var variants = []variant{
 }
 
 // controls are the keys that bring a demo shaders its opening picture does
-// not use, pressed once before its last variant is drawn. A demo without any
-// is drawn plain again.
+// not use, pressed one after another as its last variant is drawn, each
+// drawn for drawFrames before the next. A demo without any is drawn plain
+// again.
 var controls = map[string][]string{
 	// The volume demo opens on 16-bit samples, which the shader reads and
-	// mixes itself; its other field's are bytes, which the sampler filters,
-	// through the shader's other compilation.
-	"volume": {"f"},
+	// mixes itself. Its second field's are bytes, which the sampler
+	// filters, and its third's floats: a compilation of the shader each.
+	"volume": {"f", "f"},
 }
 
 // Each variant is drawn for a few frames, so that what a demo first draws a

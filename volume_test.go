@@ -163,25 +163,27 @@ func TestNewVolumeRejectsMalformedGrids(t *testing.T) {
 	ok := func() VolumeGrid { return VolumeGrid{Size: [3]int{2, 2, 2}, Uint8: make([]uint8, 8)} }
 	nan := float32(math.NaN())
 	for name, change := range map[string]func(*VolumeGrid){
-		"zero size":             func(g *VolumeGrid) { g.Size[1] = 0 },
-		"negative size":         func(g *VolumeGrid) { g.Size[2] = -2 },
-		"size past the limit":   func(g *VolumeGrid) { g.Size[0] = MaxVolumeDimension + 1 },
-		"sizes that overflow":   func(g *VolumeGrid) { g.Size = [3]int{math.MaxInt, math.MaxInt, 2} },
-		"bytes past the limit":  func(g *VolumeGrid) { g.Size = [3]int{2048, 2048, 2048} },
-		"too few samples":       func(g *VolumeGrid) { g.Uint8 = g.Uint8[:7] },
-		"too many samples":      func(g *VolumeGrid) { g.Uint8 = make([]uint8, 9) },
-		"no samples":            func(g *VolumeGrid) { g.Uint8 = nil },
-		"two sample slices":     func(g *VolumeGrid) { g.Int16 = make([]int16, 8) },
-		"negative spacing":      func(g *VolumeGrid) { g.Spacing = nt3dmath.Vec3{X: 1, Y: -1, Z: 1} },
-		"partly zero spacing":   func(g *VolumeGrid) { g.Spacing = nt3dmath.Vec3{X: 1, Y: 1} },
-		"non-finite spacing":    func(g *VolumeGrid) { g.Spacing = nt3dmath.Vec3{X: 1, Y: nan, Z: 1} },
-		"infinite spacing":      func(g *VolumeGrid) { g.Spacing = nt3dmath.Vec3{X: 1, Y: float32(math.Inf(1)), Z: 1} },
-		"non-finite origin":     func(g *VolumeGrid) { g.Origin.X = nan },
-		"axis not a unit":       func(g *VolumeGrid) { g.Axes = [3]nt3dmath.Vec3{{X: 2}, {Y: 1}, {Z: 1}} },
-		"missing axis":          func(g *VolumeGrid) { g.Axes = [3]nt3dmath.Vec3{{X: 1}, {Y: 1}, {}} },
-		"dependent axes":        func(g *VolumeGrid) { g.Axes = [3]nt3dmath.Vec3{{X: 1}, {Y: 1}, {X: 1}} },
-		"non-finite axis":       func(g *VolumeGrid) { g.Axes = [3]nt3dmath.Vec3{{X: nan}, {Y: 1}, {Z: 1}} },
-		"corners that overflow": func(g *VolumeGrid) { g.Origin.X, g.Spacing = 3e38, nt3dmath.Vec3{X: 3e38, Y: 1, Z: 1} },
+		"zero size":                    func(g *VolumeGrid) { g.Size[1] = 0 },
+		"negative size":                func(g *VolumeGrid) { g.Size[2] = -2 },
+		"size past the limit":          func(g *VolumeGrid) { g.Size[0] = MaxVolumeDimension + 1 },
+		"sizes that overflow":          func(g *VolumeGrid) { g.Size = [3]int{math.MaxInt, math.MaxInt, 2} },
+		"bytes past the limit":         func(g *VolumeGrid) { g.Size = [3]int{2048, 2048, 2048} },
+		"too few samples":              func(g *VolumeGrid) { g.Uint8 = g.Uint8[:7] },
+		"too many samples":             func(g *VolumeGrid) { g.Uint8 = make([]uint8, 9) },
+		"no samples":                   func(g *VolumeGrid) { g.Uint8 = nil },
+		"two sample slices":            func(g *VolumeGrid) { g.Int16 = make([]int16, 8) },
+		"a float that is not a number": func(g *VolumeGrid) { g.Uint8, g.Float32 = nil, []float32{0, 1, 2, 3, nan, 5, 6, 7} },
+		"an infinite float":            func(g *VolumeGrid) { g.Uint8, g.Float32 = nil, []float32{0, 1, 2, 3, 4, float32(math.Inf(-1)), 6, 7} },
+		"negative spacing":             func(g *VolumeGrid) { g.Spacing = nt3dmath.Vec3{X: 1, Y: -1, Z: 1} },
+		"partly zero spacing":          func(g *VolumeGrid) { g.Spacing = nt3dmath.Vec3{X: 1, Y: 1} },
+		"non-finite spacing":           func(g *VolumeGrid) { g.Spacing = nt3dmath.Vec3{X: 1, Y: nan, Z: 1} },
+		"infinite spacing":             func(g *VolumeGrid) { g.Spacing = nt3dmath.Vec3{X: 1, Y: float32(math.Inf(1)), Z: 1} },
+		"non-finite origin":            func(g *VolumeGrid) { g.Origin.X = nan },
+		"axis not a unit":              func(g *VolumeGrid) { g.Axes = [3]nt3dmath.Vec3{{X: 2}, {Y: 1}, {Z: 1}} },
+		"missing axis":                 func(g *VolumeGrid) { g.Axes = [3]nt3dmath.Vec3{{X: 1}, {Y: 1}, {}} },
+		"dependent axes":               func(g *VolumeGrid) { g.Axes = [3]nt3dmath.Vec3{{X: 1}, {Y: 1}, {X: 1}} },
+		"non-finite axis":              func(g *VolumeGrid) { g.Axes = [3]nt3dmath.Vec3{{X: nan}, {Y: 1}, {Z: 1}} },
+		"corners that overflow":        func(g *VolumeGrid) { g.Origin.X, g.Spacing = 3e38, nt3dmath.Vec3{X: 3e38, Y: 1, Z: 1} },
 	} {
 		g := ok()
 		change(&g)
@@ -858,8 +860,10 @@ func testPhantom(t testing.TB, format VolumeFormat, size [3]int, spacing nt3dmat
 		grid.Uint8 = make([]uint8, n)
 	case VolumeInt16:
 		grid.Int16 = make([]int16, n)
-	default:
+	case VolumeUint16:
 		grid.Uint16 = make([]uint16, n)
+	default:
+		grid.Float32 = make([]float32, n)
 	}
 	half := nt3dmath.Vec3{X: float32(size[0]-1) * spacing.X / 2, Y: float32(size[1]-1) * spacing.Y / 2, Z: float32(size[2]-1) * spacing.Z / 2}
 	radius := min(half.X, half.Y, half.Z)
@@ -881,8 +885,10 @@ func testPhantom(t testing.TB, format VolumeFormat, size [3]int, spacing nt3dmat
 					grid.Uint8[at] = uint8(value * 255)
 				case VolumeInt16:
 					grid.Int16[at] = int16(value*4000 - 1000)
-				default:
+				case VolumeUint16:
 					grid.Uint16[at] = uint16(value * 60000)
+				default:
+					grid.Float32[at] = value*2.5e-3 - 1e-3 // Small and signed, as a simulation's might be.
 				}
 			}
 		}
@@ -898,14 +904,19 @@ func testPhantom(t testing.TB, format VolumeFormat, size [3]int, spacing nt3dmat
 // and in WGSL (VolumeUniforms): both kinds of the shader declare the bytes
 // Go writes, and each kind holds its own texture's code and not the other's.
 func TestVolumeUniformMatchesTheShader(t *testing.T) {
-	for variant, own := range []string{"texture_3d<f32>", "texture_3d<u32>"} {
+	for variant, own := range []string{"textureSampleLevel(samples", "texture_3d<u32>", "textureLoad(samples, c, 0).r;}"} {
 		src := volumeShaderSource(variant)
 		size, _, err := parseWGSLLayout(src).sizeAlign("VolumeUniforms")
 		if err != nil || size != volumeUniformSize {
 			t.Errorf("variant %d: the shader's VolumeUniforms is %d bytes (%v), but Go writes volumeUniformSize, %d", variant, size, err, volumeUniformSize)
 		}
-		other := []string{"texture_3d<f32>", "texture_3d<u32>"}[1-variant]
-		if !strings.Contains(src, own) || strings.Contains(src, other) || strings.Count(src, "fn field(") != 1 {
+		others := 0
+		for _, mark := range []string{"textureSampleLevel(samples", "texture_3d<u32>", "textureLoad(samples, c, 0).r;}"} {
+			if mark != own && strings.Contains(src, mark) {
+				others++
+			}
+		}
+		if !strings.Contains(src, own) || others != 0 || strings.Count(src, "fn field(") != 1 || strings.Count(src, "var samples:") != 1 {
 			t.Errorf("variant %d does not hold exactly its own kind of texture", variant)
 		}
 		for _, placeholder := range []string{"MAX_STEPS", "LUT_SIZE", "LUT_QUARTER", "MAX_CLIPS", "OPAQUE"} {
@@ -925,5 +936,35 @@ func TestVolumeUniformMatchesTheShader(t *testing.T) {
 	}
 	if got := len(caster.uniform(nil)); got != volumeUniformSize {
 		t.Errorf("the caster writes %d bytes; volumeUniformSize is %d", got, volumeUniformSize)
+	}
+}
+
+// Float32 samples are kept as they are, fractions and signs included, and
+// read, ranged and projected like the others. A constant float field maps
+// over a range of one from its value.
+func TestVolumeFloat32Samples(t *testing.T) {
+	data := make([]float32, 9*2*2)
+	for i := range data {
+		data[i] = .25*float32(i%9) - 1.5 // -1.5 to 0.5 along i.
+	}
+	v := newTestVolume(t, VolumeGrid{Size: [3]int{9, 2, 2}, Float32: data})
+	if lo, hi := v.Range(); lo != -1.5 || hi != .5 || v.Format() != VolumeFloat32 || v.Bytes() != 36*4 {
+		t.Fatalf("Range %v..%v, %v, %d bytes", lo, hi, v.Format(), v.Bytes())
+	}
+	if got, ok := v.Sample(nt3dmath.Vec3{X: 2.5, Y: .5, Z: .5}); !ok || !near32(got, -.875, 1e-6) {
+		t.Errorf("Sample = %v, %v; want -0.875", got, ok)
+	}
+	if got, ok := v.At(8, 1, 1); !ok || got != .5 {
+		t.Errorf("At = %v, %v; want 0.5", got, ok)
+	}
+	// Across the ramp, at the middle of the field: halfway up the range.
+	across := lookAlong(nt3dmath.Vec3{X: 4, Y: -20, Z: .5}, nt3dmath.Vec3{Y: 1}, nt3dmath.Vec3{Z: 1}, 4.5, 100)
+	_, _, f := volumeFrame(t, v, VolumeStyle{}, across, 90, 90)
+	if got := castCenter(t, f)[3]; !near32(got, .5, 2e-3) {
+		t.Errorf("projected across the ramp: %v; want 0.5", got)
+	}
+	constant := newTestVolume(t, VolumeGrid{Size: [3]int{2, 2, 2}, Float32: []float32{7, 7, 7, 7, 7, 7, 7, 7}})
+	if lo, inverse := (&VolumeStyle{}).scalarRange(constant); lo != 7 || inverse != 1 {
+		t.Errorf("a constant float field maps from %v at %v a unit; want 7 and 1", lo, inverse)
 	}
 }

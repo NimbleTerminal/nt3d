@@ -21,15 +21,19 @@ var ErrVolume = errors.New("nt3d: invalid volume")
 type VolumeFormat uint8
 
 const (
-	VolumeUint8  VolumeFormat = iota // One unsigned byte a sample.
-	VolumeInt16                      // Two bytes a sample, signed.
-	VolumeUint16                     // Two bytes a sample, unsigned.
+	VolumeUint8   VolumeFormat = iota // One unsigned byte a sample.
+	VolumeInt16                       // Two bytes a sample, signed.
+	VolumeUint16                      // Two bytes a sample, unsigned.
+	VolumeFloat32                     // Four bytes a sample: a finite float32.
 )
 
 // Bytes is the size of one sample.
 func (f VolumeFormat) Bytes() int {
-	if f == VolumeUint8 {
+	switch f {
+	case VolumeUint8:
 		return 1
+	case VolumeFloat32:
+		return 4
 	}
 	return 2
 }
@@ -42,6 +46,8 @@ func (f VolumeFormat) String() string {
 		return "int16"
 	case VolumeUint16:
 		return "uint16"
+	case VolumeFloat32:
+		return "float32"
 	}
 	return fmt.Sprintf("VolumeFormat(%d)", uint8(f))
 }
@@ -85,11 +91,13 @@ type VolumeGrid struct {
 	// Size is the number of samples along i, j and k, each 1 to
 	// MaxVolumeDimension, holding at most MaxVolumeBytes together.
 	Size [3]int
-	// Exactly one of Uint8, Int16 and Uint16 holds the samples, Size[0]·
-	// Size[1]·Size[2] of them. NewVolume keeps the slice without copying it.
-	Uint8  []uint8
-	Int16  []int16
-	Uint16 []uint16
+	// Exactly one of Uint8, Int16, Uint16 and Float32 holds the samples,
+	// Size[0]·Size[1]·Size[2] of them. NewVolume keeps the slice without
+	// copying it. Float32 samples must be finite.
+	Uint8   []uint8
+	Int16   []int16
+	Uint16  []uint16
+	Float32 []float32
 	// Origin is the local position of sample (0, 0, 0): of its center.
 	Origin nt3dmath.Vec3
 	// Axes are the unit directions in which i, j and k grow, in local
@@ -116,6 +124,7 @@ type Volume struct {
 	u8                       []uint8
 	i16                      []int16
 	u16                      []uint16
+	f32                      []float32
 	spacing                  nt3dmath.Vec3
 	gridToLocal, localToGrid nt3dmath.Mat4
 	bounds                   nt3dmath.AABB
@@ -146,8 +155,11 @@ func NewVolume(grid VolumeGrid) (*Volume, error) {
 	if grid.Uint16 != nil {
 		set, have, v.format, v.u16 = set+1, len(grid.Uint16), VolumeUint16, grid.Uint16
 	}
+	if grid.Float32 != nil {
+		set, have, v.format, v.f32 = set+1, len(grid.Float32), VolumeFloat32, grid.Float32
+	}
 	if set != 1 {
-		return nil, fmt.Errorf("%w: exactly one of Uint8, Int16 and Uint16 holds the samples", ErrVolume)
+		return nil, fmt.Errorf("%w: exactly one of Uint8, Int16, Uint16 and Float32 holds the samples", ErrVolume)
 	}
 	if count*int64(v.format.Bytes()) > MaxVolumeBytes {
 		return nil, fmt.Errorf("%w: %d×%d×%d %s samples exceed MaxVolumeBytes (%d)", ErrVolume, grid.Size[0], grid.Size[1], grid.Size[2], v.format, MaxVolumeBytes)
@@ -201,15 +213,28 @@ func NewVolume(grid VolumeGrid) (*Volume, error) {
 		v.lo, v.hi = sampleRange(v.u8)
 	case VolumeInt16:
 		v.lo, v.hi = sampleRange(v.i16)
-	default:
+	case VolumeUint16:
 		v.lo, v.hi = sampleRange(v.u16)
+	default:
+		v.lo, v.hi = sampleRange(v.f32)
+		// A sample that is not a number fails every comparison, so the
+		// range would not hold it: add them up to find one, or an infinity.
+		sum := float32(0)
+		for _, s := range v.f32 {
+			sum += s - s // Zero for a finite sample, not a number otherwise.
+		}
+		if sum != 0 || !validFloat(v.lo, v.hi) {
+			return nil, fmt.Errorf("%w: float32 samples must be finite", ErrVolume)
+		}
 	}
 	v.id = nextRevision.Add(1)
 	return v, nil
 }
 
 // volumeSample is a sample as a volume stores it.
-type volumeSample interface{ uint8 | int16 | uint16 }
+type volumeSample interface {
+	uint8 | int16 | uint16 | float32
+}
 
 func sampleRange[T volumeSample](data []T) (float32, float32) {
 	lo, hi := data[0], data[0]
@@ -275,8 +300,10 @@ func (v *Volume) At(i, j, k int) (float32, bool) {
 		return float32(v.u8[at]), true
 	case VolumeInt16:
 		return float32(v.i16[at]), true
+	case VolumeUint16:
+		return float32(v.u16[at]), true
 	}
-	return float32(v.u16[at]), true
+	return v.f32[at], true
 }
 
 // Sample reads the field at grid coordinates, as the renderers do: the
@@ -304,8 +331,10 @@ func (v *Volume) sample(x, y, z float32) float32 {
 		return trilinear(v.u8, v.size, x, y, z)
 	case VolumeInt16:
 		return trilinear(v.i16, v.size, x, y, z)
+	case VolumeUint16:
+		return trilinear(v.u16, v.size, x, y, z)
 	}
-	return trilinear(v.u16, v.size, x, y, z)
+	return trilinear(v.f32, v.size, x, y, z)
 }
 
 // gridCell is the sample at or below a grid coordinate, the one above it,
@@ -510,8 +539,10 @@ func (s *VolumeStyle) scalarRange(v *Volume) (lo, inverse float32) {
 			lo, hi = 0, math.MaxUint8
 		case VolumeInt16:
 			lo, hi = math.MinInt16, math.MaxInt16
-		default:
+		case VolumeUint16:
 			lo, hi = 0, math.MaxUint16
+		default:
+			hi = lo + 1
 		}
 	}
 	return lo, 1 / (hi - lo)

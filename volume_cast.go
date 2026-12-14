@@ -191,8 +191,10 @@ func (c *volumeCaster) cast(px, py, depth float32) (out [4]float32) {
 		return castSamples(c, c.vol.u8, start, along, n, stride, weight, rest)
 	case VolumeInt16:
 		return castSamples(c, c.vol.i16, start, along, n, stride, weight, rest)
+	case VolumeUint16:
+		return castSamples(c, c.vol.u16, start, along, n, stride, weight, rest)
 	}
-	return castSamples(c, c.vol.u16, start, along, n, stride, weight, rest)
+	return castSamples(c, c.vol.f32, start, along, n, stride, weight, rest)
 }
 
 // castSamples walks a ray's stretch inside the field: n steps of stride

@@ -58,7 +58,7 @@ func volumeDiff(a, b image.Image) (mean, far float64) {
 func TestGPUVolumeMatchesSoftware(t *testing.T) {
 	r := &gpuRenderer{}
 	defer r.Close()
-	for _, format := range []VolumeFormat{VolumeUint8, VolumeInt16, VolumeUint16} {
+	for _, format := range []VolumeFormat{VolumeUint8, VolumeInt16, VolumeUint16, VolumeFloat32} {
 		v := testPhantom(t, format, [3]int{40, 36, 20}, nt3dmath.Vec3{X: 1, Y: 1, Z: 2})
 		lo, hi := v.Range()
 		transfer := []VolumeStop{
