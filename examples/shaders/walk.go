@@ -11,6 +11,7 @@ type variant struct {
 	msaa        bool
 	supersample int
 	post        nt3d.PostProcess
+	controls    bool // Press the demo's controls first.
 }
 
 var variants = []variant{
@@ -24,6 +25,17 @@ var variants = []variant{
 		ToneMap:  nt3d.ACESToneMap,
 		Vignette: 0.32,
 	}},
+	{name: "other controls", supersample: 1, controls: true},
+}
+
+// controls are the keys that bring a demo shaders its opening picture does
+// not use, pressed once before its last variant is drawn. A demo without any
+// is drawn plain again.
+var controls = map[string][]string{
+	// The volume demo opens on 16-bit samples, which the shader reads and
+	// mixes itself; its other field's are bytes, which the sampler filters,
+	// through the shader's other compilation.
+	"volume": {"f"},
 }
 
 // Each variant is drawn for a few frames, so that what a demo first draws a

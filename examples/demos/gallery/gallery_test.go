@@ -10,8 +10,8 @@ import (
 
 func TestAllDemosBuildAndStep(t *testing.T) {
 	names := Names()
-	if len(names) != 22 || names[18] != "toon" || names[19] != "campath" || names[20] != "room" || names[21] != "tiles" {
-		t.Fatalf("Names() = %v, want 22 ending in toon, campath, room, tiles", names)
+	if len(names) != 23 || names[18] != "toon" || names[19] != "campath" || names[20] != "room" || names[21] != "tiles" || names[22] != "volume" {
+		t.Fatalf("Names() = %v, want 23 ending in toon, campath, room, tiles, volume", names)
 	}
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {

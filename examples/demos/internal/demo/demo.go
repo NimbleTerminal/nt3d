@@ -63,6 +63,7 @@ type demo struct {
 	aabb              *aabbScene
 	water             *waterScene
 	tiles             *tilesScene
+	volume            *volumeScene
 	splats            splatStats
 }
 
@@ -125,11 +126,12 @@ const (
 	sceneToon
 	sceneCamPath
 	sceneTiles
+	sceneVolume
 )
 
 // terrainScene reports whether the terrain controls apply.
 func (d *demo) terrainScene() bool {
-	return d.animation == nil && d.dynamic == nil && d.meshes == nil && d.large == nil && d.fur == nil && d.mipmaps == nil && d.forest == nil && d.lights == nil && d.room == nil && d.particles == nil && d.cloud == nil && d.aabb == nil && d.water == nil && d.toon == nil && d.camPath == nil && d.tiles == nil
+	return d.animation == nil && d.dynamic == nil && d.meshes == nil && d.large == nil && d.fur == nil && d.mipmaps == nil && d.forest == nil && d.lights == nil && d.room == nil && d.particles == nil && d.cloud == nil && d.aabb == nil && d.water == nil && d.toon == nil && d.camPath == nil && d.tiles == nil && d.volume == nil
 }
 
 type quitMsg struct{}
@@ -286,7 +288,7 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return d, phaseTick()
 		}
-		if !d.animate || (!d.procedural && !d.hooks && d.animation == nil && (d.meshes == nil || d.meshes.player == nil) && d.dynamic == nil && d.fur == nil && d.forest == nil && d.lights == nil && d.room == nil && d.particles == nil && d.aabb == nil && d.water == nil && d.toon == nil && d.camPath == nil) {
+		if !d.animate || (!d.procedural && !d.hooks && d.animation == nil && (d.meshes == nil || d.meshes.player == nil) && d.dynamic == nil && d.fur == nil && d.forest == nil && d.lights == nil && d.room == nil && d.particles == nil && d.aabb == nil && d.water == nil && d.toon == nil && d.camPath == nil && d.volume == nil) {
 			return d, phaseTick()
 		}
 		d.animationTime += elapsed
@@ -321,6 +323,8 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			err = d.stepToon()
 		case d.camPath != nil:
 			err = d.stepCamPath(elapsed)
+		case d.volume != nil:
+			err = d.stepVolume()
 		default:
 			err = d.updatePlasma()
 		}
@@ -440,6 +444,10 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return d, nil
 		case "m":
+			if d.volume != nil {
+				err = d.cycleVolumeMode()
+				break
+			}
 			if d.meshes != nil && d.meshes.builtin {
 				if err = d.toggleShapeScene(); err != nil {
 					d.status = err.Error()
@@ -477,6 +485,12 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			d.fog = !d.fog
 			return d, d.view.Refresh()
 		case "b", "x":
+			if d.volume != nil {
+				if v.String() == "x" {
+					err = d.toggleVolumeCut()
+				}
+				break
+			}
 			if d.forest != nil {
 				if v.String() == "b" {
 					err = d.toggleForestLODHysteresis()
@@ -548,6 +562,10 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				err = d.setTerrainTexture(d.textures[d.style])
 			}
 		case "t":
+			if d.volume != nil {
+				err = d.cycleVolumeLook()
+				break
+			}
 			if d.toon != nil {
 				err = d.toggleToon()
 				break
@@ -583,6 +601,10 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				err = d.setTerrainTexture(d.textures[d.style])
 			}
 		case "f":
+			if d.volume != nil {
+				err = d.cycleVolumeField()
+				break
+			}
 			if d.lights != nil {
 				err = d.toggleFalloff()
 				break
@@ -644,6 +666,14 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return d, nil
 			}
 		case "[", "]":
+			if d.volume != nil {
+				step := 1
+				if v.String() == "[" {
+					step = -1
+				}
+				err = d.cycleVolumeWindow(step)
+				break
+			}
 			if d.forest != nil {
 				factor := 1.1
 				if v.String() == "[" {
@@ -877,6 +907,11 @@ func (d *demo) View() tea.View {
 		v.AltScreen = true
 		return v
 	}
+	if d.volume != nil {
+		v.Content = d.zones.Scan(d.volumeView(v.Content))
+		v.AltScreen = true
+		return v
+	}
 	if d.camPath != nil {
 		v.Content = d.zones.Scan(d.camPathView(v.Content))
 		v.AltScreen = true
@@ -1107,6 +1142,10 @@ func run(proceduralDefault bool, kind sceneMode) error {
 		if err = d.setupToon(); err != nil {
 			return err
 		}
+	case sceneVolume:
+		if err = d.setupVolume(); err != nil {
+			return err
+		}
 	case sceneCamPath:
 		if err = d.setupCamPath(); err != nil {
 			return err
@@ -1215,6 +1254,8 @@ func run(proceduralDefault bool, kind sceneMode) error {
 		toonCamera(&camera)
 	case sceneCamPath:
 		camPathDirectorCamera(&camera)
+	case sceneVolume:
+		volumeCamera(&camera)
 	}
 	camera.AutoRotate = proceduralDefault
 	d.kittySession = ntpicture.NewTerminalSession(ntpicture.TerminalOptions{FrameEdits: frameCapability})

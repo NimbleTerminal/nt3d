@@ -2,7 +2,12 @@
 
 package main
 
-import "testing"
+import (
+	"slices"
+	"testing"
+
+	"nimbleterminal.dev/nt3d/examples/demos/gallery"
+)
 
 // The walk draws every demo in every variant, a demo at a time and in the
 // order given, and waits after each demo's last variant so that what the
@@ -52,5 +57,23 @@ func TestWalkSkipsToTheNextDemo(t *testing.T) {
 	}
 	if j := nextVariant(steps, 0); steps[j].demo != 0 || steps[j].variant != 1 {
 		t.Fatalf("the next variant is %+v", steps[j])
+	}
+}
+
+// A demo's controls name a demo of the gallery, and some variant presses
+// them: otherwise the shaders they bring are never drawn.
+func TestControlsAreOfGalleryDemosAndPressed(t *testing.T) {
+	names := gallery.Names()
+	for demo := range controls {
+		if !slices.Contains(names, demo) {
+			t.Errorf("controls name %q, which is no gallery demo", demo)
+		}
+	}
+	pressed := false
+	for _, v := range variants {
+		pressed = pressed || v.controls
+	}
+	if !pressed {
+		t.Error("no variant presses the demos' controls")
 	}
 }

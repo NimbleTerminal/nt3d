@@ -2,7 +2,8 @@
 
 // Command shaders draws every demo of the gallery, each in every variant
 // that brings shaders of its own (multisampled, supersampled,
-// post-processed), on the host module (nimbleterminal.dev/nt3d/host), and
+// post-processed, and after pressing the demo's controls that bring more),
+// on the host module (nimbleterminal.dev/nt3d/host), and
 // reports which shaders and pipelines the device's compiler refused.
 //
 // It exists for browsers: each has a WGSL compiler of its own, and a shader
@@ -97,6 +98,11 @@ func (a *app) draw(f *nt3dhost.Frame) error {
 			a.runner.SetMSAA(v.msaa)
 			a.runner.SetSupersample(v.supersample)
 			a.runner.SetEffects(v.post)
+			if v.controls {
+				for _, key := range controls[a.demos[s.demo]] {
+					a.runner.SendKey(key)
+				}
+			}
 			variantBegins(v.name)
 		}
 		if err := a.encode(f); err != nil {

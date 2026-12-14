@@ -41,6 +41,7 @@ var demoNames = []string{
 	"campath",
 	"room",
 	"tiles",
+	"volume",
 }
 
 // Names returns the ordered list of all interactive demo scene names.
@@ -109,6 +110,8 @@ func NewRunner(name string, samples fs.FS, files []string, up nt3dmesh.Up, yDown
 		kind = sceneWater
 	case "tiles":
 		kind = sceneTiles
+	case "volume":
+		kind = sceneVolume
 	default:
 		return nil, fmt.Errorf("unknown demo %q (valid: %s)", name, strings.Join(demoNames, ", "))
 	}
@@ -176,6 +179,8 @@ func NewRunner(name string, samples fs.FS, files []string, up nt3dmesh.Up, yDown
 		err = d.setupAABB()
 	case sceneTiles:
 		err = d.setupTiles(nil)
+	case sceneVolume:
+		err = d.setupVolume()
 	default:
 		d.procedural = proceduralDefault
 		if d.procedural {
@@ -233,6 +238,8 @@ func NewRunner(name string, samples fs.FS, files []string, up nt3dmesh.Up, yDown
 		camPathDirectorCamera(&camera)
 	case sceneTiles:
 		d.tilesCamera(&camera)
+	case sceneVolume:
+		volumeCamera(&camera)
 	}
 	camera.AutoRotate = proceduralDefault
 
@@ -593,6 +600,8 @@ func (r *Runner) HeaderAndStatus() (header, status string) {
 		raw = d.furView(sentinel)
 	case d.toon != nil:
 		raw = d.toonView(sentinel)
+	case d.volume != nil:
+		raw = d.volumeView(sentinel)
 	case d.camPath != nil:
 		raw = d.camPathView(sentinel)
 	case d.mipmaps != nil:
