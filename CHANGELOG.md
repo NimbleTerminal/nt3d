@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.15.0 (2026-12-14)
 
 A `GPUSession` can now draw, and pick, what its host's own shaders make,
 with no copy through the CPU — sampling textures written by compute shaders
