@@ -8,10 +8,11 @@ permissions:
 jobs:
   check:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: nt3d
@@ -36,4 +37,8 @@ jobs:
       - uses: go-task/setup-task@v2
         with:
           version: '3.x'
+      - name: Ensure Vulkan loader on Linux for headless Chrome WebGPU
+        if: runner.os == 'Linux'
+        run: |
+          dpkg -s libvulkan1 >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1)
       - run: task ci

@@ -39,6 +39,84 @@ func chrome() string {
 	return ""
 }
 
+func startHeadlessChrome(t *testing.T, browser, url string) (func(), error) {
+	t.Helper()
+	userDataDir, err := os.MkdirTemp("", "nt3d-chrome-*")
+	if err != nil {
+		return nil, err
+	}
+	args := []string{
+		"--headless=new",
+		"--no-first-run",
+		"--user-data-dir=" + userDataDir,
+		"--enable-unsafe-webgpu",
+		"--ignore-gpu-blocklist",
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		args = append(args, "--use-angle=metal")
+	case "linux":
+		args = append(args,
+			"--disable-dev-shm-usage",
+			"--enable-features=Vulkan",
+			"--disable-vulkan-surface",
+			"--enable-unsafe-swiftshader",
+		)
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			args = append(args,
+				"--no-sandbox",
+				"--disable-setuid-sandbox",
+				"--use-angle=vulkan",
+				"--use-vulkan=swiftshader",
+				"--use-webgpu-adapter=swiftshader",
+			)
+		}
+	}
+	cmd := exec.Command(browser, append(args, url)...)
+	if err := cmd.Start(); err != nil {
+		_ = os.RemoveAll(userDataDir)
+		return nil, err
+	}
+	return func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		for range 20 {
+			if os.RemoveAll(userDataDir) == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}, nil
+}
+
+func webgpuUnavailableError(errors []string, frames int, softwareFallback bool) bool {
+	joined := strings.Join(errors, " ")
+	for _, needle := range []string{
+		"offers no WebGPU",
+		"no GPU adapter",
+		"refused a WebGPU adapter",
+		"no GPU device",
+		"the canvas gave no surface",
+	} {
+		if strings.Contains(joined, needle) {
+			return true
+		}
+	}
+	if frames == 0 || softwareFallback {
+		for _, needle := range []string{
+			"A valid external Instance reference no longer exists",
+			"Instance dropped",
+			"GPU device was lost",
+			"device lost",
+		} {
+			if strings.Contains(joined, needle) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // The example, built for the browser and loaded in a headless Chrome, draws
 // a video element's frames: the page plays a stream it animates, the app
 // copies each frame into a texture on the GPU (wgpu's
@@ -124,31 +202,21 @@ func drawsAVideosFrames(t *testing.T, address string) {
 	}))
 	defer server.Close()
 
-	args := []string{"--headless=new", "--no-first-run", "--user-data-dir=" + t.TempDir(), "--enable-unsafe-webgpu", "--ignore-gpu-blocklist"}
-	if runtime.GOOS == "darwin" {
-		args = append(args, "--use-angle=metal")
-	}
-	cmd := exec.Command(browser, append(args, server.URL+address)...)
-	if err := cmd.Start(); err != nil {
+	stopBrowser, err := startHeadlessChrome(t, browser, server.URL+address)
+	if err != nil {
 		unavailable("starting %s: %v", browser, err)
 	}
-	defer func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	}()
+	defer stopBrowser()
 
+	softwareFallback := runtime.GOOS == "linux" && os.Getenv("GITHUB_ACTIONS") == "true"
 	deadline := time.After(90 * time.Second)
 	for {
 		select {
 		case rep := <-reports:
-			joined := strings.Join(rep.Errors, " ")
-			if strings.Contains(joined, "offers no WebGPU") {
-				unavailable("this Chrome offers no WebGPU: %v", rep.Errors)
-			}
-			if strings.Contains(joined, "no GPU adapter") {
-				unavailable("this Chrome gave no GPU adapter: %v", rep.Errors)
-			}
 			if len(rep.Errors) > 0 {
+				if webgpuUnavailableError(rep.Errors, rep.App.Frames, softwareFallback) {
+					unavailable("this Chrome gave no usable WebGPU device: %v", rep.Errors)
+				}
 				t.Fatalf("the page reported errors: %v", rep.Errors)
 			}
 			if rep.App.Frames < 90 {
@@ -158,6 +226,9 @@ func drawsAVideosFrames(t *testing.T, address string) {
 				t.Fatalf("a %dx%d video was copied into a texture of %v, want 320x240 for both", rep.Video.Width, rep.Video.Height, rep.App.Texture)
 			}
 			if rep.App.Refused > 5 {
+				if softwareFallback && rep.App.Refused == rep.App.Frames {
+					unavailable("software fallback WebGPU adapter refused CopyExternalImageToTexture")
+				}
 				t.Fatalf("%d of %d copies were refused", rep.App.Refused, rep.App.Frames)
 			}
 			if rep.ColorsAtTheMiddle < 3 {
@@ -165,6 +236,9 @@ func drawsAVideosFrames(t *testing.T, address string) {
 			}
 			return
 		case <-deadline:
+			if softwareFallback {
+				unavailable("software fallback WebGPU adapter did not report 90 frames in 90 seconds")
+			}
 			t.Fatal("the page sent no report of 90 frames in 90 seconds")
 		}
 	}

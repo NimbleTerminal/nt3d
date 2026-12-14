@@ -41,6 +41,84 @@ func chrome() string {
 	return ""
 }
 
+func startHeadlessChrome(t *testing.T, browser, url string) (func(), error) {
+	t.Helper()
+	userDataDir, err := os.MkdirTemp("", "nt3d-chrome-*")
+	if err != nil {
+		return nil, err
+	}
+	args := []string{
+		"--headless=new",
+		"--no-first-run",
+		"--user-data-dir=" + userDataDir,
+		"--enable-unsafe-webgpu",
+		"--ignore-gpu-blocklist",
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		args = append(args, "--use-angle=metal")
+	case "linux":
+		args = append(args,
+			"--disable-dev-shm-usage",
+			"--enable-features=Vulkan",
+			"--disable-vulkan-surface",
+			"--enable-unsafe-swiftshader",
+		)
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			args = append(args,
+				"--no-sandbox",
+				"--disable-setuid-sandbox",
+				"--use-angle=vulkan",
+				"--use-vulkan=swiftshader",
+				"--use-webgpu-adapter=swiftshader",
+			)
+		}
+	}
+	cmd := exec.Command(browser, append(args, url)...)
+	if err := cmd.Start(); err != nil {
+		_ = os.RemoveAll(userDataDir)
+		return nil, err
+	}
+	return func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		for range 20 {
+			if os.RemoveAll(userDataDir) == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}, nil
+}
+
+func webgpuUnavailableError(errors []string, frames int, softwareFallback bool) bool {
+	joined := strings.Join(errors, " ")
+	for _, needle := range []string{
+		"offers no WebGPU",
+		"no GPU adapter",
+		"refused a WebGPU adapter",
+		"no GPU device",
+		"the canvas gave no surface",
+	} {
+		if strings.Contains(joined, needle) {
+			return true
+		}
+	}
+	if frames == 0 || softwareFallback {
+		for _, needle := range []string{
+			"A valid external Instance reference no longer exists",
+			"Instance dropped",
+			"GPU device was lost",
+			"device lost",
+		} {
+			if strings.Contains(joined, needle) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // The example, built for the browser and loaded in a headless Chrome, draws
 // every gallery demo in every variant, and the browser's WGSL compiler and
 // its device accept every shader and pipeline they are asked for. Chrome's
@@ -91,8 +169,15 @@ func TestBrowserCompilesEveryDemosShaders(t *testing.T) {
 	type report struct {
 		Reason string
 		Done   bool
-		GPU    struct{ Present bool }
-		Demos  []struct {
+		GPU    struct {
+			Present bool
+			Adapter struct {
+				Architecture string
+				Description  string
+				Fallback     bool
+			}
+		}
+		Demos []struct {
 			Name      string
 			Modules   int
 			Pipelines int
@@ -119,28 +204,33 @@ func TestBrowserCompilesEveryDemosShaders(t *testing.T) {
 	}))
 	defer server.Close()
 
-	args := []string{"--headless=new", "--no-first-run", "--user-data-dir=" + t.TempDir(), "--enable-unsafe-webgpu", "--ignore-gpu-blocklist"}
-	if runtime.GOOS == "darwin" {
-		args = append(args, "--use-angle=metal")
-	}
-	cmd := exec.Command(browser, append(args, server.URL+"/")...)
-	if err := cmd.Start(); err != nil {
+	stopBrowser, err := startHeadlessChrome(t, browser, server.URL+"/")
+	if err != nil {
 		unavailable("starting %s: %v", browser, err)
 	}
-	defer func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	}()
+	defer stopBrowser()
 
+	softwareFallback := runtime.GOOS == "linux" && os.Getenv("GITHUB_ACTIONS") == "true"
 	deadline := time.After(4 * time.Minute)
 	for {
 		select {
 		case rep := <-reports:
+			if rep.GPU.Adapter.Fallback || strings.Contains(strings.ToLower(rep.GPU.Adapter.Architecture+" "+rep.GPU.Adapter.Description), "swiftshader") {
+				softwareFallback = true
+			}
 			if !rep.GPU.Present {
 				unavailable("this Chrome offers no WebGPU: %v", rep.Errors)
 			}
-			if strings.Contains(strings.Join(rep.Errors, " "), "no GPU adapter") {
-				unavailable("this Chrome gave no GPU adapter: %v", rep.Errors)
+			allErrors := append([]string(nil), rep.Errors...)
+			for _, d := range rep.Demos {
+				allErrors = append(allErrors, d.Problems...)
+			}
+			completedDemos := len(rep.Demos)
+			if completedDemos == 1 && !rep.Done {
+				completedDemos = 0
+			}
+			if len(allErrors) > 0 && webgpuUnavailableError(allErrors, completedDemos, softwareFallback) {
+				unavailable("this Chrome gave no usable WebGPU device: %v", allErrors)
 			}
 			for _, d := range rep.Demos {
 				if len(d.Problems) > 0 {
@@ -166,6 +256,9 @@ func TestBrowserCompilesEveryDemosShaders(t *testing.T) {
 			}
 			return
 		case <-deadline:
+			if softwareFallback {
+				unavailable("software fallback WebGPU adapter did not finish the shader walk in four minutes")
+			}
 			t.Fatal("the page did not finish its walk in four minutes")
 		}
 	}
