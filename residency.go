@@ -169,6 +169,8 @@ type UploadScratch struct {
 	seen    map[NodeID]bool
 	views   []uploadCameraView
 	tierSet []bool
+	lights  []Light
+	probes  []ReflectionProbe
 }
 
 // UploadOptions configures Scene.UploadFrameWith. The zero value includes
@@ -305,12 +307,27 @@ func (s *Scene) uploadFrame(dst []Draw, scratch *UploadScratch, opts UploadOptio
 		f.Eye = views[0].eye
 		f.Origin = views[0].origin
 	}
-	f.ReflectionProbes = s.reflectionProbesRelative(f.Origin)
-	if lights := s.sceneLightsRelative(Root, f.Origin); len(lights) > 0 {
-		f.Lighting.Lights = lights
-	} else if len(look.Lighting.Lights) > 0 {
-		f.Lighting.Lights = s.lookLightsRelativeCached(f.Origin)
+	if scratch != nil {
+		if probes := s.reflectionProbesRelativeInto(scratch.probes, f.Origin); len(probes) > 0 {
+			scratch.probes = probes
+			f.ReflectionProbes = probes
+		}
+		if lights := s.sceneLightsRelativeInto(scratch.lights, Root, f.Origin); len(lights) > 0 {
+			scratch.lights = lights
+			f.Lighting.Lights = lights
+		} else if len(look.Lighting.Lights) > 0 {
+			scratch.lights = lightsRelativeInto(scratch.lights, look.Lighting.Lights, f.Origin)
+			f.Lighting.Lights = scratch.lights
+		}
+	} else {
+		f.ReflectionProbes = s.reflectionProbesRelative(f.Origin)
+		if lights := s.sceneLightsRelative(Root, f.Origin); len(lights) > 0 {
+			f.Lighting.Lights = lights
+		} else if len(look.Lighting.Lights) > 0 {
+			f.Lighting.Lights = lightsRelative(look.Lighting.Lights, f.Origin)
+		}
 	}
+	s.snapshotEpoch++
 
 	out := dst[:0]
 	var extra []lodUploadItem

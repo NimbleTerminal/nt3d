@@ -658,6 +658,93 @@ func TestSparseFeatureIDsAndPropertyAttributes(t *testing.T) {
 	}
 }
 
+// Negative or overflowing bufferView and accessor byte offsets on feature-ID
+// and property-attribute accessors return an error from Decode instead of
+// panicking on slice bounds.
+func TestGLTFDecodeRejectsNegativeFeatureBufferViewOffsets(t *testing.T) {
+	// 3 vertices (36 bytes of float32 positions) + 12 bytes of padding/feature data.
+	var bin []byte
+	for _, v := range []float32{0, 0, 0, 1, 0, 0, 0, 1, 0} {
+		bin = binary.LittleEndian.AppendUint32(bin, math.Float32bits(v))
+	}
+	bin = append(bin, make([]byte, 16)...)
+	dataURI := "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(bin)
+
+	makeFeatureIDDoc := func(bvOffset, bvLen, accOffset string) string {
+		return `{
+			"asset": {"version": "2.0"},
+			"extensionsUsed": ["EXT_mesh_features"],
+			"buffers": [{"uri": "` + dataURI + `", "byteLength": 52}],
+			"bufferViews": [
+				{"buffer": 0, "byteOffset": 0, "byteLength": 36},
+				{"buffer": 0, "byteOffset": ` + bvOffset + `, "byteLength": ` + bvLen + `}
+			],
+			"accessors": [
+				{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+				{"bufferView": 1, "byteOffset": ` + accOffset + `, "componentType": 5121, "count": 3, "type": "SCALAR"}
+			],
+			"meshes": [{
+				"primitives": [{
+					"attributes": {"POSITION": 0, "_FEATURE_ID_0": 1},
+					"extensions": {"EXT_mesh_features": {"featureIds": [{"featureCount": 2, "attribute": 0}]}}
+				}]
+			}],
+			"nodes": [{"mesh": 0}],
+			"scenes": [{"nodes": [0]}],
+			"scene": 0
+		}`
+	}
+
+	makePropAttrDoc := func(bvOffset, bvLen, accOffset string) string {
+		return `{
+			"asset": {"version": "2.0"},
+			"extensionsUsed": ["EXT_structural_metadata"],
+			"extensions": {
+				"EXT_structural_metadata": {
+					"schema": {"id": "s", "classes": {"C": {"properties": {"temp": {"type": "SCALAR", "componentType": "FLOAT32"}}}}},
+					"propertyAttributes": [{"class": "C", "properties": {"temp": {"attribute": "_TEMP"}}}]
+				}
+			},
+			"buffers": [{"uri": "` + dataURI + `", "byteLength": 52}],
+			"bufferViews": [
+				{"buffer": 0, "byteOffset": 0, "byteLength": 36},
+				{"buffer": 0, "byteOffset": ` + bvOffset + `, "byteLength": ` + bvLen + `}
+			],
+			"accessors": [
+				{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+				{"bufferView": 1, "byteOffset": ` + accOffset + `, "componentType": 5126, "count": 3, "type": "SCALAR"}
+			],
+			"meshes": [{
+				"primitives": [{
+					"attributes": {"POSITION": 0, "_TEMP": 1},
+					"extensions": {"EXT_structural_metadata": {"propertyAttributes": [0]}}
+				}]
+			}],
+			"nodes": [{"mesh": 0}],
+			"scenes": [{"nodes": [0]}],
+			"scene": 0
+		}`
+	}
+
+	cases := []struct {
+		name string
+		doc  string
+	}{
+		{name: "feature-ID negative bufferView.byteOffset", doc: makeFeatureIDDoc("-4", "8", "0")},
+		{name: "feature-ID negative bufferView.byteLength", doc: makeFeatureIDDoc("36", "-4", "0")},
+		{name: "feature-ID negative accessor.byteOffset", doc: makeFeatureIDDoc("36", "12", "-4")},
+		{name: "property-attr negative bufferView.byteOffset", doc: makePropAttrDoc("-12", "24", "0")},
+		{name: "property-attr negative accessor.byteOffset", doc: makePropAttrDoc("36", "16", "-4")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Decode([]byte(tc.doc), nil); err == nil {
+				t.Fatalf("%s: Decode succeeded, want error", tc.name)
+			}
+		})
+	}
+}
+
 func sameIDs(got, want []int64) bool {
 	if len(got) != len(want) {
 		return false

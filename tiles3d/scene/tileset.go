@@ -974,7 +974,17 @@ func (ts *Tileset) failLoad(t *tile, err error, transient bool) {
 	t.retriable = transient && t.attempts <= ts.o.maxRetries()
 	if t.retriable {
 		t.retryAt = time.Now().Add(ts.o.retryDelay() << min(t.attempts-1, 16))
+	} else {
+		t.retryAt = time.Time{}
 	}
+}
+
+func (t *tile) stopRetrying() {
+	t.retriable, t.retryAt = false, time.Time{}
+}
+
+func (t *tile) clearFailures() {
+	t.attempts, t.retriable, t.retryAt = 0, false, time.Time{}
 }
 
 // dispatch starts loading the tiles the selection wanted, the ones whose
@@ -1034,4 +1044,5 @@ func (ts *Tileset) unload(t *tile) {
 	ts.resident -= t.record.Bytes
 	delete(ts.loaded, t)
 	t.state, t.node, t.visible, t.record, t.partial = idle, 0, false, nil, false
+	t.clearFailures()
 }

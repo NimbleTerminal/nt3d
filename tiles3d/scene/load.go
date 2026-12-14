@@ -214,7 +214,7 @@ func (ts *Tileset) apply(r result) {
 			t.subtreeState = failedNow
 			ts.failLoad(t, r.err, r.transient)
 		default:
-			t.attempts = 0
+			t.clearFailures()
 			ts.adopt(t, r.subtree)
 		}
 		return
@@ -243,13 +243,15 @@ func (ts *Tileset) apply(r result) {
 			t.partial = true
 			return
 		}
-	} else if r.err != nil {
+	}
+	t.stopRetrying()
+	if r.err != nil && !r.transient {
 		if t.attempts == 0 {
 			fail(r.err)
 			t.attempts = 1
+		} else {
+			ts.stats.LastError = r.err
 		}
-	} else {
-		t.attempts = 0
 	}
 	t.partial = r.err != nil
 	// A tile evicted and loaded again already has its nested tilesets'
@@ -260,7 +262,13 @@ func (ts *Tileset) apply(r result) {
 			break
 		}
 		if t.doc.depth+1 > ts.o.maxExternalDepth() {
-			fail(fmt.Errorf("nt3dtiles3dscene: %s: tilesets nest deeper than %d", nt3dtiles3d.Redact(n.uri), ts.o.maxExternalDepth()))
+			nestedErr := fmt.Errorf("nt3dtiles3dscene: %s: tilesets nest deeper than %d", nt3dtiles3d.Redact(n.uri), ts.o.maxExternalDepth())
+			if t.attempts == 0 {
+				fail(nestedErr)
+				t.attempts = 1
+			} else {
+				ts.stats.LastError = nestedErr
+			}
 			continue
 		}
 		// The nested tileset's root continues this tile: in its space, and
@@ -275,6 +283,8 @@ func (ts *Tileset) apply(r result) {
 		if !t.external {
 			// Its only content was a tileset nested too deep.
 			t.state = failedNow
+		} else if r.err == nil {
+			t.clearFailures()
 		}
 		return
 	}
@@ -283,8 +293,17 @@ func (ts *Tileset) apply(r result) {
 		if len(r.nested) == 0 {
 			t.state = failedNow
 		}
-		fail(fmt.Errorf("nt3dtiles3dscene: %s: %w", nt3dtiles3d.Redact(t.uris[0]), err))
+		placeErr := fmt.Errorf("nt3dtiles3dscene: %s: %w", nt3dtiles3d.Redact(t.uris[0]), err)
+		if t.attempts == 0 {
+			fail(placeErr)
+			t.attempts = 1
+		} else {
+			ts.stats.LastError = placeErr
+		}
 		return
+	}
+	if r.err == nil {
+		t.clearFailures()
 	}
 	t.node, t.visible = node, false
 	t.record = ts.describe(t, r.models, features, r.bytes, splats)

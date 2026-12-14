@@ -280,9 +280,6 @@ func (s *Scene) frameInto(dst []Draw, camera Camera, width, height int, opts Fra
 	if err := s.UpdateDeformations(); err != nil {
 		return Frame{}, err
 	}
-	if !reuseDst {
-		s.snapshotEpoch++
-	}
 	validCam := camera.valid()
 	frameOrigin := validCam.Origin
 	relCam := validCam
@@ -297,32 +294,17 @@ func (s *Scene) frameInto(dst []Draw, camera Camera, width, height int, opts Fra
 		Origin:      frameOrigin, Cull: true, Linear: true, SplatBudget: s.splatBudget,
 		sceneLive: s.liveAssets(),
 	}
-	if reuseDst {
-		s.frameProbes = s.reflectionProbesRelativeInto(s.frameProbes, frameOrigin)
-		f.ReflectionProbes = s.frameProbes
-	} else {
-		f.ReflectionProbes = s.reflectionProbesRelative(frameOrigin)
-	}
+	f.ReflectionProbes = s.reflectionProbesRelative(frameOrigin)
 	// The scene's light nodes are its lights; without any, the look's are.
-	var sceneLights []Light
-	if reuseDst {
-		s.frameSceneLights = s.sceneLightsRelativeInto(s.frameSceneLights, Root, frameOrigin)
-		sceneLights = s.frameSceneLights
-	} else {
-		sceneLights = s.sceneLightsRelative(Root, frameOrigin)
-	}
-	if len(sceneLights) > 0 {
+	if sceneLights := s.sceneLightsRelative(Root, frameOrigin); len(sceneLights) > 0 {
 		f.Lighting.Lights = sceneLights
 	} else if len(look.Lighting.Lights) > 0 {
-		if reuseDst {
-			f.Lighting.Lights = s.lookLightsRelativeCached(frameOrigin)
-		} else {
-			f.Lighting.Lights = lightsRelative(look.Lighting.Lights, frameOrigin)
-		}
+		f.Lighting.Lights = lightsRelative(look.Lighting.Lights, frameOrigin)
 	}
 	if width < 1 || height < 1 || width > MaxFramePixels || height > MaxFramePixels/width {
 		return f, fmt.Errorf("nt3d: frame area must be 1..%d pixels", MaxFramePixels)
 	}
+	s.snapshotEpoch++
 	f.Matrix = relCam.Matrix(float32(width) / float32(height))
 	f.Eye, _, _, f.Forward = relCam.basis()
 	f.Perspective = relCam.Projection == Perspective

@@ -138,16 +138,19 @@ func FuzzDecodePropertyTable(f *testing.F) {
 			classID, class = k, v
 			break
 		}
+		offsetTypes := [...]string{"UINT8", "UINT16", "UINT32", "UINT64"}
+		arrOffType := offsetTypes[(countByte>>4)&3]
+		strOffType := offsetTypes[(countByte>>6)&3]
 		cols := make(map[string]PropertyTableColumn, len(class.Properties))
 		for name, prop := range class.Properties {
 			col := PropertyTableColumn{Values: raw}
 			if prop.Array && prop.Count == 0 {
 				col.ArrayOffsets = raw
-				col.ArrayOffsetType = "UINT8"
+				col.ArrayOffsetType = arrOffType
 			}
 			if prop.Type == "STRING" {
 				col.StringOffsets = raw
-				col.StringOffsetType = "UINT8"
+				col.StringOffsetType = strOffType
 			}
 			cols[name] = col
 		}

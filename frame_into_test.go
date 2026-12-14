@@ -295,3 +295,100 @@ func TestFrameDrawOrderValidatesPermutationAndOrdersWithoutMovingDraws(t *testin
 		t.Fatalf("validateDrawOrder(4081) allocs = %v, want 0", allocs)
 	}
 }
+
+// FrameInto and StillFrameInto return true scene snapshots: later material
+// edits (SetNodeUV, ApplyUV, SetNodeBaseColor, ApplyBaseColor) do not mutate
+// draws already handed out, and consecutive FrameInto calls (or per-frame
+// edits to f.Lighting.Lights / f.ReflectionProbes) never share light or
+// reflection-probe slices.
+func TestFrameIntoSnapshotsPreserveMaterialsLightsAndProbes(t *testing.T) {
+	s := NewScene()
+	env := testEnvironment(t)
+	check(t, s.SetReflectionProbes([]ReflectionProbe{{
+		Environment: env,
+		Position:    nt3dmath.Vec3{X: 0, Y: 0, Z: 1},
+		Bounds:      probeBounds(nt3dmath.Vec3{X: -5, Y: -5, Z: -5}, nt3dmath.Vec3{X: 5, Y: 5, Z: 5}),
+		Strength:    1.0,
+	}}))
+	s.SetLook(Look{
+		Background: color.RGBA{R: 10, G: 12, B: 16, A: 255},
+		Lighting: Lighting{
+			Ambient: Ambient{Sky: color.RGBA{R: 255, G: 255, B: 255, A: 255}, Ground: color.RGBA{R: 255, G: 255, B: 255, A: 255}, Intensity: 0.2},
+			Lights: []Light{{
+				Kind:      PointLight,
+				Position:  nt3dmath.Vec3{X: 2, Y: 3, Z: 4},
+				Color:     color.RGBA{R: 255, G: 240, B: 220, A: 255},
+				Intensity: 1.5,
+			}},
+		},
+	})
+
+	cube, err := BuildCuboid(Cuboid{
+		Size:  nt3dmath.Vec3{X: 1, Y: 1, Z: 1},
+		Color: color.RGBA{R: 255, G: 255, B: 255, A: 255},
+		Material: &Material{
+			Shading:   ShadeUnlit,
+			Texture:   testTexture(t, color.RGBA{R: 255, G: 255, B: 255, A: 255}),
+			UV:        UVStyle{OffsetU: 0.125, ScaleU: 0.5},
+			BaseColor: color.RGBA{R: 220, G: 40, B: 40, A: 255},
+		},
+	})
+	check(t, err)
+	id, err := s.SetGeometry("box", cube)
+	check(t, err)
+
+	cam1 := DefaultCamera()
+	dst1 := make([]Draw, 0, 4)
+	f1, err := s.FrameInto(dst1, cam1, 64, 64, FrameOptions{})
+	check(t, err)
+
+	// Mutate UV and BaseColor on the Scene after f1 was handed out.
+	check(t, s.SetNodeUV(id, UVStyle{OffsetU: 0.75, ScaleU: 0.25}))
+	check(t, s.SetNodeBaseColor(id, color.RGBA{R: 30, G: 90, B: 240, A: 255}))
+
+	if got := f1.Draws[0].Geometry.Material.UV; got != (UVStyle{OffsetU: 0.125, ScaleU: 0.5}) {
+		t.Fatalf("SetNodeUV mutated earlier FrameInto snapshot UV: got %+v", got)
+	}
+	if got := f1.Draws[0].Geometry.Material.BaseColor; got != (color.RGBA{R: 220, G: 40, B: 40, A: 255}) {
+		t.Fatalf("SetNodeBaseColor mutated earlier FrameInto snapshot BaseColor: got %+v", got)
+	}
+
+	// Build a second FrameInto with a shifted camera Origin into a separate dst2:
+	// f1's Look-derived lights and reflection probes must remain untouched, and
+	// editing f1.Lighting.Lights for one frame must not affect f3.
+	cam2 := cam1
+	cam2.Origin = [3]float64{10, 20, 30}
+	dst2 := make([]Draw, 0, 4)
+	f2, err := s.FrameInto(dst2, cam2, 64, 64, FrameOptions{})
+	check(t, err)
+
+	if got := f1.Lighting.Lights[0].Position; got != (nt3dmath.Vec3{X: 2, Y: 3, Z: 4}) {
+		t.Fatalf("later FrameInto overwrote f1 Look light position: got %v, want (2, 3, 4)", got)
+	}
+	if got := f1.ReflectionProbes[0].Position; got != (nt3dmath.Vec3{X: 0, Y: 0, Z: 1}) {
+		t.Fatalf("later FrameInto overwrote f1 ReflectionProbes[0].Position: got %v, want (0, 0, 1)", got)
+	}
+	f2.Lighting.Lights[0].Intensity = 99
+	f3, err := s.StillFrameInto(nil, cam2, 64, 64, FrameOptions{})
+	check(t, err)
+	if f3.Lighting.Lights[0].Intensity != 1.5 {
+		t.Fatalf("mutating f2.Lighting.Lights leaked into later StillFrameInto: got %v, want 1.5", f3.Lighting.Lights[0].Intensity)
+	}
+
+	// Also verify scene light nodes (Scene.SetNodeLight) do not share backing slices across FrameInto calls.
+	lightID, err := s.Add(Root, "lamp")
+	check(t, err)
+	check(t, s.SetTransform(lightID, nt3dmath.Translation(nt3dmath.Vec3{X: 1, Y: 2, Z: 3})))
+	check(t, s.SetNodeLight(lightID, Light{Kind: PointLight, Color: color.RGBA{R: 255, G: 255, B: 255, A: 255}, Intensity: 2}))
+
+	fLight1, err := s.FrameInto(make([]Draw, 0, 4), cam1, 64, 64, FrameOptions{})
+	check(t, err)
+	check(t, s.SetTransform(lightID, nt3dmath.Translation(nt3dmath.Vec3{X: -7, Y: -8, Z: -9})))
+	fLight2, err := s.FrameInto(make([]Draw, 0, 4), cam1, 64, 64, FrameOptions{})
+	check(t, err)
+	if fLight1.Lighting.Lights[0].Position != (nt3dmath.Vec3{X: 1, Y: 2, Z: 3}) ||
+		fLight2.Lighting.Lights[0].Position != (nt3dmath.Vec3{X: -7, Y: -8, Z: -9}) {
+		t.Fatalf("scene light slices aliased across FrameInto calls: f1=%v f2=%v",
+			fLight1.Lighting.Lights[0].Position, fLight2.Lighting.Lights[0].Position)
+	}
+}

@@ -175,3 +175,68 @@ func TestALocalTilesetIsDrawnInItsOwnAxes(t *testing.T) {
 	}
 	t.Fatal("the triangle was not drawn")
 }
+
+// A tile that once failed transiently (setting retriable) and on retry fails
+// permanently — through a nested tileset past MaxExternalDepth, an unplaceable
+// transform, or a permanent secondary content error — clears its retry state so
+// it is not refetched forever and Settle returns.
+func TestSettleReturnsWhenPermanentFailureFollowsTransientFailure(t *testing.T) {
+	t.Run("nested tileset past MaxExternalDepth", func(t *testing.T) {
+		data := block("REPLACE")
+		// Make west.glb a nested tileset when MaxExternalDepth is 1 and child is at depth 1:
+		// root (depth 0) -> west.json (depth 1) -> deeper.json (depth 2 > MaxExternalDepth=1).
+		data["city/tileset.json"] = []byte(strings.Replace(string(data["city/tileset.json"]),
+			`"tiles/west.glb"`, `"tiles/west.json"`, 1))
+		data["city/tiles/west.json"] = []byte(`{"asset":{"version":"1.1"},"geometricError":8,"root":{
+			"boundingVolume":{"box":[-25,0,5, 25,0,0, 0,50,0, 0,0,5]},"geometricError":0,"refine":"REPLACE","content":{"uri":"deeper.json"}}}`)
+		data["city/tiles/deeper.json"] = []byte(`{"asset":{"version":"1.1"},"geometricError":4,"root":{
+			"boundingVolume":{"box":[-25,0,5, 25,0,0, 0,50,0, 0,0,5]},"geometricError":0,"refine":"REPLACE","content":{"uri":"east.glb"}}}`)
+
+		scene := nt3d.NewScene()
+		f := newFiles(data)
+		// Fail city/tiles/deeper.json transiently once; on retry it parses as a
+		// nested tileset at depth 2 > MaxExternalDepth (1), failing permanently.
+		f.fail("city/tiles/deeper.json", 1)
+		ts := open(t, scene, f, "city/tileset.json", Options{
+			RetryDelay:       time.Millisecond,
+			MaxRetries:       4,
+			MaxExternalDepth: 1,
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		if err := ts.Settle(ctx, nearBy, 200, 200); err != nil {
+			t.Fatalf("Settle hung or failed after transient-then-permanent failure: %v (fetches=%d)", err, f.count("city/tiles/deeper.json"))
+		}
+		if got := f.count("city/tiles/deeper.json"); got != 2 {
+			t.Fatalf("deeper.json fetched %d times, want 2 (1 transient + 1 permanent)", got)
+		}
+	})
+
+	t.Run("multi-content permanent error after transient failure", func(t *testing.T) {
+		data := block("REPLACE")
+		data["city/tileset.json"] = []byte(strings.Replace(string(data["city/tileset.json"]),
+			`"content":{"uri":"tiles/west.glb"}`,
+			`"content":{"uri":"tiles/west.json"}`, 1))
+		data["city/tiles/west.json"] = []byte(`{"asset":{"version":"1.1"},"geometricError":8,"root":{
+			"boundingVolume":{"box":[-25,0,5, 25,0,0, 0,50,0, 0,0,5]},"geometricError":0,"refine":"REPLACE","contents":[{"uri":"deeper.json"},{"uri":"missing.glb"}]}}`)
+		data["city/tiles/deeper.json"] = []byte(`{"asset":{"version":"1.1"},"geometricError":4,"root":{
+			"boundingVolume":{"box":[-25,0,5, 25,0,0, 0,50,0, 0,0,5]},"geometricError":0,"refine":"REPLACE","content":{"uri":"east.glb"}}}`)
+
+		scene := nt3d.NewScene()
+		f := newFiles(data)
+		f.fail("city/tiles/deeper.json", 1)
+		ts := open(t, scene, f, "city/tileset.json", Options{
+			RetryDelay:       time.Millisecond,
+			MaxRetries:       4,
+			MaxExternalDepth: 1,
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		if err := ts.Settle(ctx, nearBy, 200, 200); err != nil {
+			t.Fatalf("Settle hung or failed: %v (fetches=%d)", err, f.count("city/tiles/deeper.json"))
+		}
+		if got := f.count("city/tiles/deeper.json"); got != 2 {
+			t.Fatalf("deeper.json fetched %d times, want 2", got)
+		}
+	})
+}

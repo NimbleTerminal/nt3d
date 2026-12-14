@@ -809,7 +809,10 @@ func (s *Schema) DecodePropertyTable(spec PropertyTableSpec, o *Options) (*Prope
 			if colSpec.StringOffsets != nil || colSpec.StringOffsetType != "" {
 				return nil, fmt.Errorf("nt3dtiles3d: boolean property %q must not specify stringOffsets", printable(propName, 64))
 			}
-			needBytes := (totalElems + 7) / 8
+			if totalElems > uint64(math.MaxInt) {
+				return nil, fmt.Errorf("%w: boolean property %q has %d elements", ErrTooLarge, printable(propName, 64), totalElems)
+			}
+			needBytes := totalElems/8 + min(1, totalElems&7)
 			if uint64(len(tc.values)) < needBytes {
 				return nil, fmt.Errorf("nt3dtiles3d: boolean property %q values has %d bytes, need %d", printable(propName, 64), len(tc.values), needBytes)
 			}
@@ -817,7 +820,10 @@ func (s *Schema) DecodePropertyTable(spec PropertyTableSpec, o *Options) (*Prope
 			if colSpec.StringOffsets != nil || colSpec.StringOffsetType != "" {
 				return nil, fmt.Errorf("nt3dtiles3d: enum property %q must not specify stringOffsets", printable(propName, 64))
 			}
-			needBytes := totalElems * uint64(dec.comp.size)
+			needBytes, ok := uMul(totalElems, uint64(dec.comp.size))
+			if !ok {
+				return nil, fmt.Errorf("%w: enum property %q byte size overflows", ErrTooLarge, printable(propName, 64))
+			}
 			if uint64(len(tc.values)) < needBytes {
 				return nil, fmt.Errorf("nt3dtiles3d: enum property %q values has %d bytes, need %d", printable(propName, 64), len(tc.values), needBytes)
 			}
@@ -836,10 +842,10 @@ func (s *Schema) DecodePropertyTable(spec PropertyTableSpec, o *Options) (*Prope
 				return nil, fmt.Errorf("nt3dtiles3d: numeric property %q must not specify stringOffsets", printable(propName, 64))
 			}
 			elemBytes := uint64(dec.dims * dec.comp.size)
-			if totalElems > math.MaxUint64/max(1, elemBytes) {
+			needBytes, ok := uMul(totalElems, elemBytes)
+			if !ok {
 				return nil, fmt.Errorf("%w: property %q byte size overflows", ErrTooLarge, printable(propName, 64))
 			}
-			needBytes := totalElems * elemBytes
 			if uint64(len(tc.values)) < needBytes {
 				return nil, fmt.Errorf("nt3dtiles3d: numeric property %q values has %d bytes, need %d", printable(propName, 64), len(tc.values), needBytes)
 			}

@@ -383,8 +383,12 @@ func TestSetNodeUVAndApplyUVAllocateNothingAndPreserveSnapshots(t *testing.T) {
 	}
 
 	// Remove the skeletal node so FrameInto tests steady-state SetNodeUV +
-	// FrameInto without skeletal palette evaluation.
+	// FrameInto without skeletal palette evaluation. With no lights to clone,
+	// each FrameInto boundary triggers exactly 1 copy-on-write Material
+	// allocation on the mutated node (preserving earlier FrameInto snapshots
+	// without cloning mesh vertices or indices).
 	check(t, s.Remove(defID))
+	s.SetLook(Look{Background: color.RGBA{R: 12, G: 12, B: 16, A: 255}})
 	cam := Camera{
 		Projection: Orthographic,
 		Target:     nt3dmath.Vec3{},
@@ -407,8 +411,8 @@ func TestSetNodeUVAndApplyUVAllocateNothingAndPreserveSnapshots(t *testing.T) {
 		}
 		draws = f.Draws
 	})
-	if loopAllocs != 0 {
-		t.Fatalf("SetNodeUV + FrameInto loop AllocsPerRun = %v, want 0", loopAllocs)
+	if loopAllocs != 1 {
+		t.Fatalf("SetNodeUV + FrameInto loop AllocsPerRun = %v, want 1 (copy-on-write Material)", loopAllocs)
 	}
 
 	// Detached Frame snapshots must remain immutable and race-free when SetNodeUV

@@ -277,7 +277,7 @@ func TestReleasedTextureDropsTheTextureKeyWhenOnlyTheRetainRemains(t *testing.T)
 	if td.refs != 2 {
 		t.Fatalf("refs = %d after retain, want 2", td.refs)
 	}
-	(&gpuTexture{shared: shared, data: td, key: textureKey{src: src}, refs: 1}).release()
+	(&sharedTexture{shared: shared, data: td, key: textureKey{src: src}, refs: 1}).release()
 	if _, ok := shared.texData[sharedTexDataKey{src: src}]; ok {
 		t.Fatal("texData still keys the texture, so it cannot be collected")
 	}
@@ -300,7 +300,7 @@ func TestReleasedTextureDropsTheTextureKeyWhenOnlyTheRetainRemains(t *testing.T)
 	src2 := &Texture{}
 	td2 := &sharedTexData{key: sharedTexDataKey{src: src2}, refs: 2}
 	shared2 := &gpuShared{texData: map[sharedTexDataKey]*sharedTexData{td2.key: td2}}
-	(&gpuTexture{shared: shared2, data: td2, key: textureKey{src: src2}, refs: 1}).release()
+	(&sharedTexture{shared: shared2, data: td2, key: textureKey{src: src2}, refs: 1}).release()
 	if shared2.texData[td2.key] != td2 || td2.key.src != src2 {
 		t.Fatal("a remaining wrapper lost the texture")
 	}

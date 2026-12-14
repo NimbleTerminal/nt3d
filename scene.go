@@ -108,18 +108,13 @@ type Scene struct {
 	drawSequence []NodeID
 	// visibleSeq caches visible geometry nodes in draw order, built by walking
 	// only visible subtrees from Root so hidden subtrees cost one check.
-	visibleSeq       []*sceneNode
-	visibleSeqValid  bool
-	visitStack       []visibleVisit
-	placedScratch    []visiblePlaced
-	validStack       []validVisit
-	dirtyStack       []NodeID
-	lightVisitStack  []NodeID
-	frameLights      []Light
-	frameLightsOrig  [3]float64
-	frameLightsOK    bool
-	frameSceneLights []Light
-	frameProbes      []ReflectionProbe
+	visibleSeq      []*sceneNode
+	visibleSeqValid bool
+	visitStack      []visibleVisit
+	placedScratch   []visiblePlaced
+	validStack      []validVisit
+	dirtyStack      []NodeID
+	lightVisitStack []NodeID
 }
 
 // NewScene returns an empty scene containing a visible Root node.

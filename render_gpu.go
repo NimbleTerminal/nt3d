@@ -194,7 +194,7 @@ type gpuShared struct {
 	post                   gpuPostShared
 	oit                    gpuOITShared
 	geometries             map[geometryKey]*sharedGeometry
-	textures               map[textureKey]*gpuTexture
+	textures               map[textureKey]*sharedTexture
 	texData                map[sharedTexDataKey]*sharedTexData
 	environments           map[envTextureKey]*gpuEnvironmentTexture
 	releasedTexData        map[releasedTexKey]*sharedTexData
@@ -853,7 +853,7 @@ func (g *gpuRenderer) setupDevice(dev *wgpu.Device) (err error) {
 	g.shared = &gpuShared{
 		refs:         1,
 		geometries:   make(map[geometryKey]*sharedGeometry),
-		textures:     make(map[textureKey]*gpuTexture),
+		textures:     make(map[textureKey]*sharedTexture),
 		texData:      make(map[sharedTexDataKey]*sharedTexData),
 		environments: make(map[envTextureKey]*gpuEnvironmentTexture),
 	}

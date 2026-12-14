@@ -418,13 +418,16 @@ func (d *gltfDecoder) metadataBufferView(idx int, what string) ([]byte, error) {
 	if bv.Buffer < 0 || int(bv.Buffer) >= len(d.doc.Buffers) || d.doc.Buffers[bv.Buffer] == nil {
 		return nil, fmt.Errorf("nt3dmesh: glTF %s bufferView %d names invalid buffer %d", what, idx, bv.Buffer)
 	}
-	buf := d.doc.Buffers[bv.Buffer].Data
-	start := int64(bv.ByteOffset)
-	end := start + int64(bv.ByteLength)
-	if start < 0 || bv.ByteLength < 0 || end > int64(len(buf)) {
-		return nil, fmt.Errorf("nt3dmesh: glTF %s bufferView %d (%d..%d) exceeds %d-byte buffer", what, idx, start, end, len(buf))
+	if bv.ByteOffset < 0 || bv.ByteLength < 0 {
+		return nil, fmt.Errorf("nt3dmesh: glTF %s bufferView %d has a negative extent", what, idx)
 	}
-	return buf[start:end], nil
+	buf := d.doc.Buffers[bv.Buffer].Data
+	start := uint64(bv.ByteOffset)
+	length := uint64(bv.ByteLength)
+	if start > uint64(len(buf)) || length > uint64(len(buf))-start {
+		return nil, fmt.Errorf("nt3dmesh: glTF %s bufferView %d (%d..+%d) exceeds %d-byte buffer", what, idx, bv.ByteOffset, bv.ByteLength, len(buf))
+	}
+	return buf[start : start+length], nil
 }
 
 type rawPrimMeshFeatures struct {
@@ -873,6 +876,9 @@ func (d *gltfDecoder) readRawAccessorMatrix(a *gltf.Accessor, dims int, what str
 		return nil, fmt.Errorf("nt3dmesh: glTF %s unsupported componentType %v", what, a.ComponentType)
 	}
 
+	if a.Count < 0 {
+		return nil, fmt.Errorf("nt3dmesh: glTF %s has negative count %d", what, a.Count)
+	}
 	elemSize := dims * compBytes
 	out := make([][]float64, a.Count)
 	flat := make([]float64, a.Count*dims)
@@ -888,19 +894,30 @@ func (d *gltfDecoder) readRawAccessorMatrix(a *gltf.Accessor, dims int, what str
 		if bv.Buffer < 0 || int(bv.Buffer) >= len(d.doc.Buffers) || d.doc.Buffers[bv.Buffer] == nil {
 			return nil, fmt.Errorf("nt3dmesh: glTF %s invalid buffer %d", what, bv.Buffer)
 		}
+		if bv.ByteOffset < 0 || bv.ByteLength < 0 || bv.ByteStride < 0 || a.ByteOffset < 0 {
+			return nil, fmt.Errorf("nt3dmesh: glTF %s has a negative extent", what)
+		}
 		buf := d.doc.Buffers[bv.Buffer].Data
-		stride := int(bv.ByteStride)
+		stride := bv.ByteStride
 		if stride == 0 {
 			stride = elemSize
 		}
 		if stride < elemSize {
 			return nil, fmt.Errorf("nt3dmesh: glTF %s byteStride %d < element size %d", what, stride, elemSize)
 		}
-		base := int64(bv.ByteOffset) + int64(a.ByteOffset)
+		bvStart := uint64(bv.ByteOffset)
+		bvLen := uint64(bv.ByteLength)
+		if bvStart > uint64(len(buf)) || bvLen > uint64(len(buf))-bvStart {
+			return nil, fmt.Errorf("nt3dmesh: glTF %s bufferView %d exceeds buffer bounds", what, bvIdx)
+		}
+		if uint64(a.ByteOffset) > bvLen {
+			return nil, fmt.Errorf("nt3dmesh: glTF %s accessor exceeds bufferView bounds", what)
+		}
+		base := bvStart + uint64(a.ByteOffset)
+		bvEnd := bvStart + bvLen
 		if a.Count > 0 {
-			lastEnd := base + int64(a.Count-1)*int64(stride) + int64(elemSize)
-			bvEnd := int64(bv.ByteOffset) + int64(bv.ByteLength)
-			if base < int64(bv.ByteOffset) || bvEnd > int64(len(buf)) || lastEnd > bvEnd {
+			hi, span := bits.Mul64(uint64(a.Count-1), uint64(stride))
+			if hi != 0 || span > bvEnd-base || uint64(elemSize) > bvEnd-base-span {
 				return nil, fmt.Errorf("nt3dmesh: glTF %s accessor exceeds bufferView bounds", what)
 			}
 		}
@@ -1030,13 +1047,16 @@ func (d *gltfDecoder) sparseBytes(view, byteOffset, count, stride int, what stri
 		return nil, fmt.Errorf("%w: glTF %s", nt3dmesh.ErrTooLarge, what)
 	}
 	buf := d.doc.Buffers[bv.Buffer].Data
-	start := int64(bv.ByteOffset) + int64(byteOffset)
-	end := start + int64(n)
-	bvEnd := int64(bv.ByteOffset) + int64(bv.ByteLength)
-	if start < int64(bv.ByteOffset) || end < start || end > bvEnd || end > int64(len(buf)) {
+	bvStart := uint64(bv.ByteOffset)
+	bvLen := uint64(bv.ByteLength)
+	if bvStart > uint64(len(buf)) || bvLen > uint64(len(buf))-bvStart {
+		return nil, fmt.Errorf("nt3dmesh: glTF %s bufferView %d exceeds buffer bounds", what, view)
+	}
+	if uint64(byteOffset) > bvLen || n > bvLen-uint64(byteOffset) {
 		return nil, fmt.Errorf("nt3dmesh: glTF %s exceeds bufferView bounds", what)
 	}
-	return buf[start:end], nil
+	start := bvStart + uint64(byteOffset)
+	return buf[start : start+n], nil
 }
 
 func (d *gltfDecoder) setAssetNodeFeature(nodeIdx int, fb *nt3dmesh.PieceFeatureBinding) {

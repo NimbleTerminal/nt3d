@@ -316,3 +316,61 @@ func TestDecodePropertyTableRejectsOverflowingArrayCount(t *testing.T) {
 		t.Fatalf("DecodePropertyTable err = %v, want ErrTooLarge", err)
 	}
 }
+
+// Variable-length BOOLEAN and ENUM array columns with overflowing UINT64
+// arrayOffsets are rejected with an error instead of wrapping uint64 byte
+// counts and panicking during validation or Entity access.
+func TestDecodePropertyTableRejectsOverflowingUint64ArrayOffsets(t *testing.T) {
+	raw := `{
+		"enums": {
+			"Kind": {"valueType": "UINT16", "values": [{"name": "A", "value": 0}]}
+		},
+		"classes": {
+			"Item": {
+				"properties": {
+					"flags": {"type": "BOOLEAN", "array": true},
+					"kinds": {"type": "ENUM", "enumType": "Kind", "array": true}
+				}
+			}
+		}
+	}`
+	schema, err := ParseSchema([]byte(raw), nil)
+	if err != nil {
+		t.Fatalf("ParseSchema: %v", err)
+	}
+	u64 := func(a, b uint64) []byte {
+		var buf []byte
+		buf = binary.LittleEndian.AppendUint64(buf, a)
+		buf = binary.LittleEndian.AppendUint64(buf, b)
+		return buf
+	}
+
+	for _, tc := range []struct {
+		name string
+		prop string
+		end  uint64
+	}{
+		{name: "boolean wrap math.MaxUint64", prop: "flags", end: math.MaxUint64},
+		{name: "boolean exceeds MaxInt", prop: "flags", end: uint64(math.MaxInt) + 1},
+		{name: "enum wrap 1<<63 * 2", prop: "kinds", end: 1 << 63},
+		{name: "enum wrap math.MaxUint64", prop: "kinds", end: math.MaxUint64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tbl, err := schema.DecodePropertyTable(PropertyTableSpec{
+				Class: "Item",
+				Count: 1,
+				Properties: map[string]PropertyTableColumn{
+					tc.prop: {
+						Values:          []byte{0, 0},
+						ArrayOffsets:    u64(0, tc.end),
+						ArrayOffsetType: "UINT64",
+					},
+				},
+			}, nil)
+			if err == nil {
+				_ = tbl.Entity(0)
+				t.Fatalf("DecodePropertyTable(%s, end=%d) succeeded, want error", tc.prop, tc.end)
+			}
+		})
+	}
+}

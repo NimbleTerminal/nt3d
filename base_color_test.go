@@ -215,6 +215,7 @@ func TestSetNodeBaseColorAndApplyBaseColorFadeAllocateNothingAndPreserveSnapshot
 	}
 
 	check(t, s.Remove(defID))
+	s.SetLook(Look{Background: color.RGBA{R: 12, G: 12, B: 16, A: 255}})
 	draws := make([]Draw, 0, 8)
 	_, err = s.FrameInto(draws, cam, 32, 32, FrameOptions{})
 	check(t, err)
@@ -229,8 +230,8 @@ func TestSetNodeBaseColorAndApplyBaseColorFadeAllocateNothingAndPreserveSnapshot
 		}
 		draws = f.Draws
 	})
-	if loopAllocs != 0 {
-		t.Fatalf("SetNodeBaseColor + FrameInto loop AllocsPerRun = %v, want 0", loopAllocs)
+	if loopAllocs != 1 {
+		t.Fatalf("SetNodeBaseColor + FrameInto loop AllocsPerRun = %v, want 1 (copy-on-write Material)", loopAllocs)
 	}
 
 	// Detached Frame snapshot remains immutable under concurrent SetNodeBaseColor edits.

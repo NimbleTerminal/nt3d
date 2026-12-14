@@ -51,7 +51,11 @@ func (s *gpuMipScratch) release() {
 	*s = gpuMipScratch{}
 }
 
-type gpuTexture struct {
+// sharedTexture holds the device-level sampler and sprite bind group for one
+// textureKey across GPUSession views; each view keeps its own gpuTexture with
+// per-view assetOwner tracking so retiring an asset in one view never hides
+// retirement from sibling views.
+type sharedTexture struct {
 	tex        *wgpu.Texture
 	view       *wgpu.TextureView
 	sampler    *wgpu.Sampler
@@ -61,16 +65,43 @@ type gpuTexture struct {
 	key        textureKey
 	refs       int
 	byteSize   int64
+}
+
+type gpuTexture struct {
+	tex        *wgpu.Texture
+	view       *wgpu.TextureView
+	sampler    *wgpu.Sampler
+	spriteBind *wgpu.BindGroup
+	data       *sharedTexData
+	shared     *sharedTexture
+	byteSize   int64
 	owner      assetOwner
 }
 
-func (t *gpuTexture) ensureSpriteBind(dev *wgpu.Device, layout *wgpu.BindGroupLayout) error {
-	if t.shared != nil {
-		t.shared.mu.Lock()
-		defer t.shared.mu.Unlock()
+func newViewTexture(st *sharedTexture) *gpuTexture {
+	return &gpuTexture{
+		tex:        st.tex,
+		view:       st.view,
+		sampler:    st.sampler,
+		spriteBind: st.spriteBind,
+		data:       st.data,
+		shared:     st,
+		byteSize:   st.byteSize,
 	}
+}
+
+func (t *gpuTexture) ensureSpriteBind(dev *wgpu.Device, layout *wgpu.BindGroupLayout) error {
 	if t.spriteBind != nil {
 		return nil
+	}
+	st := t.shared
+	if st != nil && st.shared != nil {
+		st.shared.mu.Lock()
+		defer st.shared.mu.Unlock()
+		if st.spriteBind != nil {
+			t.spriteBind = st.spriteBind
+			return nil
+		}
 	}
 	bind, err := dev.CreateBindGroup(&wgpu.BindGroupDescriptor{
 		Layout: layout,
@@ -82,41 +113,74 @@ func (t *gpuTexture) ensureSpriteBind(dev *wgpu.Device, layout *wgpu.BindGroupLa
 	if err != nil {
 		return err
 	}
+	if st != nil {
+		st.spriteBind = bind
+	}
 	t.spriteBind = bind
 	return nil
 }
 
-func (t *gpuTexture) release() {
-	if t == nil {
+func (st *sharedTexture) release() {
+	if st == nil {
 		return
 	}
 	releaseTexData := true
-	if t.shared != nil {
-		t.shared.mu.Lock()
-		t.refs--
-		if t.refs > 0 {
-			t.shared.mu.Unlock()
+	if st.shared != nil {
+		st.shared.mu.Lock()
+		st.refs--
+		if st.refs > 0 {
+			st.shared.mu.Unlock()
 			return
 		}
-		delete(t.shared.textures, t.key)
-		if td := t.data; td != nil {
+		delete(st.shared.textures, st.key)
+		if td := st.data; td != nil {
 			td.refs--
 			if td.refs > 0 {
 				releaseTexData = false
 				// The last scene wrapper has gone and only the CPU-release
 				// retain is left. The map key holds *Texture, which would
 				// keep the value alive and stop its cleanup from running.
-				if td.refs == 1 && releasedTexHolds(t.shared, td) {
-					if t.shared.texData[td.key] == td {
-						delete(t.shared.texData, td.key)
+				if td.refs == 1 && releasedTexHolds(st.shared, td) {
+					if st.shared.texData[td.key] == td {
+						delete(st.shared.texData, td.key)
 					}
 					td.key.src = nil
 				}
-			} else if t.shared.texData[td.key] == td {
-				delete(t.shared.texData, td.key)
+			} else if st.shared.texData[td.key] == td {
+				delete(st.shared.texData, td.key)
 			}
 		}
-		t.shared.mu.Unlock()
+		st.shared.mu.Unlock()
+	}
+	if st.spriteBind != nil {
+		st.spriteBind.Release()
+	}
+	if st.sampler != nil {
+		st.sampler.Release()
+	}
+	if releaseTexData {
+		if st.data != nil {
+			releaseProceduralMips(st.data.gpuMips)
+			st.data.gpuMips = nil
+		}
+		if st.view != nil {
+			st.view.Release()
+		}
+		if st.tex != nil {
+			st.tex.Release()
+		}
+	}
+	*st = sharedTexture{}
+}
+
+func (t *gpuTexture) release() {
+	if t == nil {
+		return
+	}
+	if t.shared != nil {
+		t.shared.release()
+		*t = gpuTexture{}
+		return
 	}
 	if t.spriteBind != nil {
 		t.spriteBind.Release()
@@ -124,17 +188,15 @@ func (t *gpuTexture) release() {
 	if t.sampler != nil {
 		t.sampler.Release()
 	}
-	if releaseTexData {
-		if t.data != nil {
-			releaseProceduralMips(t.data.gpuMips)
-			t.data.gpuMips = nil
-		}
-		if t.view != nil {
-			t.view.Release()
-		}
-		if t.tex != nil {
-			t.tex.Release()
-		}
+	if t.data != nil {
+		releaseProceduralMips(t.data.gpuMips)
+		t.data.gpuMips = nil
+	}
+	if t.view != nil {
+		t.view.Release()
+	}
+	if t.tex != nil {
+		t.tex.Release()
 	}
 	*t = gpuTexture{}
 }
@@ -686,7 +748,7 @@ func (g *gpuRenderer) ensureUploadedTexture(dev *wgpu.Device, enc *wgpu.CommandE
 		g.shared.mu.Lock()
 		if cached := g.shared.textures[key]; cached != nil {
 			cached.refs++
-			t = cached
+			t = newViewTexture(cached)
 			g.textures[key] = t
 		} else if existingData := g.shared.texData[dk]; existingData != nil {
 			existingData.refs++
@@ -722,13 +784,11 @@ func (g *gpuRenderer) ensureUploadedTexture(dev *wgpu.Device, enc *wgpu.CommandE
 			g.shared.mu.Unlock()
 			return 0, sErr
 		}
-		t = &gpuTexture{tex: td.tex, view: td.view, sampler: sampler, data: td, byteSize: td.byteSize}
+		st := &sharedTexture{tex: td.tex, view: td.view, sampler: sampler, shared: g.shared, data: td, key: key, refs: 1, byteSize: td.byteSize}
 		g.shared.mu.Lock()
-		t.shared = g.shared
-		t.key = key
-		t.refs = 1
-		g.shared.textures[key] = t
+		g.shared.textures[key] = st
 		g.shared.mu.Unlock()
+		t = newViewTexture(st)
 		g.textures[key] = t
 	}
 	useGPUMips := src.gpuMipmaps && !key.cutout && !key.fullSize && !src.noMipmaps && len(src.hdr) == 0
@@ -824,12 +884,11 @@ func (g *gpuRenderer) ensureUploadedTexture(dev *wgpu.Device, enc *wgpu.CommandE
 		td = &sharedTexData{tex: t.tex, view: t.view, byteSize: t.byteSize, key: dk, refs: 1}
 		td.revision.Store(startRev)
 		g.shared.texData[dk] = td
-		t.data = td
-		t.shared = g.shared
-		t.key = key
-		t.refs = 1
-		g.shared.textures[key] = t
+		st := &sharedTexture{tex: t.tex, view: t.view, sampler: t.sampler, shared: g.shared, data: td, key: key, refs: 1, byteSize: t.byteSize}
+		g.shared.textures[key] = st
 		g.shared.mu.Unlock()
+		t.data = td
+		t.shared = st
 		g.textures[key] = t
 		g.textureUploads++
 		g.shared.recordTextureUpload(g.stagingUpload, uploadedBytes, isStandInTexture(src))

@@ -10,11 +10,10 @@ import (
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
 
-// Scene.FrameInto reuses Look lights, scene light nodes, and reflection probe
-// buffers so steady-state frame construction with SkipHidden and SkipCulled
-// allocates zero times per frame even when lights, probes, and Camera.Origin
-// are active.
-func TestSceneFrameIntoWithLightsProbesAndOriginZeroAllocs(t *testing.T) {
+// Scene.FrameInto reuses the caller's Draw buffer while giving each returned
+// Frame detached Lighting.Lights and ReflectionProbes snapshots so moving
+// Camera.Origin or scene light nodes never mutates frames already handed out.
+func TestSceneFrameIntoDetachesLightsAndProbesWhileReusingDraws(t *testing.T) {
 	s := NewScene() // DefaultLook has directional + fill lights.
 	env, err := NewEnvironment(image.NewNRGBA(image.Rect(0, 0, 8, 4)))
 	check(t, err)
@@ -53,6 +52,8 @@ func TestSceneFrameIntoWithLightsProbesAndOriginZeroAllocs(t *testing.T) {
 		t.Fatalf("unexpected initial FrameInto result: draws=%d lights=%d probes=%d", len(f.Draws), len(f.Lighting.Lights), len(f.ReflectionProbes))
 	}
 
+	// Draws slice is reused (0 Draw allocations); only the 1 Lights slice and
+	// 1 ReflectionProbes slice are allocated so each Frame owns its snapshot.
 	step := 0.0
 	allocs := testing.AllocsPerRun(50, func() {
 		step += 0.01
@@ -63,11 +64,11 @@ func TestSceneFrameIntoWithLightsProbesAndOriginZeroAllocs(t *testing.T) {
 			t.Fatalf("FrameInto: %v, draws=%d", fErr, len(f.Draws))
 		}
 	})
-	if allocs != 0 {
-		t.Fatalf("FrameInto with DefaultLook + probes + moving Origin allocs = %v, want 0", allocs)
+	if allocs != 2 {
+		t.Fatalf("FrameInto with DefaultLook + probes + moving Origin allocs = %v, want 2 (detached Lights + Probes)", allocs)
 	}
 
-	// Scene light nodes also reuse scratch on FrameInto.
+	// Scene light nodes also allocate only their detached Lights slice (+ Probes) while reusing Draws.
 	lightID, err := s.Add(Root, "key-light")
 	check(t, err)
 	check(t, s.SetNodeOrigin(lightID, [3]float64{1002, -1998, 4}))
@@ -81,8 +82,8 @@ func TestSceneFrameIntoWithLightsProbesAndOriginZeroAllocs(t *testing.T) {
 			t.Fatalf("FrameInto with scene light: %v, lights=%d", fErr, len(f.Lighting.Lights))
 		}
 	})
-	if allocsSceneLights != 0 {
-		t.Fatalf("FrameInto with scene light node allocs = %v, want 0", allocsSceneLights)
+	if allocsSceneLights != 2 {
+		t.Fatalf("FrameInto with scene light node + probes allocs = %v, want 2", allocsSceneLights)
 	}
 }
 

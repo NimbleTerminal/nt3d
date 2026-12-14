@@ -5,7 +5,9 @@ package nt3dglobe
 import (
 	"context"
 	"image/color"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"nimbleterminal.dev/nt3d"
 	nt3dgeo "nimbleterminal.dev/nt3d/geo"
@@ -141,5 +143,103 @@ func TestMemoryCapReleasesLevelsCameraHasLeft(t *testing.T) {
 	}
 	if st.PeakTileGPUBytes > budgetBytes || st.PeakTileGPUBytes < st.TileGPUBytes {
 		t.Fatalf("invalid PeakTileGPUBytes=%d (current=%d, budget=%d)", st.PeakTileGPUBytes, st.TileGPUBytes, budgetBytes)
+	}
+}
+
+// Once visible leaves fill MaxTileBytes (as a 4K or Retina viewport does at the
+// default 32 MiB budget), steady-state Update calls stop fetching and decoding
+// finer tiles instead of refetching them every frame, and resume loading when
+// the camera moves and frees budget from departed tiles.
+func TestFullTileBudgetDoesNotRefetchEveryFrame(t *testing.T) {
+	tileBytes := solidPNG(t, 256, 256, color.NRGBA{R: 70, G: 130, B: 180, A: 255})
+
+	for _, tc := range []struct {
+		name    string
+		workers int
+		budget  int64
+	}{
+		{name: "sync_4k_default_32MiB", workers: 0, budget: 0}, // 0 -> default 32 MiB
+		{name: "async_4k_4MiB", workers: 2, budget: 4 << 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var fetches atomic.Int64
+			src := SourceFunc(func(_ context.Context, _ Layer, z, _, _ int) ([]byte, error) {
+				fetches.Add(1)
+				if z > 12 {
+					return nil, ErrNoTile
+				}
+				return tileBytes, nil
+			})
+
+			focus := nt3dgeo.Geodetic{Lat: 40.7570, Lon: -73.9862}
+			enu := nt3dgeo.ENU{Origin: focus}
+			sc := nt3d.NewScene()
+			g, err := New(sc, Options{
+				Frame:              enu,
+				Overview:           solidImage(64, 32, color.NRGBA{R: 15, G: 30, B: 60, A: 255}),
+				LightsOverview:     solidImage(64, 32, color.NRGBA{R: 10, G: 10, B: 5, A: 255}),
+				Source:             src,
+				MaxZoom:            12,
+				MaxDecodesPerFrame: 16,
+				MaxTileBytes:       tc.budget,
+				Workers:            tc.workers,
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			defer g.Close()
+
+			// 4K viewport (3840x2160) with Surface + Lights easily exceeds 32 MiB.
+			cam := lookDownCamera(nt3dmath.Vec3d{Z: 120_000}, 10_000, 3_000_000)
+			settled := false
+			for frame := range 40 {
+				if err := g.Update(cam, 3840, 2160); err != nil {
+					t.Fatalf("Update %d: %v", frame, err)
+				}
+				if tc.workers > 0 {
+					time.Sleep(2 * time.Millisecond)
+				}
+				st := g.Stats()
+				if frame > 2 && st.DecodesThisFrame == 0 && st.PendingRequests == 0 {
+					settled = true
+					break
+				}
+			}
+			if !settled {
+				t.Fatalf("4K view never settled once budget filled: stats=%+v fetches=%d", g.Stats(), fetches.Load())
+			}
+
+			fetchesAtSettle := fetches.Load()
+			for frame := range 20 {
+				if err := g.Update(cam, 3840, 2160); err != nil {
+					t.Fatalf("steady Update %d: %v", frame, err)
+				}
+				if tc.workers > 0 {
+					time.Sleep(time.Millisecond)
+				}
+				if st := g.Stats(); st.DecodesThisFrame != 0 || st.PendingRequests != 0 {
+					t.Fatalf("steady frame %d still decoding/pending: %+v", frame, st)
+				}
+			}
+			if got := fetches.Load(); got != fetchesAtSettle {
+				t.Fatalf("refetched %d tiles across 20 steady frames after budget was full (before=%d, after=%d)", got-fetchesAtSettle, fetchesAtSettle, got)
+			}
+
+			// Moving the camera to another altitude/view frees departed tiles and loads new ones.
+			highCam := lookDownCamera(nt3dmath.Vec3d{X: 2_500_000, Z: 4_000_000}, 100_000, 12_000_000)
+			var movedDecodes int
+			for range 10 {
+				if err := g.Update(highCam, 1280, 720); err != nil {
+					t.Fatalf("moved Update: %v", err)
+				}
+				if tc.workers > 0 {
+					time.Sleep(2 * time.Millisecond)
+				}
+				movedDecodes += g.Stats().DecodesThisFrame
+			}
+			if movedDecodes == 0 {
+				t.Fatal("expected new view to evict departed tiles and decode new ones")
+			}
+		})
 	}
 }

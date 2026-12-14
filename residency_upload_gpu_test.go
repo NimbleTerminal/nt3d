@@ -662,3 +662,101 @@ func TestGPUUploadTextureAndSharedGeometryStayResidentWithoutSceneNode(t *testin
 		}
 	}
 }
+
+// Retiring a texture on a Scene (via SetNodeTexture or Remove) or dropping it
+// from a manual Frame releases its per-view bind groups, per-view cache entry,
+// and shared GPU texture/sampler across primary and every view created by
+// NewView, not just the first view to encode after retirement.
+func TestGPUNewViewEvictsRetiredTexturesAcrossAllViews(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	primary, err := NewGPUSession(dev)
+	check(t, err)
+	defer primary.Close()
+
+	view1, err := primary.NewView()
+	check(t, err)
+	defer view1.Close()
+
+	view2, err := view1.NewView()
+	check(t, err)
+	defer view2.Close()
+
+	views := []*GPUSession{primary, view1, view2}
+
+	const w, h = 64, 64
+	const format = gputypes.TextureFormatRGBA8Unorm
+	_, targetView := createHostTarget(t, dev, w, h, format)
+	target := GPUTarget{Color: targetView, Format: format, Width: w, Height: h}
+	cam := DefaultCamera()
+
+	mesh1, tex1, _ := makeDistinctTexturedCuboid(t, 801)
+	_, tex2, _ := makeDistinctTexturedCuboid(t, 802)
+
+	s := NewScene()
+	id, err := s.SetGeometry("box", mesh1)
+	check(t, err)
+
+	renderAll := func(f Frame) {
+		t.Helper()
+		for i, v := range views {
+			if err := v.Render(f, target); err != nil {
+				t.Fatalf("view %d Render: %v", i, err)
+			}
+		}
+	}
+
+	assertRetiredEverywhere := func(label string, retired *Texture) {
+		t.Helper()
+		for i, v := range views {
+			for key := range v.g.textures {
+				if key.src == retired {
+					t.Fatalf("%s: retired texture leaked in view %d g.textures", label, i)
+				}
+			}
+		}
+		primary.g.shared.mu.Lock()
+		defer primary.g.shared.mu.Unlock()
+		for key := range primary.g.shared.textures {
+			if key.src == retired {
+				t.Fatalf("%s: retired texture leaked in shared.textures", label)
+			}
+		}
+		for dk := range primary.g.shared.texData {
+			if dk.src == retired {
+				t.Fatalf("%s: retired texture data leaked in shared.texData", label)
+			}
+		}
+	}
+
+	// 1. All three views draw tex1.
+	f1, err := s.StillFrame(cam, w, h)
+	check(t, err)
+	renderAll(f1)
+
+	// 2. Replace tex1 with tex2 on the Scene; all three views render f2.
+	check(t, s.SetNodeTexture(id, tex2))
+	f2, err := s.StillFrame(cam, w, h)
+	check(t, err)
+	renderAll(f2)
+	assertRetiredEverywhere("after SetNodeTexture", tex1)
+
+	// 3. Remove the node completely; all three views render empty f3.
+	check(t, s.Remove(id))
+	f3, err := s.StillFrameInto(nil, cam, w, h, FrameOptions{SkipHidden: true})
+	check(t, err)
+	renderAll(f3)
+	assertRetiredEverywhere("after Scene.Remove", tex2)
+
+	// 4. Manual frames (no Scene / sceneLive == nil) across all three views.
+	manualMesh, texManual, _ := makeDistinctTexturedCuboid(t, 803)
+	fManual := Frame{
+		Width: w, Height: h, Matrix: cam.Valid().Matrix(1), Perspective: true,
+		Draws: []Draw{{Geometry: manualMesh, World: nt3dmath.Identity()}},
+	}
+	renderAll(fManual)
+	fManualEmpty := Frame{
+		Width: w, Height: h, Matrix: cam.Valid().Matrix(1), Perspective: true,
+	}
+	renderAll(fManualEmpty)
+	assertRetiredEverywhere("after manual frame eviction", texManual)
+}

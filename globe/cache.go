@@ -89,11 +89,13 @@ type tileCache struct {
 	totalByte int64
 	peakByte  int64
 
-	resident     map[tileKey]*tileEntry
-	knownPresent map[tileKey]struct{}
-	missing      map[tileKey]struct{}
-	failed       map[tileKey]int // transient failure count (capped at 3)
-	rawReady     map[tileKey][]byte
+	resident       map[tileKey]*tileEntry
+	knownPresent   map[tileKey]struct{}
+	missing        map[tileKey]struct{}
+	failed         map[tileKey]int // transient failure count (capped at 3)
+	rawReady       map[tileKey][]byte
+	budgetBytes    map[tileKey]int64 // measured GPU byte cost of tiles rejected by full budget
+	layerTileBytes [2]int64          // smallest observed GPU byte cost per Layer (0 until first decode)
 
 	// Optional background fetch workers (when Workers > 0).
 	workers  int
@@ -131,6 +133,7 @@ func newTileCache(src Source, maxZoom, maxDecodes int, maxBytes int64, workers i
 		missing:            make(map[tileKey]struct{}),
 		failed:             make(map[tileKey]int),
 		rawReady:           make(map[tileKey][]byte),
+		budgetBytes:        make(map[tileKey]int64),
 	}
 	if src != nil && workers > 0 {
 		c.workers = workers
@@ -178,6 +181,7 @@ func (c *tileCache) close(session *nt3d.GPUSession) {
 	}
 	clear(c.resident)
 	clear(c.rawReady)
+	clear(c.budgetBytes)
 	c.totalByte = 0
 }
 
@@ -293,6 +297,21 @@ func (c *tileCache) step(leaves []quadLeaf, session *nt3d.GPUSession) (decodes, 
 	c.markUsed(leaves)
 	c.evict(session)
 
+	availBytes := max(0, c.maxTileBytes-c.activeBytes())
+	queuedAvail := availBytes
+	if c.workers > 0 {
+		for k := range c.inFlight {
+			if _, wanted := wantDist[k]; wanted {
+				queuedAvail -= c.tileCostEstimate(k)
+			}
+		}
+		for k := range c.rawReady {
+			if _, wanted := wantDist[k]; wanted {
+				queuedAvail -= c.tileCostEstimate(k)
+			}
+		}
+	}
+
 	maxProbes := max(64, c.maxDecodesPerFrame*32)
 	probes := 0
 
@@ -301,10 +320,18 @@ func (c *tileCache) step(leaves []quadLeaf, session *nt3d.GPUSession) (decodes, 
 		if c.workers > 0 {
 			raw, ready := c.rawReady[key]
 			if !ready {
-				c.enqueueAsync(key)
+				if !c.fitsBudget(key, availBytes) || !c.fitsBudget(key, queuedAvail) {
+					continue
+				}
+				if c.enqueueAsync(key) {
+					queuedAvail -= c.tileCostEstimate(key)
+				}
 				if c.edgeFeather > 0 && key.Layer == SurfaceLayer && key.Coord.Z > 0 {
 					c.enqueueUnknownNeighborsAsync(key.Coord)
 				}
+				continue
+			}
+			if !c.fitsBudget(key, availBytes) {
 				continue
 			}
 			if key.Layer == SurfaceLayer && key.Coord.Z > 0 {
@@ -318,13 +345,19 @@ func (c *tileCache) step(leaves []quadLeaf, session *nt3d.GPUSession) (decodes, 
 			if decodes >= c.maxDecodesPerFrame {
 				continue
 			}
-			delete(c.rawReady, key)
 			var mask uint8
 			if c.edgeFeather > 0 && key.Layer == SurfaceLayer && key.Coord.Z > 0 {
 				mask = c.knownNeighborMissingMask(key.Coord)
 			}
-			if c.decodeAndStore(key, raw, mask, session) {
+			stored, budgetBlocked := c.decodeAndStore(key, raw, mask, session)
+			if budgetBlocked {
+				availBytes = max(0, c.maxTileBytes-c.activeBytes())
+				continue
+			}
+			delete(c.rawReady, key)
+			if stored {
 				decodes++
+				availBytes = max(0, c.maxTileBytes-c.activeBytes())
 			}
 			continue
 		}
@@ -332,6 +365,9 @@ func (c *tileCache) step(leaves []quadLeaf, session *nt3d.GPUSession) (decodes, 
 		// Synchronous mode (Workers == 0): fetch and decode up to maxDecodesPerFrame.
 		if decodes >= c.maxDecodesPerFrame || probes >= maxProbes {
 			break
+		}
+		if !c.fitsBudget(key, availBytes) {
+			continue
 		}
 		if key.Layer == SurfaceLayer && key.Coord.Z > 0 && !c.ancestorsSettled(key) {
 			continue
@@ -361,8 +397,15 @@ func (c *tileCache) step(leaves []quadLeaf, session *nt3d.GPUSession) (decodes, 
 		if c.edgeFeather > 0 && key.Layer == SurfaceLayer && key.Coord.Z > 0 {
 			mask = c.probeNeighborMissingMaskSync(key.Coord, wantDist)
 		}
-		if c.decodeAndStore(key, raw, mask, session) {
+		stored, budgetBlocked := c.decodeAndStore(key, raw, mask, session)
+		if budgetBlocked {
+			c.rawReady[key] = raw
+			availBytes = max(0, c.maxTileBytes-c.activeBytes())
+			continue
+		}
+		if stored {
 			decodes++
+			availBytes = max(0, c.maxTileBytes-c.activeBytes())
 		}
 	}
 
@@ -373,11 +416,14 @@ func (c *tileCache) step(leaves []quadLeaf, session *nt3d.GPUSession) (decodes, 
 		}
 	}
 
-	// Re-mark active working set (now including newly decoded tiles) and enforce budget.
+	// Re-mark active working set (now including newly decoded tiles, dropping
+	// any ancestors superseded this frame) and enforce budget.
+	c.epoch++
 	c.markUsed(leaves)
 	c.evict(session)
+	availBytes = max(0, c.maxTileBytes-c.activeBytes())
 
-	// Recompute remaining pending wanted tiles.
+	// Recompute remaining pending wanted tiles that can fit within the budget.
 	for _, req := range reqs {
 		k := req.key
 		if _, ok := c.resident[k]; ok {
@@ -386,28 +432,36 @@ func (c *tileCache) step(leaves []quadLeaf, session *nt3d.GPUSession) (decodes, 
 		if _, miss := c.missing[k]; miss {
 			continue
 		}
+		if !c.fitsBudget(k, availBytes) {
+			continue
+		}
 		pending++
+	}
+	if len(c.inFlight) > pending {
+		pending = len(c.inFlight)
 	}
 	return decodes, pending
 }
 
-func (c *tileCache) enqueueAsync(key tileKey) {
+func (c *tileCache) enqueueAsync(key tileKey) bool {
 	if _, ok := c.resident[key]; ok {
-		return
+		return false
 	}
 	if _, miss := c.missing[key]; miss {
-		return
+		return false
 	}
 	if _, ready := c.rawReady[key]; ready {
-		return
+		return false
 	}
 	if _, busy := c.inFlight[key]; busy {
-		return
+		return false
 	}
 	select {
 	case c.reqCh <- key:
 		c.inFlight[key] = struct{}{}
+		return true
 	default:
+		return false
 	}
 }
 
@@ -520,42 +574,107 @@ func (c *tileCache) probeNeighborMissingMaskSync(coord Coord, wantDist map[tileK
 	return mask
 }
 
-func (c *tileCache) decodeAndStore(key tileKey, raw []byte, missingNeighbors uint8, session *nt3d.GPUSession) bool {
+func (c *tileCache) recordLayerTileBytes(layer Layer, bytes int64) {
+	if bytes <= 0 {
+		return
+	}
+	idx := 0
+	if layer == LightsLayer {
+		idx = 1
+	}
+	if cur := c.layerTileBytes[idx]; cur == 0 || bytes < cur {
+		c.layerTileBytes[idx] = bytes
+	}
+}
+
+func (c *tileCache) tileCostEstimate(key tileKey) int64 {
+	if need, ok := c.budgetBytes[key]; ok && need > 0 {
+		return need
+	}
+	idx := 0
+	if key.Layer == LightsLayer {
+		idx = 1
+	}
+	if c.layerTileBytes[idx] > 0 {
+		return c.layerTileBytes[idx]
+	}
+	return 0
+}
+
+func (c *tileCache) fitsBudget(key tileKey, availBytes int64) bool {
+	if availBytes <= 0 {
+		return false
+	}
+	if need, ok := c.budgetBytes[key]; ok && availBytes < need {
+		return false
+	}
+	idx := 0
+	if key.Layer == LightsLayer {
+		idx = 1
+	}
+	if minLayer := c.layerTileBytes[idx]; minLayer > 0 && availBytes < minLayer {
+		return false
+	}
+	return true
+}
+
+func (c *tileCache) activeBytes() int64 {
+	var sum int64
+	for _, e := range c.resident {
+		if e.usedEpoch >= c.epoch {
+			sum += e.gpuBytes
+		}
+	}
+	return sum
+}
+
+func (c *tileCache) decodeAndStore(key tileKey, raw []byte, missingNeighbors uint8, session *nt3d.GPUSession) (stored, budgetBlocked bool) {
 	img, err := decodeTileImage(raw)
 	if err != nil {
 		// Corrupted tile payload will never decode on retry.
 		c.missing[key] = struct{}{}
-		return false
+		return false, false
 	}
 	if key.Layer == SurfaceLayer {
 		img = c.compositeSurfaceTile(key.Coord, img, missingNeighbors)
 	}
 	b := img.Bounds()
 	estBytes := estimateTextureGPUBytes(b.Dx(), b.Dy())
+	c.recordLayerTileBytes(key.Layer, estBytes)
 	if estBytes > c.maxTileBytes {
 		c.missing[key] = struct{}{}
-		return false
+		return false, false
 	}
 
 	// Ensure space under maxTileBytes by evicting unused tiles before inserting.
 	for c.totalByte+estBytes > c.maxTileBytes {
 		if !c.evictOneUnused(session) {
 			// Active working set fills the entire budget; skip finer additions.
-			return false
+			c.budgetBytes[key] = estBytes
+			return false, true
 		}
 	}
 
 	tex, err := nt3d.NewTextureWithOptions(img, nt3d.TextureOptions{GPUMipmaps: true})
 	if err != nil {
 		c.missing[key] = struct{}{}
-		return false
+		return false, false
 	}
 	if session != nil {
 		if uploaded, upErr := session.UploadTexture(tex); upErr == nil && uploaded > 0 {
 			estBytes = uploaded
+			c.recordLayerTileBytes(key.Layer, estBytes)
+			for c.totalByte+estBytes > c.maxTileBytes {
+				if !c.evictOneUnused(session) {
+					session.ReleaseTexture(tex)
+					c.budgetBytes[key] = estBytes
+					return false, true
+				}
+			}
 		}
 	}
 
+	delete(c.budgetBytes, key)
 	var keepCPU *image.NRGBA
 	if key.Layer == SurfaceLayer {
 		keepCPU = img
@@ -571,7 +690,7 @@ func (c *tileCache) decodeAndStore(key tileKey, raw []byte, missingNeighbors uin
 	if c.totalByte > c.peakByte {
 		c.peakByte = c.totalByte
 	}
-	return true
+	return true, false
 }
 
 func imageIsFullyOpaque(img *image.NRGBA) bool {
