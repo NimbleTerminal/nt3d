@@ -117,7 +117,10 @@ packages and files and explains what holds the three renderers together.
 - A module added to the repository is added to `go.work.example`, and to the
   `test`, `test-race` and `vet` tasks.
 - Name a file for what it holds, and put a declaration where its name says it
-  is. Per-node scene methods are `SetNodeX` and `NodeX`.
+  is. A file for WebAssembly builds whose build constraint is more than
+  `GOOS=js` ends in `_webasm.go`: Go reads `_js.go` and `_wasm.go` as
+  constraints of their own, which would drop it from TinyGo's `wasip1` and
+  native builds. Per-node scene methods are `SetNodeX` and `NodeX`.
 - Scene methods address a node by `NodeID`. One that reaches a whole subtree
   is `ApplyX(root, …)`. Only `Find` and the create-or-replace shortcuts
   (`SetGeometry`, `SetShared`, `SetLabel`) take a name; a test holds this.
