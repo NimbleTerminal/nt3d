@@ -15,6 +15,8 @@ cd nt3d
 task ci
 ```
 
+The TinyGo builds, and the TinyGo half of `task ci` and `task bench`, need a TinyGo release of 0.45.0 or newer (`TINYGO_MIN` in `Taskfile.yml`). Without `tinygo` they are skipped; an older release or a development build fails them, as does `task tinygo-version`.
+
 To change ntpicture alongside nt3d, clone it beside nt3d and run `task workspace`, which copies `go.work.example` to `go.work` (git ignores it) so the build uses your checkout instead of the published module.
 
 The library (`nimbleterminal.dev/nt3d`) is one module, `host/` (`nimbleterminal.dev/nt3d/host`) is a standalone window/browser/iOS host module that does not import the engine, and `examples/demos` and the GPU host examples (`examples/canvas`, `examples/globe`, `examples/splats`, `examples/gpuboxes`, `examples/shaders`, `examples/video`, `examples/gogpu`) are separate modules so browser and windowing dependencies never become requirements of the library.

@@ -22,6 +22,18 @@ vars:
   # (js) and wasmtime (wasip1), and TinyGo's under the same two.
   BENCH_TOOLCHAINS: gc gc-js gc-wasip1 tinygo-js tinygo-wasip1
   BENCHSTAT: go run golang.org/x/perf/cmd/benchstat@v0.0.0-20261009192801-be2c69fb417e
+  # The oldest TinyGo nt3d builds with. TINYGO_CHECK fails unless tinygo is a
+  # release (not a development build) of that version or newer.
+  TINYGO_MIN: 0.45.0
+  TINYGO_CHECK: |
+    tinygo_version=$(tinygo version 2>/dev/null | awk '{print $3}')
+    case "$tinygo_version" in
+      ''|*[!0-9.]*|.*|*.) echo "nt3d needs a TinyGo release of {{.TINYGO_MIN}} or newer; tinygo version says: $(tinygo version 2>&1)"; exit 1 ;;
+    esac
+    if [ "$(printf '%s\n%s\n' '{{.TINYGO_MIN}}' "$tinygo_version" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" != '{{.TINYGO_MIN}}' ]; then
+      echo "nt3d needs TinyGo {{.TINYGO_MIN}} or newer, not $tinygo_version"
+      exit 1
+    fi
 
 tasks:
   default:
@@ -105,6 +117,11 @@ tasks:
             echo "bench: skipping $tc: no $need"
             continue
           fi
+          case $tc in
+            tinygo-*)
+              {{.TINYGO_CHECK | indent 14 | trim}}
+              ;;
+          esac
           : > "$out/$tc.txt"
           : > "$out/$tc.log"
           for spec in {{.PKGS}}; do
@@ -288,12 +305,21 @@ tasks:
       - task: build-wasm
       - task: web-assets
       - cp -R web/. dist/web/
+  tinygo-version:
+    desc: Fail unless tinygo is a TinyGo release of TINYGO_MIN (0.45.0) or newer, as every TinyGo task requires
+    silent: true
+    cmds:
+      - |
+        {{.TINYGO_CHECK | indent 8 | trim}}
+
   build-wasm-tinygo:
     desc: Build every browser gallery demo for WebAssembly with TinyGo and its Boehm collector into dist/web-tiny (needs tinygo)
+    deps: [tinygo-version]
     cmds:
       - for: {var: GALLERY_DEMOS}
         cmd: mkdir -p dist/web-tiny/{{.ITEM}} && cd examples/demos && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/web-tiny/{{.ITEM}}/app.wasm ./cmd/{{.ITEM}}
   web-assets-tinygo:
+    deps: [tinygo-version]
     cmds:
       - for: {var: GALLERY_DEMOS}
         cmd: go -C examples/demos tool booba-assets --toolchain tinygo ../../dist/web-tiny/{{.ITEM}}/
@@ -438,6 +464,7 @@ tasks:
     cmds:
       - |
         if command -v tinygo >/dev/null 2>&1; then
+          {{.TINYGO_CHECK | indent 10 | trim}}
           mkdir -p bin/tinygo-ci
           trap 'rm -rf bin/tinygo-ci' EXIT
           (cd examples/canvas && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/canvas.wasm .)
@@ -610,6 +637,7 @@ tasks:
 
   build-globe-tinygo:
     desc: Build examples/globe for the browser with TinyGo and its Boehm collector into dist/globe-tiny (needs tinygo)
+    deps: [tinygo-version]
     cmds:
       - mkdir -p dist/globe-tiny
       - cd examples/globe && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/globe-tiny/app.wasm .
@@ -659,6 +687,7 @@ tasks:
 
   build-shaders-tinygo:
     desc: Build examples/shaders for the browser with TinyGo and its Boehm collector into dist/shaders-tiny (needs tinygo)
+    deps: [tinygo-version]
     cmds:
       - mkdir -p dist/shaders-tiny
       - cd examples/shaders && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/shaders-tiny/app.wasm .
@@ -690,6 +719,7 @@ tasks:
 
   build-video-tinygo:
     desc: Build examples/video for the browser with TinyGo and its Boehm collector into dist/video-tiny (needs tinygo)
+    deps: [tinygo-version]
     cmds:
       - mkdir -p dist/video-tiny
       - cd examples/video && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/video-tiny/app.wasm .
@@ -698,6 +728,7 @@ tasks:
 
   build-splats-tinygo:
     desc: Build examples/splats for the browser with TinyGo and its Boehm collector into dist/splats-tiny (needs tinygo)
+    deps: [tinygo-version]
     cmds:
       - mkdir -p dist/splats-tiny
       - cd examples/splats && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/splats-tiny/app.wasm .
@@ -718,6 +749,7 @@ tasks:
 
   build-gpuboxes-tinygo:
     desc: Build examples/gpuboxes for the browser with TinyGo and its Boehm collector into dist/gpuboxes-tiny (needs tinygo)
+    deps: [tinygo-version]
     cmds:
       - mkdir -p dist/gpuboxes-tiny
       - cd examples/gpuboxes && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/gpuboxes-tiny/app.wasm .
@@ -726,6 +758,7 @@ tasks:
 
   build-canvas-tinygo:
     desc: Build examples/canvas for the browser with TinyGo and its Boehm collector into dist/canvas-tiny (needs tinygo)
+    deps: [tinygo-version]
     cmds:
       - mkdir -p dist/canvas-tiny
       - cd examples/canvas && tinygo build -target wasm -no-debug -gc=boehm -o ../../dist/canvas-tiny/app.wasm .

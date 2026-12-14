@@ -64,7 +64,8 @@ packages and files and explains what holds the three renderers together.
   tests across native and `js/wasm`), native builds, the WebAssembly gallery
   and host builds, `check-ios` (when Xcode's iOS SDK is installed), and
   `check-tinygo` (`-target wasm -no-debug -gc=boehm`, when `tinygo` is
-  installed).
+  installed). TinyGo must be a release of 0.45.0 or newer (`TINYGO_MIN`);
+  every TinyGo task and test fails on an older one or a development build.
 - `task test-gpu` runs the GPU tests across `.`, `./clod`, `./globe`,
   `examples/demos`, and `examples/gpuboxes`. They need a real adapter, carry
   the `webgpu` build tag, and must be named `TestGPU…` to be run. CI does not

@@ -68,6 +68,7 @@ func TestBrowserTinyGoDrawsAFrameThatIsNotBlank(t *testing.T) {
 	if err != nil {
 		t.Skip("tinygo not installed")
 	}
+	requireTinyGoRelease(t, tinygoBin)
 	tinyRoot, err := exec.Command(tinygoBin, "env", "TINYGOROOT").Output()
 	if err != nil {
 		t.Fatal(err)
