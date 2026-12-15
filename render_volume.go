@@ -4,6 +4,7 @@ package nt3d
 
 import (
 	_ "embed"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"strconv"
@@ -60,9 +61,13 @@ func volumeVariant(v *Volume, bricked bool) int {
 // which volumeCaster.uniform writes; a layout test compares them.
 const volumeUniformSize = 3*64 + 11*16 + volumeCasterClips*16 + MaxVolumeSections*64 + MaxVolumeOutlineEdges*48 + 2*volumeLUTSize*16 + MaxVolumeLabels*16 + MaxVolumeLabels/2*16 + volumeLUTSize/4*16
 
+// volumeFactorOffset is where the uniform holds brick.z, the factor of a
+// bricked volume's coarse copy: after the three matrices and six vectors.
+const volumeFactorOffset = 3*64 + 6*16 + 8
+
 // volumeShaderSections are the parts of the volume shader that only some
 // kinds of texture use.
-var volumeShaderSections = []string{"FILTERED", "UNORM", "UINT", "FLOAT", "LOADED", "BRICKED"}
+var volumeShaderSections = []string{"FILTERED", "UNORM", "UINT", "FLOAT", "LOADED", "BRICKED", "COARSE_UNORM", "COARSE_UINT", "COARSE_FLOAT"}
 
 // volumeShaderSource is the volume shader for one kind of texture: the
 // file with the other kind's section cut out and its constants filled in.
@@ -72,6 +77,7 @@ func volumeShaderSource(variant int) string {
 		"FILTERED": kind == volumeFiltered && !bricked, "UNORM": kind == volumeFiltered && bricked,
 		"UINT": kind == volumeLoaded, "FLOAT": kind == volumeLoadedFloat,
 		"LOADED": kind != volumeFiltered && !bricked, "BRICKED": bricked,
+		"COARSE_UNORM": kind == volumeFiltered && bricked, "COARSE_UINT": kind == volumeLoaded && bricked, "COARSE_FLOAT": kind == volumeLoadedFloat && bricked,
 	}
 	src := volumeShaderFile
 	for _, section := range volumeShaderSections {
@@ -115,7 +121,7 @@ func (c *volumeCaster) uniform(dst []byte) []byte {
 	dst = appendFloats(dst, c.forward.X, c.forward.Y, c.forward.Z, flag(c.vol.format == VolumeInt16))
 	dst = appendFloats(dst, float32(c.vol.size[0]), float32(c.vol.size[1]), float32(c.vol.size[2]), c.step)
 	dst = appendFloats(dst, c.lo, c.scale, c.stepLengths, float32(c.sectionCount))
-	dst = appendFloats(dst, float32(c.vol.brick), flag(c.linear), 0, 0)
+	dst = appendFloats(dst, float32(c.vol.brick), flag(c.linear), 0, 0) // And the coarse copy's factor: see volumeFactorOffset.
 	dst = appendFloats(dst, c.frame[0], c.frame[1], float32(c.edgeCount), 0)
 	dst = appendFloats(dst, c.light.X, c.light.Y, c.light.Z, flag(c.lit))
 	dst = appendFloats(dst, c.ambient, c.diffuse, c.specular, c.shininess)
@@ -236,6 +242,7 @@ func (sv *sharedVolume) samples() *wgpu.TextureView {
 type volumePlan struct {
 	bricked bool
 	grid    [3]int
+	factor  int // Of the coarse copy, or 0 for none.
 }
 
 // planVolume decides how a device holds a volume. It is held whole where it
@@ -249,7 +256,15 @@ func planVolume(dev *wgpu.Device, v *Volume, budget VolumeBudget) volumePlan {
 	if v.source == nil && uint32(max(v.size[0], v.size[1], v.size[2])) <= limit && v.ByteSize() <= budget.Bytes {
 		return volumePlan{}
 	}
-	return volumePlan{bricked: true, grid: brickSlots(v, budget.Bytes, limit)}
+	// The coarse copy comes out of the budget first, and the atlas has the
+	// rest.
+	factor := coarseFactor(v, budget.Bytes, limit)
+	left := budget.Bytes - int64(12*v.brickCount()) // The page table and the bricks' ranges.
+	if factor > 0 {
+		d := coarseDims(v, factor)
+		left -= int64(d[0]) * int64(d[1]) * int64(d[2]) * int64(v.format.Bytes())
+	}
+	return volumePlan{bricked: true, grid: brickSlots(v, left, limit), factor: factor}
 }
 
 func (s *gpuVolumeShared) release() {
@@ -309,7 +324,8 @@ type gpuVolumeDraw struct {
 	uniform        *wgpu.Buffer
 	bind           *wgpu.BindGroup
 	samples, depth *wgpu.TextureView // What bind holds.
-	pages          *wgpu.TextureView // A bricked volume's page table.
+	pages          *wgpu.TextureView // A bricked volume's page table,
+	coarse, ranges *wgpu.TextureView // its coarse copy and its bricks' ranges.
 	labels         *wgpu.TextureView // The draw's labels, or the single zero.
 }
 
@@ -448,7 +464,7 @@ func (g *gpuRenderer) holdVolume(dev *wgpu.Device, v *Volume) (*gpuVolume, int64
 		var err error
 		if plan.bricked {
 			var b *gpuBricks
-			if b, err = newBricks(dev, v, plan.grid); err != nil {
+			if b, err = newBricks(dev, v, plan.grid, plan.factor); err != nil {
 				return nil, 0, err
 			}
 			b.stats.BudgetBytes = budget.Bytes
@@ -837,8 +853,16 @@ func (g *gpuRenderer) prepareVolumes(dev *wgpu.Device, f Frame) error {
 		}
 		draw.labels = labels
 		draw.index, draw.variant, draw.samples, draw.pages = i, volumeVariant(caster.vol, h.shared.bricks != nil), h.shared.samples(), nil
-		if h.shared.bricks != nil {
-			draw.pages = h.shared.bricks.pagesView
+		draw.coarse, draw.ranges = nil, nil
+		if b := h.shared.bricks; b != nil {
+			draw.pages, draw.coarse, draw.ranges = b.pagesView, b.proxyView, b.rangesView
+			// The uniform was written before the bricks were made: its
+			// coarse factor is the atlas's.
+			binary.LittleEndian.PutUint32(vs.scratch[volumeFactorOffset:], math.Float32bits(float32(b.factor)))
+			if err = dev.Queue().WriteBuffer(draw.uniform, volumeFactorOffset, vs.scratch[volumeFactorOffset:volumeFactorOffset+4]); err != nil {
+				failed = err
+				continue
+			}
 		}
 		vs.count++
 	}
@@ -881,7 +905,9 @@ func (s *gpuVolumeShared) ensureVariant(dev *wgpu.Device, variant int) (err erro
 				gputypes.BindGroupLayoutEntry{Binding: 2, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: kind, ViewDimension: gputypes.TextureViewDimension3D}})
 			if variant >= volumeBricked {
 				entries = append(entries,
-					gputypes.BindGroupLayoutEntry{Binding: 3, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: gputypes.TextureSampleTypeUint, ViewDimension: gputypes.TextureViewDimension3D}})
+					gputypes.BindGroupLayoutEntry{Binding: 3, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: gputypes.TextureSampleTypeUint, ViewDimension: gputypes.TextureViewDimension3D}},
+					gputypes.BindGroupLayoutEntry{Binding: 5, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: kind, ViewDimension: gputypes.TextureViewDimension3D}},
+					gputypes.BindGroupLayoutEntry{Binding: 6, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: gputypes.TextureSampleTypeUnfilterableFloat, ViewDimension: gputypes.TextureViewDimension3D}})
 			}
 		}
 		entries = append(entries,
@@ -955,7 +981,8 @@ func (g *gpuRenderer) bindVolumes(dev *wgpu.Device) error {
 		if d.variant == volumeFiltered {
 			entries = append(entries, wgpu.BindGroupEntry{Binding: 3, Sampler: s.sampler})
 		} else if d.pages != nil {
-			entries = append(entries, wgpu.BindGroupEntry{Binding: 3, TextureView: d.pages})
+			entries = append(entries, wgpu.BindGroupEntry{Binding: 3, TextureView: d.pages},
+				wgpu.BindGroupEntry{Binding: 5, TextureView: d.coarse}, wgpu.BindGroupEntry{Binding: 6, TextureView: d.ranges})
 		}
 		entries = append(entries, wgpu.BindGroupEntry{Binding: 4, TextureView: d.labels})
 		bind, err := dev.CreateBindGroup(&wgpu.BindGroupDescriptor{Label: "nt3d volume", Layout: s.groups[d.variant], Entries: entries})

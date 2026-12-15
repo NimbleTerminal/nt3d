@@ -83,6 +83,7 @@ type volumeCaster struct {
 	// renderer that holds only some of its bricks draws it, for comparison.
 	bricked bool
 	absent  []bool
+	coarse  *coarseView // What that renderer draws the bricks it does not hold from.
 }
 
 // newVolumeCaster prepares a frame's volume draw for casting at a target of
@@ -101,7 +102,9 @@ func newVolumeCasterAt(f *Frame, d *Draw, width, height, pixels int) (c volumeCa
 	}
 	style := &d.Geometry.VolumeStyle
 	c.vol = v
-	c.absent = volumeAbsentBricks(v)
+	if c.absent = volumeAbsentBricks(v); c.absent != nil {
+		c.coarse = volumeCoarseView(v)
+	}
 	c.bricked = v.source != nil || c.absent != nil
 	if c.inverse, ok = f.Matrix.Inverse(); !ok {
 		return c, false
@@ -552,7 +555,7 @@ walk:
 		if c.bricked {
 			// A brick that is not held adds nothing to the ray.
 			var ok bool
-			if s, ok = c.vol.brickSample(m, c.absent, p.X, p.Y, p.Z); !ok {
+			if s, ok = c.vol.brickSampleCoarse(m, c.absent, c.coarse, p.X, p.Y, p.Z); !ok {
 				continue
 			}
 		} else {
@@ -581,10 +584,10 @@ walk:
 				}
 				below, above := s, s
 				if c.bricked {
-					if x, ok := c.vol.brickSample(m, c.absent, p.X+axis.X*(lo-at), p.Y+axis.Y*(lo-at), p.Z+axis.Z*(lo-at)); ok {
+					if x, ok := c.vol.brickSampleCoarse(m, c.absent, c.coarse, p.X+axis.X*(lo-at), p.Y+axis.Y*(lo-at), p.Z+axis.Z*(lo-at)); ok {
 						below = x
 					}
-					if x, ok := c.vol.brickSample(m, c.absent, p.X+axis.X*(hi-at), p.Y+axis.Y*(hi-at), p.Z+axis.Z*(hi-at)); ok {
+					if x, ok := c.vol.brickSampleCoarse(m, c.absent, c.coarse, p.X+axis.X*(hi-at), p.Y+axis.Y*(hi-at), p.Z+axis.Z*(hi-at)); ok {
 						above = x
 					}
 				} else {
@@ -651,7 +654,7 @@ func layOver(out [4]float32, through float32, rgba [4]float32) ([4]float32, floa
 // a sample there to read.
 func (c *volumeCaster) sample(m *brickMemo, p nt3dmath.Vec3) (float32, bool) {
 	if c.bricked {
-		return c.vol.brickSample(m, c.absent, p.X, p.Y, p.Z)
+		return c.vol.brickSampleCoarse(m, c.absent, c.coarse, p.X, p.Y, p.Z)
 	}
 	return c.vol.sample(p.X, p.Y, p.Z), true
 }

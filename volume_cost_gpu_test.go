@@ -156,7 +156,36 @@ func TestGPUVolumeCostBySize(t *testing.T) {
 	t.Logf("1024x1024x512 uint8 from a source, %.0f MB of samples under a budget of 256 MB: first frame %.0f ms reading and uploading %d of %d bricks (%d wanted, %d missing, %.0f MB of textures); then mean %.1f ms, best %.1f ms a frame while orbiting, %d more uploads and %d evictions",
 		float64(v.ByteSize())/(1<<20), float64(first.Microseconds())/1000, res.Held, res.Bricks, res.Wanted, res.Missing, float64(res.Bytes)/(1<<20),
 		float64(total.Microseconds())/1000/8, float64(best.Microseconds())/1000, after.Uploads-res.Uploads, after.Evictions-res.Evictions)
-	if res.Bytes > 256<<20+1<<20 {
+	if res.Bytes > 256<<20 {
 		t.Errorf("the bricks take %d bytes, over the budget", res.Bytes)
+	}
+	// And under a quarter of that, where what the view shows does not fit:
+	// the nearest bricks in full and the rest from the coarse copy.
+	tight, err := NewGPUSession(dev)
+	check(t, err)
+	defer tight.Close()
+	tight.SetVolumeBudget(VolumeBudget{Bytes: 64 << 20})
+	start = time.Now()
+	_, err = tight.RenderToImage(f)
+	check(t, err)
+	first = time.Since(start)
+	res, _ = tight.VolumeResidency(v)
+	best, total = time.Hour, 0
+	for range 8 {
+		camera = camera.Orbit(4, 1)
+		f, err := s.Frame(camera, w, h)
+		check(t, err)
+		start := time.Now()
+		_, err = tight.RenderToImage(f)
+		check(t, err)
+		d := time.Since(start)
+		best, total = min(best, d), total+d
+	}
+	after, _ = tight.VolumeResidency(v)
+	t.Logf("the same under a budget of 64 MB: first frame %.0f ms, %d bricks in full and %d coarse of %d wanted (%.0f MB of textures); then mean %.1f ms, best %.1f ms a frame while orbiting, %d more uploads and %d evictions",
+		float64(first.Microseconds())/1000, res.Resident, res.Coarse, res.Wanted, float64(res.Bytes)/(1<<20),
+		float64(total.Microseconds())/1000/8, float64(best.Microseconds())/1000, after.Uploads-res.Uploads, after.Evictions-res.Evictions)
+	if !res.Covered() || res.Complete() || res.Bytes > 64<<20 {
+		t.Errorf("under 64 MB: residency %+v; want the view covered, not complete, within budget", res)
 	}
 }

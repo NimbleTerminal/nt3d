@@ -26,19 +26,28 @@ func brickedDevice(t *testing.T, limit uint32) *wgpu.Device {
 	return dev
 }
 
-// softwareWithout draws a frame in software leaving out the bricks a
-// session does not hold of a volume: the picture the session should draw.
+// softwareWithout draws a frame in software as a session that holds only
+// some of a volume's bricks draws it: the bricks it lacks from its coarse
+// copy of them, or not at all. The session's bricks must have been made
+// with keepCoarseView set.
 func softwareWithout(t *testing.T, sess *GPUSession, v *Volume, f Frame) image.Image {
 	t.Helper()
-	absent := sess.g.volumes.held[v].shared.bricks.absent()
-	real := volumeAbsentBricks
+	bricks := sess.g.volumes.held[v].shared.bricks
+	absent := bricks.absent()
+	real, realCoarse := volumeAbsentBricks, volumeCoarseView
 	volumeAbsentBricks = func(of *Volume) []bool {
 		if of == v {
 			return absent
 		}
 		return nil
 	}
-	defer func() { volumeAbsentBricks = real }()
+	volumeCoarseView = func(of *Volume) *coarseView {
+		if of == v {
+			return bricks.view
+		}
+		return nil
+	}
+	defer func() { volumeAbsentBricks, volumeCoarseView = real, realCoarse }()
 	img, err := NewSoftwareRenderer().Render(f)
 	check(t, err)
 	return img
@@ -136,16 +145,22 @@ func TestGPUVolumeInBricksMatchesSoftwareAndTheWholeTexture(t *testing.T) {
 
 // A device with room for only some of a volume's bricks holds the ones
 // nearest the eye, says how many it is missing, takes no more texture
-// memory than its budget, and draws exactly the rest: the picture software
-// draws without the missing bricks.
+// memory than its budget, and draws the rest from its coarse copy of the
+// volume: blurred, not blank, so that the picture is nearer the whole
+// volume's than it would be without them, and is the picture software
+// draws from the same bricks and the same coarse samples.
 func TestGPUVolumeBudgetKeepsTheNearestBricks(t *testing.T) {
+	keepCoarseView = true
+	defer func() { keepCoarseView = false }()
 	_, _, dev := newTestHostDevice(t)
 	sess, err := NewGPUSession(dev)
 	check(t, err)
 	defer sess.Close()
 	v := testPhantom(t, VolumeInt16, [3]int{129, 65, 65}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1})
+	// Room for five bricks, and for the coarse copy at a sample to every
+	// four each way.
 	const slots = 5
-	budget := int64(slots * v.brickBytes())
+	budget := int64((slots + 1) * v.brickBytes())
 	sess.SetVolumeBudget(VolumeBudget{Bytes: budget})
 	center := v.Bounds().Min.Add(v.Bounds().Max).Scale(.5)
 	camera := Camera{Projection: Perspective, FOV: 50, Near: 1, Far: 600}.LookAt(center.Add(nt3dmath.Vec3{X: -150, Y: 20, Z: 30}), center)
@@ -159,7 +174,10 @@ func TestGPUVolumeBudgetKeepsTheNearestBricks(t *testing.T) {
 		if res.Bricks != 16 || res.Wanted != 16 || res.Resident != slots || res.Missing != 16-slots || res.Held != slots || res.Complete() {
 			t.Fatalf("residency %+v; want %d of 16 wanted bricks held and the rest missing", res, slots)
 		}
-		if res.Bytes > budget+4*16 || res.BudgetBytes != budget {
+		if res.Coarse != res.Missing || !res.Covered() {
+			t.Fatalf("residency %+v; want every missing brick drawn from the coarse copy", res)
+		}
+		if res.Bytes > budget || res.BudgetBytes != budget {
 			t.Fatalf("the bricks take %d bytes of a budget of %d (reported as %d)", res.Bytes, budget, res.BudgetBytes)
 		}
 		b := sess.g.volumes.held[v].shared.bricks
@@ -180,8 +198,18 @@ func TestGPUVolumeBudgetKeepsTheNearestBricks(t *testing.T) {
 		}
 		full, err := NewSoftwareRenderer().Render(f)
 		check(t, err)
-		if mean, _ := volumeDiff(full, got); mean < .5 {
-			t.Errorf("mode %d: missing bricks changed the picture by only %.3f", style.Mode, mean)
+		// Without the coarse copy the missing bricks are blank.
+		realCoarse := volumeCoarseView
+		absent := b.absent()
+		volumeAbsentBricks = func(*Volume) []bool { return absent }
+		blank, err := NewSoftwareRenderer().Render(f)
+		volumeAbsentBricks, volumeCoarseView = func(*Volume) []bool { return nil }, realCoarse
+		check(t, err)
+		blurred, _ := volumeDiff(full, got)
+		holes, _ := volumeDiff(full, blank)
+		t.Logf("mode %d: %.3f from the whole volume's picture with the coarse copy, %.3f with the missing bricks blank", style.Mode, blurred, holes)
+		if blurred < .01 || blurred > holes/2 {
+			t.Errorf("mode %d: the coarse copy leaves the picture %.3f from the whole volume's; blank bricks leave it %.3f", style.Mode, blurred, holes)
 		}
 	}
 }
@@ -227,6 +255,10 @@ func TestGPUVolumeBricksArriveOverFramesAndAreKept(t *testing.T) {
 		}
 		if res.Wanted != 16 || res.Pending != res.Wanted-res.Resident {
 			t.Fatalf("frame %d: residency %+v", frames, res)
+		}
+		// What has not arrived is drawn from the coarse copy meanwhile.
+		if !res.Covered() || res.Coarse != res.Pending {
+			t.Fatalf("frame %d: residency %+v; want every pending brick drawn coarse", frames, res)
 		}
 		last = res
 		if res.Complete() {
@@ -277,7 +309,8 @@ func TestGPUVolumeEvictsBricksNoFrameWants(t *testing.T) {
 	check(t, err)
 	defer sess.Close()
 	v := testPhantom(t, VolumeUint8, [3]int{257, 33, 33}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1})
-	sess.SetVolumeBudget(VolumeBudget{Bytes: int64(4 * v.brickBytes())})
+	// Four bricks, and the coarse copy.
+	sess.SetVolumeBudget(VolumeBudget{Bytes: int64(5 * v.brickBytes())})
 	y := v.Bounds().Max.Y / 2
 	half := func(first float32) VolumeStyle {
 		style := everyBrick(v)
@@ -297,6 +330,14 @@ func TestGPUVolumeEvictsBricksNoFrameWants(t *testing.T) {
 		check(t, err)
 		if mean, far := volumeDiff(want, got); mean > .25 || far > .005 {
 			t.Errorf("half %d: differs from software by a mean of %.3f, %.2f%% far", i, mean, far*100)
+		}
+		// A brick that lost its slot falls back to its coarse copy.
+		b := sess.g.volumes.held[v].shared.bricks
+		for brick := range 8 {
+			held, state := b.brickSlot[brick] >= 0, b.page[4*brick+3]
+			if want := map[bool]byte{true: 1, false: 2}[held]; i > 0 && state != want {
+				t.Errorf("half %d: brick %d, held %v, has page state %d; want %d", i, brick, held, state, want)
+			}
 		}
 	}
 }
@@ -498,15 +539,15 @@ func TestGPUVolumeBricksAreStagedAndReplanned(t *testing.T) {
 		t.Fatalf("Upload of a frame without a camera: %d remaining, %v", remaining, err)
 	}
 
-	// Room for 3 bricks only: the atlas is made again, smaller.
+	// Room for 3 bricks and the coarse copy: the atlas is made again, smaller.
 	before := sess.g.volumes.held[v].shared
-	sess.SetVolumeBudget(VolumeBudget{Bytes: int64(3 * v.brickBytes())})
+	sess.SetVolumeBudget(VolumeBudget{Bytes: int64(4 * v.brickBytes())})
 	if _, err := sess.RenderToImage(f); err != nil {
 		t.Fatal(err)
 	}
 	after := sess.g.volumes.held[v].shared
 	res, _ = sess.VolumeResidency(v)
-	if after == before || res.Held != 3 || res.Missing != 13 || res.Bytes > int64(3*v.brickBytes())+4*16 {
+	if after == before || res.Held != 3 || res.Missing != 13 || res.Coarse != 13 || res.Bytes > int64(4*v.brickBytes()) {
 		t.Fatalf("under a budget of 3 bricks: residency %+v (remade %v)", res, after != before)
 	}
 	check(t, sess.Close())

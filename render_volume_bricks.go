@@ -78,6 +78,9 @@ type VolumeResidency struct {
 	// those whose read failed. Held counts every brick the device holds,
 	// wanted or not.
 	Bricks, Wanted, Resident, Pending, Missing, Failed, Held int
+	// Coarse is how many of the wanted bricks that were not Resident the
+	// frame drew from the volume's coarse copy instead: blurred, not blank.
+	Coarse int
 	// Bytes is the texture memory the volume takes, of BudgetBytes allowed.
 	Bytes, BudgetBytes int64
 	// Uploads and Evictions count bricks uploaded and bricks whose slot was
@@ -89,6 +92,12 @@ type VolumeResidency struct {
 
 // Complete reports whether the last frame drew with every brick it wanted.
 func (r VolumeResidency) Complete() bool { return r.Whole || r.Resident == r.Wanted }
+
+// Covered reports whether the last frame drew something of every brick it
+// wanted: each in full, or from the coarse copy. A picture that is covered
+// and not complete is whole, and blurred where the budget ran out or the
+// bricks are still arriving.
+func (r VolumeResidency) Covered() bool { return r.Whole || r.Resident+r.Coarse == r.Wanted }
 
 // brickWant is a brick a frame wants, and how soon: the smallest key first.
 type brickWant struct {
@@ -118,15 +127,25 @@ type gpuBricks struct {
 	scratch              []byte
 	brick                volumeBrick
 	stats                VolumeResidency
+	// The coarse copy (render_volume_coarse.go): factor samples a side to
+	// each of its own, 0 when there is none; which bricks it holds; and each
+	// brick's smallest and largest sample, in a texture beside it.
+	factor                int
+	coarseDims            [3]int
+	coarse                []bool
+	proxy, ranges         *wgpu.Texture
+	proxyView, rangesView *wgpu.TextureView
+	means                 []float64
+	view                  *coarseView
 }
 
 func (b *gpuBricks) release() {
-	for _, v := range []*wgpu.TextureView{b.atlasView, b.pagesView} {
+	for _, v := range []*wgpu.TextureView{b.atlasView, b.pagesView, b.proxyView, b.rangesView} {
 		if v != nil {
 			v.Release()
 		}
 	}
-	for _, t := range []*wgpu.Texture{b.atlas, b.pages} {
+	for _, t := range []*wgpu.Texture{b.atlas, b.pages, b.proxy, b.ranges} {
 		if t != nil {
 			t.Release()
 		}
@@ -176,7 +195,7 @@ func brickSlots(v *Volume, budget int64, limit uint32) (grid [3]int) {
 }
 
 // newBricks makes a volume's atlas and page table, holding nothing yet.
-func newBricks(dev *wgpu.Device, v *Volume, grid [3]int) (*gpuBricks, error) {
+func newBricks(dev *wgpu.Device, v *Volume, grid [3]int, factor int) (*gpuBricks, error) {
 	b := &gpuBricks{grid: grid}
 	pitch := uint32(v.brick + 1)
 	var err error
@@ -204,6 +223,9 @@ func newBricks(dev *wgpu.Device, v *Volume, grid [3]int) (*gpuBricks, error) {
 	if b.pagesView, err = dev.CreateTextureView(b.pages, &wgpu.TextureViewDescriptor{Dimension: gputypes.TextureViewDimension3D}); err != nil {
 		return fail(err)
 	}
+	if err = b.newCoarse(dev, v, factor); err != nil {
+		return fail(err)
+	}
 	slots, count := grid[0]*grid[1]*grid[2], v.brickCount()
 	b.slotBrick, b.brickSlot = make([]int32, slots), make([]int32, count)
 	b.stamp, b.page = make([]uint32, count), make([]byte, 4*count)
@@ -215,7 +237,8 @@ func newBricks(dev *wgpu.Device, v *Volume, grid [3]int) (*gpuBricks, error) {
 		b.free = append(b.free, int32(s))
 	}
 	// A new texture is all zeros already: no brick is held.
-	b.stats = VolumeResidency{Bricks: count, Bytes: int64(slots)*int64(v.brickBytes()) + int64(4*count)}
+	d := b.coarseDims
+	b.stats = VolumeResidency{Bricks: count, Bytes: int64(slots)*int64(v.brickBytes()) + int64(12*count) + int64(d[0])*int64(d[1])*int64(d[2])*int64(v.format.Bytes())}
 	return b, nil
 }
 
@@ -426,7 +449,12 @@ func (b *gpuBricks) takeSlot(at int) int32 {
 func (b *gpuBricks) evict(slot int32) {
 	brick := b.slotBrick[slot]
 	b.slotBrick[slot], b.brickSlot[brick] = -1, -1
-	copy(b.page[4*brick:], []byte{0, 0, 0, 0})
+	// It falls back to its coarse copy, if it has one.
+	state := byte(0)
+	if b.factor > 0 && b.coarse[brick] {
+		state = 2
+	}
+	copy(b.page[4*brick:], []byte{0, 0, 0, state})
 	b.dirty = append(b.dirty, brick)
 	b.stats.Evictions++
 	b.stats.Held--
@@ -445,7 +473,7 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 	if b.statsClock != b.clock {
 		// The first of the frame's draws of this volume.
 		b.statsClock = b.clock
-		st.Wanted, st.Resident, st.Pending, st.Missing, st.Failed, st.Err = 0, 0, 0, 0, 0, nil
+		st.Wanted, st.Resident, st.Pending, st.Missing, st.Failed, st.Coarse, st.Err = 0, 0, 0, 0, 0, 0, nil
 	}
 	for _, w := range b.order {
 		b.stamp[w.index] = b.clock
@@ -455,10 +483,49 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 	st.Wanted += len(b.order)
 	var failed error
 	_, known := v.brickRanges()
+	// What a session's frame uploads of the coarse copy, beside its bricks.
+	coarseLeft := int64(coarseFrameBytes)
+	if wait {
+		coarseLeft = math.MaxInt64
+	}
+	// blurred draws a brick that has no slot from the coarse copy, filling
+	// the brick's part of it first if nothing has: from samples already in
+	// hand, or read now.
+	blurred := func(index int32, brick *volumeBrick) {
+		if b.factor == 0 {
+			return
+		}
+		if !b.coarse[index] && coarseLeft > 0 {
+			switch {
+			case brick != nil:
+			case v.source == nil:
+				v.denseBrick(int(index), &b.brick)
+				brick = &b.brick
+			default:
+				var pending bool
+				var err error
+				if brick, pending, err = v.cache.get(int(index), wait, b.clock); pending || err != nil {
+					brick = nil
+				}
+			}
+			if brick != nil {
+				n, err := b.coarsen(dev, v, int(index), brick)
+				if err != nil && failed == nil {
+					failed = err
+				}
+				coarseLeft -= n
+				g.shared.recordTextureUpload(g.stagingUpload, n, true)
+			}
+		}
+		if b.coarse[index] {
+			st.Coarse++
+		}
+	}
 	for at, w := range b.order {
 		if at > b.tail && b.brickSlot[w.index] < 0 {
 			// A nearer brick took this one's slot, or none is left.
 			st.Missing++
+			blurred(w.index, nil)
 			continue
 		}
 		if b.brickSlot[w.index] >= 0 {
@@ -467,6 +534,7 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 		}
 		if *allowance <= 0 {
 			st.Pending++
+			blurred(w.index, nil)
 			continue
 		}
 		// A brick whose samples nothing has read yet is read first, to learn
@@ -501,21 +569,20 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 		slot := b.takeSlot(at)
 		if slot < 0 {
 			st.Missing++
+			blurred(w.index, brick)
 			continue
 		}
 		var data []byte
 		switch {
 		case v.source == nil:
 			v.denseBrick(int(w.index), &b.brick)
-			b.scratch = b.brick.bytes(b.scratch[:0])
-			data = b.scratch
+			brick = &b.brick
 		case brick == nil && !read():
 			b.free = append(b.free, slot)
 			continue
-		default:
-			b.scratch = brick.bytes(b.scratch[:0])
-			data = b.scratch
 		}
+		b.scratch = brick.bytes(b.scratch[:0])
+		data = b.scratch
 		sx, sy, sz := int(slot)%b.grid[0], int(slot)/b.grid[0]%b.grid[1], int(slot)/(b.grid[0]*b.grid[1])
 		err := dev.Queue().WriteTexture(
 			&wgpu.ImageCopyTexture{Texture: b.atlas, Origin: wgpu.Origin3D{X: uint32(sx * pitch), Y: uint32(sy * pitch), Z: uint32(sz * pitch)}}, data,
@@ -534,6 +601,13 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 		st.Held++
 		st.Resident++
 		g.shared.recordTextureUpload(g.stagingUpload, int64(len(data)), st.Uploads > 1)
+		// Its coarse copy too, for when it loses its slot.
+		if n, err := b.coarsen(dev, v, int(w.index), brick); err != nil {
+			failed = err
+			break
+		} else {
+			g.shared.recordTextureUpload(g.stagingUpload, n, true)
+		}
 	}
 	if err := b.writePages(dev, v); err != nil {
 		return err

@@ -34,7 +34,9 @@ const farAway: f32 = 1e30;
 // clip planes; forward.w 1 when the samples are signed; size.w the step, in
 // local units. map is the range's low end, one over its width, a step in
 // opacity lengths and how many sections. brick.x is a brick's edge, in
-// cells, and brick.y is 1 when the frame works in linear light. opacity
+// cells, brick.y is 1 when the frame works in linear light, and brick.z is
+// how many samples a side one sample of a bricked volume's coarse copy
+// stands for, or 0 when it has none. opacity
 // packs the table's straight opacities four to a vector.
 //
 // light is the direction toward the light, in the frame's space, or zero
@@ -151,6 +153,22 @@ fn stored(c: vec3<i32>) -> f32 {
 @group(0) @binding(2) var samples: texture_3d<f32>;
 fn stored(c: vec3<i32>) -> f32 {return textureLoad(samples, c, 0).r;}
 // END_FLOAT
+// BEGIN_COARSE_UNORM
+@group(0) @binding(5) var coarseSamples: texture_3d<f32>;
+fn coarseStored(c: vec3<i32>) -> f32 {return textureLoad(coarseSamples, c, 0).r * 255.0;}
+// END_COARSE_UNORM
+// BEGIN_COARSE_UINT
+@group(0) @binding(5) var coarseSamples: texture_3d<u32>;
+fn coarseStored(c: vec3<i32>) -> f32 {
+ let bits = textureLoad(coarseSamples, c, 0).r;
+ if v.forward.w > 0.5 && bits >= 32768u {return f32(bits) - 65536.0;}
+ return f32(bits);
+}
+// END_COARSE_UINT
+// BEGIN_COARSE_FLOAT
+@group(0) @binding(5) var coarseSamples: texture_3d<f32>;
+fn coarseStored(c: vec3<i32>) -> f32 {return textureLoad(coarseSamples, c, 0).r;}
+// END_COARSE_FLOAT
 // BEGIN_LOADED
 fn field(g: vec3<f32>) -> vec2<f32> {
  let last = v.size.xyz - 1.0;
@@ -168,6 +186,30 @@ fn field(g: vec3<f32>) -> vec2<f32> {
 // END_LOADED
 // BEGIN_BRICKED
 @group(0) @binding(3) var pages: texture_3d<u32>;
+// Each brick's smallest and largest sample.
+@group(0) @binding(6) var brickRanges: texture_3d<f32>;
+// coarseField reads a brick the atlas does not hold from the volume's
+// coarse copy: the means of every few samples each way, mixed within the
+// brick's own part of the copy and never with a neighbor's, which may not
+// be there, and held to the brick's own range, so that a brick the style
+// leaves transparent stays so.
+fn coarseField(p: vec3<f32>, brick: vec3<i32>) -> f32 {
+ let factor = v.brick.z;
+ let m = i32(v.brick.x / factor);
+ let lo = brick * m;
+ let hi = min(lo + m, vec3<i32>(textureDimensions(coarseSamples))) - 1;
+ let at = clamp((p - (factor - 1.0) * 0.5) / factor, vec3<f32>(lo), vec3<f32>(hi));
+ let below = floor(at);
+ let a = vec3<i32>(below);
+ let b = min(a + 1, hi);
+ let f = at - below;
+ let x00 = mix(coarseStored(vec3<i32>(a.x, a.y, a.z)), coarseStored(vec3<i32>(b.x, a.y, a.z)), f.x);
+ let x10 = mix(coarseStored(vec3<i32>(a.x, b.y, a.z)), coarseStored(vec3<i32>(b.x, b.y, a.z)), f.x);
+ let x01 = mix(coarseStored(vec3<i32>(a.x, a.y, b.z)), coarseStored(vec3<i32>(b.x, a.y, b.z)), f.x);
+ let x11 = mix(coarseStored(vec3<i32>(a.x, b.y, b.z)), coarseStored(vec3<i32>(b.x, b.y, b.z)), f.x);
+ let bounds = textureLoad(brickRanges, brick, 0).rg;
+ return clamp(mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z), bounds.x, bounds.y);
+}
 fn field(g: vec3<f32>) -> vec2<f32> {
  let last = v.size.xyz - 1.0;
  let p = clamp(g, vec3<f32>(0.0), last);
@@ -179,6 +221,10 @@ fn field(g: vec3<f32>) -> vec2<f32> {
  let brick = min(cell / edge, vec3<i32>(textureDimensions(pages)) - 1);
  let page = textureLoad(pages, brick, 0);
  if page.a == 0u {return vec2<f32>(0.0);}
+ if page.a == 2u {
+  if v.brick.z < 1.5 {return vec2<f32>(0.0);}
+  return vec2<f32>(coarseField(p, brick), 1.0);
+ }
  let a = vec3<i32>(page.rgb) * (edge + 1) + cell - brick * edge;
  let b = a + min(cell + 1, vec3<i32>(last)) - cell;
  let f = p - below;

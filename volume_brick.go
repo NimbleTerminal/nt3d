@@ -464,6 +464,12 @@ func (v *Volume) brickCell(i0, i1, axis int) (brick, l0, l1 int) {
 // bricks to leave out, and the sample of one that is left out, or that could
 // not be read, is no sample.
 func (v *Volume) brickSample(m *brickMemo, absent []bool, x, y, z float32) (float32, bool) {
+	return v.brickSampleCoarse(m, absent, nil, x, y, z)
+}
+
+// brickSampleCoarse is brickSample with the coarse copy a device draws
+// absent bricks from.
+func (v *Volume) brickSampleCoarse(m *brickMemo, absent []bool, coarse *coarseView, x, y, z float32) (float32, bool) {
 	i0, i1, fx := gridCell(x, v.size[0])
 	j0, j1, fy := gridCell(y, v.size[1])
 	k0, k1, fz := gridCell(z, v.size[2])
@@ -472,6 +478,11 @@ func (v *Volume) brickSample(m *brickMemo, absent []bool, x, y, z float32) (floa
 	bz, k0, k1 := v.brickCell(k0, k1, 2)
 	index := bx + v.lattice[0]*(by+v.lattice[1]*bz)
 	if absent != nil && absent[index] {
+		// As a device that does not hold the brick draws it: from its
+		// coarse copy, if it has one.
+		if coarse != nil && coarse.valid[index] {
+			return coarse.sample(v, [3]int{bx, by, bz}, index, x, y, z), true
+		}
 		return 0, false
 	}
 	if v.source == nil {

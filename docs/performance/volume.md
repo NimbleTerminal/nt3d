@@ -136,9 +136,14 @@ of samples, under `VolumeBudget{Bytes: 256 << 20}`. The first frame took
 1.4 s, most of it the source's formula: every brick in view is read once to
 learn what it holds, 16,384 of them, of which the style shows 2,254. Those
 fit the budget, and the frames after took 7.9 ms each with the camera
-turning, with nothing more read, uploaded or evicted. Where the bricks a
-view shows do not fit, the nearest are held and the rest are missing; each
-frame then replaces the bricks that have crossed that boundary.
+turning, with nothing more read, uploaded or evicted.
+
+Under 64 MB, where what the view shows does not fit, the first frame took
+0.45 s (the ranges being known by then) and held 1,632 bricks in full and
+drew the other 622 from the coarse copy, a sample for every four each way:
+the whole view, blurred at the back. Frames after took 9.8 ms, each
+replacing about 40 bricks that had crossed the boundary as the camera
+turned.
 
 ### NVIDIA GB10, Vulkan
 

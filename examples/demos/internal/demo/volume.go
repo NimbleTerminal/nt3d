@@ -521,7 +521,7 @@ func (d *demo) volumeView(content string) string {
 		// What the GPU holds of them, when it is the GPU that draws.
 		if holder, ok := d.view.Renderer().(nt3d.VolumeHolder); ok && s.sourced[s.field] != nil {
 			if r, ok := holder.VolumeResidency(s.sourced[s.field]); ok && !r.Whole {
-				cut += fmt.Sprintf(" (%d of %d held, %d wanted, %.1f MB)", r.Held, r.Bricks, r.Wanted, float64(r.Bytes)/(1<<20))
+				cut += fmt.Sprintf(" (%d of %d held, %d wanted, %d coarse, %.1f MB)", r.Held, r.Bricks, r.Wanted, r.Coarse, float64(r.Bytes)/(1<<20))
 			}
 		}
 	}

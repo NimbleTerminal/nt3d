@@ -25,8 +25,10 @@ move to Done with their commit; git history has the details.
   selection into a dense per-frame buffer would address.
 
 - [ ] **Volume follow-ups** (`Volume`, drawn whole or in bricks of one level of detail):
-  coarser levels of bricks, to show while the fine ones load and where the
-  budget runs out; leaping empty bricks along a ray instead of stepping
+  a pyramid of brick levels chosen by distance, where today there is the
+  full level and one coarse copy; a source that supplies its own coarse
+  copy, so that a far brick need not be read in full to be drawn blurred;
+  leaping empty bricks along a ray instead of stepping
   through them; isosurfaces; mixing overlapping volumes, and transparent
   meshes inside one, sample by sample instead of whole; 16-bit labels, and
   labels in bricks; a gradient texture where on-demand gradients are too

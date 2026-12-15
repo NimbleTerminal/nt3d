@@ -189,17 +189,22 @@ session.SetVolumeBudget(nt3d.VolumeBudget{
 })
 ```
 
-Each frame works out which bricks it can show: those inside the view and the clip planes whose samples the style does not leave transparent throughout, and those a section cuts. It uploads the ones it lacks nearest the eye first, as far as `FrameBytes` goes, and draws with what it has, so a large volume arrives over several frames and none of them stalls. Bricks stay when the camera, the clip planes or the style change. When the atlas is full, a brick no frame wants any longer gives up its slot, the one wanted longest ago first. When every slot holds a brick the frame wants, the nearest keep theirs and the rest are missing: a budget smaller than what a view shows leaves the far part of the picture empty. There are no coarser levels to fall back on.
+Each frame works out which bricks it can show: those inside the view and the clip planes whose samples the style does not leave transparent throughout, and those a section cuts. It uploads the ones it lacks nearest the eye first, as far as `FrameBytes` goes, and draws with what it has, so a large volume arrives over several frames and none of them stalls. Bricks stay when the camera, the clip planes or the style change. When the atlas is full, a brick no frame wants any longer gives up its slot, the one wanted longest ago first. When every slot holds a brick the frame wants, the nearest keep theirs and the rest are missing.
+
+A missing brick is not blank. Beside the atlas the device keeps a coarse copy of the volume: one sample for every 2, 4 or 8 each way, each the mean of the samples it stands for, in a texture that takes at most an eighth of the budget. Where the atlas does not hold a brick, because the budget has no room for it or because it has not been uploaded yet, the shader reads the coarse copy instead, so the picture is blurred there, and whole. A budget smaller than what a view shows draws the near part of it in full and the far part coarse; a volume arriving over several frames sharpens as it arrives; and a brick that loses its slot falls back to its coarse copy. The coarse copy is filled from each brick's samples when they are first read, so a brick nothing has read has none. A volume more than about sixty times its budget has no coarse copy, and its missing bricks are blank.
 
 `GPUSession.VolumeResidency` says where a volume stands, for a HUD and to know whether a picture is complete:
 
 ```go
 if r, ok := session.VolumeResidency(volume); ok && !r.Complete() {
-	// r.Wanted bricks in view, r.Resident of them drawn, r.Pending still
-	// to load, r.Missing without room; r.Bytes of r.BudgetBytes used.
+	// r.Wanted bricks in view, r.Resident of them drawn in full, r.Pending
+	// still to load, r.Missing without room, r.Coarse of those two drawn
+	// from the coarse copy; r.Bytes of r.BudgetBytes used.
 	requestAnotherFrame()
 }
 ```
+
+`Complete` says every wanted brick was drawn in full, and `Covered` that every one was drawn in full or coarse: a picture that is covered and not complete is whole, and blurred somewhere. While bricks are pending, draw again; where they are missing, the budget is what it is, and the picture is the best it allows.
 
 `GPUSession.Upload` and `Warm`, `RenderToImage`, and the renderers that return pictures load everything the frame wants before they return.
 
@@ -388,4 +393,4 @@ A reformatted stack, a profile along a line or a statistic over a region is the 
 
 ## What is not here
 
-Bricks have one level of detail: there are no coarser levels to show while the fine ones load or where the budget runs out. Rays step through the bricks they do not draw, a read of the page table each, rather than leaping them. Overlapping volumes, and transparent meshes inside a volume, are layered whole and not mixed sample by sample. Labels are bytes, and a labeled volume's labels must fit one 3D texture. Gradients are computed as they are needed, not kept. A clipped node's lines, points, outlines and shadows are not cut, and a cap over a cut is made on the CPU each time its plane moves. `ROADMAP.md` lists what is open.
+Bricks have two levels of detail, their own and one coarse copy of the whole volume: there is no pyramid of levels between, chosen by distance. Rays step through the bricks they do not draw, a read of the page table each, rather than leaping them. Overlapping volumes, and transparent meshes inside a volume, are layered whole and not mixed sample by sample. Labels are bytes, and a labeled volume's labels must fit one 3D texture. Gradients are computed as they are needed, not kept. A clipped node's lines, points, outlines and shadows are not cut, and a cap over a cut is made on the CPU each time its plane moves. `ROADMAP.md` lists what is open.
