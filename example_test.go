@@ -1156,6 +1156,22 @@ func ExampleRulerLines() {
 	// Output: 31.2 units, labeled on screen: true
 }
 
+// A crosshair that stays in sight: its node's lines are drawn over
+// whatever is in front of them.
+func ExampleScene_SetNodeOnTop() {
+	scene := nt3d.NewScene()
+	wall, _ := nt3d.BuildCuboid(nt3d.Cuboid{Size: nt3dmath.Vec3{X: 4, Y: 4, Z: .2}})
+	_, _ = scene.SetGeometry("wall", wall)
+	cross := nt3d.CrosshairLines(nt3dmath.Vec3{Z: -2}, 1, color.RGBA{255, 230, 0, 255})
+	marks, _ := scene.SetGeometry("marks", nt3d.Geometry{Lines: cross, LineWidth: 2})
+	if err := scene.SetNodeOnTop(marks, true); err != nil {
+		panic(err)
+	}
+	onTop, _ := scene.NodeOnTop(marks)
+	fmt.Println(onTop)
+	// Output: true
+}
+
 // ballSource supplies a field from a formula, a box at a time: a ball of
 // 1000 in a field of zeros.
 type ballSource struct{ size [3]int }

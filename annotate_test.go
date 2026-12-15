@@ -157,3 +157,64 @@ func TestFrameProjectsPointsToTheScreen(t *testing.T) {
 		t.Error("a point of a node the frame does not draw is in view")
 	}
 }
+
+// A node on top has its lines, arrows and points drawn over whatever is in
+// front of them, and picked before it; its triangles and boxes stay where
+// they are; and a node that is not on top is hidden as ever.
+func TestNodeOnTopDrawsLinesAndPointsOverEverything(t *testing.T) {
+	s := NewScene()
+	s.SetLook(Look{Lighting: even, Background: color.RGBA{A: 255}})
+	// A blue wall at z = 1, between the camera and the marks at z = 0.
+	_, err := s.SetGeometry("wall", quad(3, 1, color.RGBA{0, 0, 255, 255}, nil, false))
+	check(t, err)
+	white := color.RGBA{255, 255, 255, 255}
+	marks := Geometry{
+		LineWidth: 4,
+		Lines:     []Vertex{{Position: nt3dmath.Vec3{X: -2, Y: 2}, Color: white}, {Position: nt3dmath.Vec3{X: 2, Y: 2}, Color: white}},
+		Arrows:    []Arrow{{Start: nt3dmath.Vec3{X: -2}, End: nt3dmath.Vec3{X: 2}, Width: 4, HeadSize: 8, Color: white}},
+		Boxes:     []Box{{Min: nt3dmath.Vec3{X: -2, Y: -3, Z: -.2}, Size: nt3dmath.Vec3{X: 4, Y: .6, Z: .2}, Color: white}},
+	}
+	id, err := s.SetGeometry("marks", marks)
+	check(t, err)
+	dots, err := s.SetGeometry("dots", Geometry{PointStyle: PointStyle{Units: PixelUnits}, Points: []Point{{Position: nt3dmath.Vec3{Y: -1.5}, Radius: 5, Color: white}}})
+	check(t, err)
+	camera := lookAlong(nt3dmath.Vec3{Z: 20}, nt3dmath.Vec3{Z: -1}, nt3dmath.Vec3{Y: 1}, 4, 100)
+	// 16 pixels to a unit: the line at row 32, the arrow at 64, the point at
+	// 88, the box at about 108.
+	rows := map[string]int{"line": 32, "arrow": 64, "point": 88, "box": 108}
+	see := func() map[string]bool {
+		img := clipPicture(t, s, camera)
+		out := map[string]bool{}
+		for name, y := range rows {
+			out[name] = at(img, 64, y).R > 200
+		}
+		return out
+	}
+	if got := see(); got["line"] || got["arrow"] || got["point"] || got["box"] {
+		t.Fatalf("behind the wall, the marks show: %v", got)
+	}
+	check(t, s.SetNodeOnTop(id, true))
+	check(t, s.SetNodeOnTop(dots, true))
+	if got := see(); !got["line"] || !got["arrow"] || !got["point"] || got["box"] {
+		t.Errorf("on top, the marks that show are %v; want the line, the arrow and the point, and not the box", got)
+	}
+	f, err := s.StillFrame(camera, 128, 128)
+	check(t, err)
+	for name, y := range rows {
+		hit := s.Pick(camera, f, 64.5, float32(y)+.5, 1)
+		want := map[string]string{"line": "marks", "arrow": "marks", "point": "dots", "box": "wall"}[name]
+		if hit == nil || hit.Name != want {
+			t.Errorf("a pick of the %s found %+v; want %s", name, hit, want)
+		}
+	}
+	if on, err := s.NodeOnTop(id); err != nil || !on {
+		t.Errorf("NodeOnTop = %v, %v", on, err)
+	}
+	check(t, s.SetNodeOnTop(id, false))
+	if got := see(); got["line"] || got["arrow"] || !got["point"] {
+		t.Errorf("with the marks' node no longer on top, what shows is %v", got)
+	}
+	if err := s.SetNodeOnTop(9999, true); err == nil {
+		t.Error("a node there is none of was put on top")
+	}
+}

@@ -65,6 +65,7 @@ type sceneNode struct {
 	// node was at clipAt.
 	clip, clipWorld []ClipPlane
 	clipAt          nt3dmath.Mat4
+	onTop           bool // SetNodeOnTop: its lines, arrows and points are drawn over everything.
 }
 
 type validVisit struct {

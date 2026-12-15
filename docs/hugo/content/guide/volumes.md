@@ -296,7 +296,7 @@ A crosshair where a pick landed, the outline of a region, a ruler between two po
 | `RulerLines(a, b, side, every, tick, color)` | A segment with a tick at every division, and its length |
 | `SectionContour`, `Volume.Section` | Where a plane cuts a mesh, or a volume's box |
 
-Drawn as `Geometry.Lines` on a node of their own they are lines like any others: `LineWidth` pixels wide, hidden by what is in front of them, in any scene. Given to a volume they are drawn by the volume's own pass, as its outlines are: antialiased, and through surfaces in front of them if asked.
+Drawn as `Geometry.Lines` on a node of their own they are lines like any others, in any scene: `LineWidth` pixels wide, and hidden by what is in front of them unless the node is [on top](../scenes/#on-top). Given to a volume they are drawn by the volume's own pass, as its outlines are: antialiased, and through surfaces in front of them if asked.
 
 ```go
 hit, _ := frame.PickVolume(x, y, nt3d.VolumePick{Find: nt3d.VolumeFindOpacity})

@@ -142,6 +142,35 @@ func (s *Scene) SetNodeClip(id NodeID, planes []ClipPlane) error {
 	return nil
 }
 
+// SetNodeOnTop draws a node's lines, arrows and points over everything
+// else in the picture, whatever is in front of them, surfaces and volumes
+// alike: a mark that must stay in sight, such as a crosshair or the
+// handle of a control. They are drawn as if at the camera's near plane,
+// in the order the scene draws them among themselves, and are picked
+// before anything they are drawn over. A node's triangles, boxes and
+// Gaussian splats are drawn where they are whatever this says. It applies
+// to the node alone, not to those under it.
+func (s *Scene) SetNodeOnTop(id NodeID, onTop bool) error {
+	n, ok := s.nodes[id]
+	if !ok {
+		return fmt.Errorf("nt3d: invalid node %d", id)
+	}
+	if n.onTop != onTop {
+		n.onTop = onTop
+		s.changed(false, false)
+	}
+	return nil
+}
+
+// NodeOnTop reports whether SetNodeOnTop has put id's lines and points on top.
+func (s *Scene) NodeOnTop(id NodeID) (bool, error) {
+	n, ok := s.nodes[id]
+	if !ok {
+		return false, fmt.Errorf("nt3d: invalid node %d", id)
+	}
+	return n.onTop, nil
+}
+
 // NodeClip returns the planes SetNodeClip set on id itself: nil when it is
 // cut by an ancestor's, or not at all.
 func (s *Scene) NodeClip(id NodeID) ([]ClipPlane, error) {

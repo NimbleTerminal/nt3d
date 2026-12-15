@@ -224,6 +224,9 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 	// drawn: a point is cut, whole, where its center is. Gaussian splats
 	// are not cut.
 	var pointClip []ClipPlane
+	// pointOnTop says that draw's points are drawn over everything: as if
+	// at the near plane.
+	pointOnTop := false
 	drawPoint := func(g *Geometry, world nt3dmath.Mat4, m *nt3dmath.Mat4, i, step int, shFromWorld nt3dmath.Mat4, scale float32) {
 		style := g.PointStyle
 		p := g.Points[i]
@@ -240,6 +243,9 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			return
 		}
 		x, y, z := (cx/cw+1)*float32(f.Width)*.5, (1-cy/cw)*float32(f.Height)*.5, cz/cw
+		if pointOnTop && style.Shape != GaussianPoint {
+			z = 0
+		}
 		r := p.Radius
 		if style.Shape != GaussianPoint && scale != 1 {
 			r *= scale
@@ -383,8 +389,13 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		inverse, _ := world.InverseAffine()
 		normals := inverse.Transpose()
 		clip := f.Draws[gi].Clip
+		// A draw on top has its lines and points drawn at the near plane.
+		put := dst.put
+		if f.Draws[gi].OnTop {
+			put = func(x, y int, _ float32, c color.RGBA) { dst.put(x, y, 0, c) }
+		}
 		if !blendedPoints(&f.Draws[gi].Geometry) {
-			pointClip = clip
+			pointClip, pointOnTop = clip, f.Draws[gi].OnTop
 			drawPointsUnsorted(&f.Draws[gi].Geometry, world, &local.Matrix)
 		}
 		if !transparent(&f.Draws[gi].Geometry) && !transmitting(&f.Draws[gi].Geometry) {
@@ -409,7 +420,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			if !ok {
 				continue
 			}
-			rasterStroke(local, a, b, lineWidth(g.LineWidth)*px, 0, lineBias, dst.put, strokeFog(world.Point(a.Position), world.Point(b.Position)))
+			rasterStroke(local, a, b, lineWidth(g.LineWidth)*px, 0, lineBias, put, strokeFog(world.Point(a.Position), world.Point(b.Position)))
 		}
 		arrowStep := sampled(len(g.Arrows), 10000)
 		for i := 0; i < len(g.Arrows); i += arrowStep {
@@ -422,7 +433,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			if end.Position != a.End {
 				head = 0 // Its head is cut away.
 			}
-			rasterStroke(local, start, end, lineWidth(a.Width)*px, head, 0, dst.put, strokeFog(world.Point(start.Position), world.Point(end.Position)))
+			rasterStroke(local, start, end, lineWidth(a.Width)*px, head, 0, put, strokeFog(world.Point(start.Position), world.Point(end.Position)))
 		}
 	}
 
@@ -703,6 +714,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		shFromWorld nt3dmath.Mat4
 		step        int
 		clip        []ClipPlane
+		onTop       bool
 	}
 	slots := make([]slotDraw, len(plan.slots))
 	// owners is each key's own slot: a shared slot's keys do not say which
@@ -712,7 +724,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		g, world := &f.Draws[gi].Geometry, f.Draws[gi].world()
 		m := f.Matrix.Mul(world)
 		inverse, _ := world.InverseAffine()
-		slots[slot] = slotDraw{g, world, m, gaussianSHMatrix(g).Mul(inverse), pointStep(g), f.Draws[gi].Clip}
+		slots[slot] = slotDraw{g, world, m, gaussianSHMatrix(g).Mul(inverse), pointStep(g), f.Draws[gi].Clip, f.Draws[gi].OnTop}
 		key := func(i uint32, f8 uint8) {
 			_, _, z, w := m.Transform(g.Points[i].Position)
 			if w <= 0 || z < 0 || z > w {
@@ -757,7 +769,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 				}
 			}
 			if blendedPoints(g) && g.PointStyle.Blend == AdditiveBlend {
-				pointClip = f.Draws[gi].Clip
+				pointClip, pointOnTop = f.Draws[gi].Clip, f.Draws[gi].OnTop
 				drawPointsUnsorted(g, world, &m)
 			}
 		}
@@ -769,7 +781,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		for ; next < len(order) && int(keys[order[next]]>>22) == slice; next++ {
 			s := &slots[owners[order[next]]]
 			i, scale := unpackLOD(indices[order[next]])
-			pointClip = s.clip
+			pointClip, pointOnTop = s.clip, s.onTop
 			drawPoint(s.g, s.world, &s.m, int(i), s.step, s.shFromWorld, scale)
 		}
 	}

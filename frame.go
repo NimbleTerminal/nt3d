@@ -43,6 +43,10 @@ type Draw struct {
 	// Scene.SetNodeClip. A frame draws with at most MaxClipSets different
 	// sets of planes.
 	Clip []ClipPlane
+	// OnTop draws the draw's lines, arrows and points over everything else
+	// in the frame, whatever is in front of them: Scene.Frame supplies a
+	// node's, from Scene.SetNodeOnTop.
+	OnTop bool
 	// state is what the scene that made the draw knows about Geometry; see
 	// geometryState. To draw other geometry in a draw's place, replace the
 	// whole Draw rather than its Geometry.
@@ -416,6 +420,7 @@ func (s *Scene) appendNodeDraw(out []Draw, f *Frame, relCam *Camera, frameOrigin
 		Revision: rev,
 		Shared:   sharedID,
 		Clip:     clip,
+		OnTop:    n.onTop,
 		state:    st,
 	})
 }

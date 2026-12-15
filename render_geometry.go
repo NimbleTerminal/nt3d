@@ -379,6 +379,7 @@ type transformState struct {
 	specular, shininess, reflectivity float32
 	procedural                        bool   // Its texture is drawn each frame: wrapped by hand.
 	clipSet                           uint32 // The frame's set of clip planes that cuts it, from 1, or 0.
+	onTop                             bool   // Its lines and points are drawn over everything.
 	extension                         uint32 // Where its mesh's extension records start: its index count, or 0.
 	tag                               uint32 // Its frame geometry index plus one, as GPU picking reads it (pickTag).
 }
@@ -2087,6 +2088,7 @@ func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame,
 		if set, ok := g.clipSets.index(d.Clip); ok {
 			st.clipSet = uint32(set)
 		}
+		st.onTop = d.OnTop
 		clipped = clipped || st.clipSet != 0
 		states[k] = st
 	}
@@ -2102,10 +2104,14 @@ func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame,
 	for i := range states {
 		st := &states[i]
 		data = appendTransformRecord(data, st.world, st.specular, st.shininess, st.reflectivity, st.procedural, st.tag, st.outline, st.unlit, st.extension, st.optics, st.toon, st.pointToon, st.pbr, st.emissive, st.coat, st.sheen, st.uv)
-		if st.clipSet != 0 {
-			// The record's normal[3].z: the procedural flag, and twice the set.
+		if st.clipSet != 0 || st.onTop {
+			// The record's normal[3].z: the procedural flag, twice the clip
+			// set, and 32 for on top.
 			at := len(data) - instanceRecordSize + instanceClipOffset
 			flags := math.Float32frombits(binary.LittleEndian.Uint32(data[at:])) + 2*float32(st.clipSet)
+			if st.onTop {
+				flags += 32
+			}
 			binary.LittleEndian.PutUint32(data[at:], math.Float32bits(flags))
 		}
 	}

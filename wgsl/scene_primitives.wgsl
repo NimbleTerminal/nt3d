@@ -29,7 +29,11 @@ fn pointOutput(vi:u32,packed:u32)->Out {
  } else if lodScale>1.0 {
   r=min(r,32.0);
  }
- o.clip=vec4<f32>(o.clip.xy+corner*r*2.0/u.viewport.xy*o.clip.w,o.clip.zw);o.uv=corner;o.flags.x=1.0;o.cut=c.a;return o;
+ o.clip=vec4<f32>(o.clip.xy+corner*r*2.0/u.viewport.xy*o.clip.w,o.clip.zw);o.uv=corner;o.flags.x=1.0;o.cut=c.a;
+ // On top: at the near plane, in front of everything. A point out of
+ // the view's depth is left out of it.
+ if onTop(instances[0].normal[3].z) && o.clip.z>=0.0 && o.clip.z<=o.clip.w {o.clip.z=0.0;}
+ return o;
 }
 @vertex fn vs_point(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return pointOutput(vi,ii);}
 @vertex fn vs_point_sorted(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return pointOutput(vi,order[run.start+ii]);}
@@ -118,7 +122,11 @@ fn strokeOutput(vi:u32,a:vec4<f32>,b:vec4<f32>,ca:vec4<f32>,cb:vec4<f32>,width:f
 fn lineOutput(vi:u32,ii:u32,bias:f32)->Out {
  let a=items[ii*2u];let b=items[ii*2u+1u];
  var o=strokeOutput(vi,clipPosition(a.a.xyz,a.color.w),clipPosition(b.a.xyz,b.color.w),a.color,b.color,a.a.w,0.0,bias,worldPosition(a.a.xyz,a.color.w),worldPosition(b.a.xyz,b.color.w));
- o.rect.w=f32(clipSet(instances[u32(a.color.w)].normal[3].z));return o;
+ let flags=instances[u32(a.color.w)].normal[3].z;
+ o.rect.w=f32(clipSet(flags));
+ // On top: at the near plane, in front of everything.
+ if onTop(flags) && o.clip.z<=o.clip.w {o.clip.z=0.0;}
+ return o;
 }
 @vertex fn vs_line(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out { return lineOutput(vi,ii,-0.00001); }
 @vertex fn vs_dynamic(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out { return lineOutput(vi,ii,0.00002); }
@@ -162,7 +170,10 @@ fn creaseOutput(vi:u32,ii:u32)->Out {
 @vertex fn vs_crease(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return creaseOutput(vi,ii);}
 @vertex fn vs_arrow(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {
  let a=items[ii];var o=strokeOutput(vi,clipPosition(a.a.xyz,a.color.w),clipPosition(a.b.xyz,a.color.w),a.color,a.color,a.a.w,a.b.w,0.0,worldPosition(a.a.xyz,a.color.w),worldPosition(a.b.xyz,a.color.w));
- o.rect.w=f32(clipSet(instances[u32(a.color.w)].normal[3].z));return o;
+ let flags=instances[u32(a.color.w)].normal[3].z;
+ o.rect.w=f32(clipSet(flags));
+ if onTop(flags) && o.clip.z<=o.clip.w {o.clip.z=0.0;}
+ return o;
 }
 @vertex fn vs_ui(@builtin(vertex_index) vi:u32)->Out {let p=items[vi];var o:Out;let x=p.a.x/u.viewport.x*2.0-1.0;let y=1.0-p.a.y/u.viewport.y*2.0;o.clip=vec4<f32>(x,y,0.0,1.0);o.color=vec4<f32>(decode(p.color.rgb),p.color.a);o.uv=vec2<f32>(0.0);o.flags=vec4<f32>(0.0);return o;}
 fn boxOutput(vi:u32,ii:u32)->Out {

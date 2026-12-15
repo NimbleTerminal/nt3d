@@ -108,7 +108,14 @@ func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, 
 				return
 			}
 			_, _, z, w := f.Matrix.Transform(world)
-			if w <= 0 || z < 0 || z > w || z/w+bias > best {
+			if w <= 0 || z < 0 || z > w {
+				return
+			}
+			// A draw on top has its lines and points at the near plane.
+			if inst.OnTop && (kind == LinePrimitive || kind == ArrowPrimitive || kind == PointPrimitive && g.PointStyle.Shape != GaussianPoint) {
+				z, bias = 0, 0
+			}
+			if z/w+bias > best {
 				return
 			}
 			best = z/w + bias
@@ -555,7 +562,14 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 				return
 			}
 			_, _, z, w := f.Matrix.Transform(world)
-			if w <= 0 || z < 0 || z > w || z/w+bias > best {
+			if w <= 0 || z < 0 || z > w {
+				return
+			}
+			// A draw on top has its lines and points at the near plane.
+			if inst.OnTop && (kind == LinePrimitive || kind == ArrowPrimitive || kind == PointPrimitive && g.PointStyle.Shape != GaussianPoint) {
+				z, bias = 0, 0
+			}
+			if z/w+bias > best {
 				return
 			}
 			best = z/w + bias

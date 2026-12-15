@@ -287,3 +287,66 @@ func TestGPUNodeClipCutsEveryPrimitiveAndShadows(t *testing.T) {
 		t.Errorf("%d of %d GPU picks differ from Scene.Pick in the clipped scene, and %d in the whole one", clipped, len(pixels), plain)
 	}
 }
+
+// The GPU draws a node's lines, arrows and points on top of everything as
+// the software renderer does, over surfaces and over a volume, and picks
+// its points there.
+func TestGPUNodeOnTopMatchesSoftware(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+	v := testPhantom(t, VolumeUint8, [3]int{40, 36, 20}, nt3dmath.Vec3{X: 1, Y: 1, Z: 2})
+	s, _ := phantomScene(t, v, VolumeStyle{Mode: VolumeComposite, Transfer: brickTransfer})
+	center := v.Bounds().Min.Add(v.Bounds().Max).Scale(.5)
+	marks := Geometry{LineWidth: 3,
+		Lines:  CrosshairLines(center, 14, color.RGBA{255, 230, 0, 255}),
+		Arrows: []Arrow{{Start: center.Add(nt3dmath.Vec3{X: -12, Y: 6}), End: center.Add(nt3dmath.Vec3{X: 10, Y: -8, Z: 5}), Width: 3, HeadSize: 9, Color: color.RGBA{0, 255, 160, 255}}},
+	}
+	id, err := s.SetGeometry("marks", marks)
+	check(t, err)
+	dots := Geometry{PointStyle: PointStyle{Units: PixelUnits}}
+	for i := range 12 {
+		dots.Points = append(dots.Points, Point{Position: center.Add(nt3dmath.Vec3{X: float32(i-6) * 2.5, Y: float32(i%3-1) * 4, Z: -3}), Radius: 4, Color: color.RGBA{255, 80, 200, 255}})
+	}
+	dotsID, err := s.SetGeometry("dots", dots)
+	check(t, err)
+	camera := Camera{Projection: Perspective, Elevation: 25, Azimuth: 40}.Fit(v.Bounds(), 1)
+	render := func() (Frame, image.Image, image.Image) {
+		f, err := s.Frame(camera, 160, 160)
+		check(t, err)
+		got, err := session.RenderToImage(f)
+		check(t, err)
+		want, err := NewSoftwareRenderer().Render(f)
+		check(t, err)
+		return f, got, want
+	}
+	_, hidden, _ := render()
+	check(t, s.SetNodeOnTop(id, true))
+	check(t, s.SetNodeOnTop(dotsID, true))
+	f, got, want := render()
+	mean, far := volumeDiff(want, got)
+	t.Logf("mean %.3f, %.2f%% far", mean, far*100)
+	if mean > 1 || far > .02 {
+		t.Errorf("on top, differs from software by a mean of %.3f, %.2f%% far", mean, far*100)
+	}
+	if changed, _ := volumeDiff(hidden, got); changed < .3 {
+		t.Errorf("putting the marks on top changed the picture by only %.3f", changed)
+	}
+	// A point behind the bar is picked through it.
+	target := pickTarget(t, dev, f.Width, f.Height, image.Rectangle{})
+	found := 0
+	for i := range dots.Points {
+		x, y, _, ok := f.Project(dots.Points[i].Position)
+		if !ok {
+			continue
+		}
+		picks := gpuPick(t, dev, session, f, target, [][2]int{{int(x), int(y)}}, nil)
+		if picks[0].Hit && picks[0].Node == dotsID {
+			found++
+		}
+	}
+	if found != len(dots.Points) {
+		t.Errorf("%d of %d points on top were picked on the GPU", found, len(dots.Points))
+	}
+}

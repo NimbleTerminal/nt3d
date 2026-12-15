@@ -10,6 +10,10 @@ Nothing that compiled against v0.15.0 stops compiling. The guide has a new page 
 
 - `SectionContour` and `SectionCap` give the lines in which a plane cuts a mesh's triangles and a flat cap over the loops they close, holes left open, for showing a cut through a closed surface as solid.
 
+### On top
+
+- `Scene.SetNodeOnTop` (`NodeOnTop`, `Draw.OnTop`) draws a node's lines, arrows and points over everything else in the picture, surfaces and volumes alike, in the software renderer and on the GPU, and picks them first.
+
 ### Volumes (`Volume`, `VolumeStyle`), experimental
 
 - `VolumeStyle.SectionOpacity` displays a windowed grayscale cross-section on the first clipping plane in software and WebGPU.

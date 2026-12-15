@@ -104,6 +104,17 @@ _ = scene.SetNodeClip(study, []nt3d.ClipPlane{cut})
 
 A cut through a closed mesh shows its inside. `SectionCap(geometry, plane, color)` returns a flat surface that closes it, facing the side that is cut away, and `SectionContour(geometry, plane, color)` the lines where the plane cuts its triangles, for `Geometry.Lines`. Both take the plane in the geometry's own coordinates and read every triangle, so they cost what the mesh's size costs each time the plane moves; the cap also works on the loops' corners, in time that grows with their square. A cap suits a closed surface whose faces point outward: it tells solid from cavity by the way each loop turns, fills a ring and leaves its hole open. Put the cap and the contour on a node the plane itself does not cut, since they lie exactly on it.
 
+## On top
+
+`SetNodeOnTop(id, true)` draws a node's lines, arrows and points over everything else in the picture, whatever is in front of them, surfaces and volumes alike: a crosshair that must stay in sight, the handles of a control, a path through a wall.
+
+```go
+marks, _ := scene.SetGeometry("marks", nt3d.Geometry{Lines: nt3d.CrosshairLines(at, 2, yellow), LineWidth: 2})
+_ = scene.SetNodeOnTop(marks, true)
+```
+
+They are drawn as if at the camera's near plane, in both renderers, and picked before whatever they are drawn over. The node's triangles, boxes and Gaussian splats stay where they are, and the nodes under it are not affected.
+
 ## Sharing geometry
 
 When many nodes show the same mesh, like a forest of one tree or a field of markers, make it shared:
