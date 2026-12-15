@@ -1033,3 +1033,16 @@ func ExampleVolume_Sample() {
 	// at height 6 the field is 200 true
 	// at height 6.5 the field is 0 false
 }
+
+// A section at z = 3.5 shows the interpolated field between two sample
+// layers. Moving the plane changes only the style.
+func ExampleVolumeStyle_section() {
+	style := nt3d.VolumeStyle{
+		Mode:           nt3d.VolumeComposite,
+		Clip:           []nt3d.VolumeClip{{Normal: nt3dmath.Vec3{Z: 1}, Offset: 3.5}},
+		SectionOpacity: .8,
+	}
+	style.Clip[0].Offset += 1
+	fmt.Println(style.Clip[0].Offset)
+	// Output: 4.5
+}

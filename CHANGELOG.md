@@ -6,6 +6,8 @@ Nothing that compiled against v0.15.0 stops compiling. The guide has a new page 
 
 ### Volumes (`Volume`, `VolumeStyle`), experimental
 
+- `VolumeStyle.SectionOpacity` displays a windowed grayscale cross-section on the first clipping plane in software and WebGPU.
+
 Volumes are experimental: `VolumeGrid`, `VolumeStyle` and the rest of the volume API may change in a later release without the usual before-and-after notice, until an application has been built on them.
 
 - A `Volume` (`NewVolume`, `VolumeGrid`, `VolumeFormat`, `ErrVolume`, `MaxVolumeDimension`, `MaxVolumeBytes`) is a dense 3D scalar field: a grid of `uint8`, `int16`, `uint16` or finite `float32` samples kept as they are given, i fastest, each a point at its integer grid coordinates, placed in local coordinates by an `Origin`, unit `Axes` (tilted or left-handed ones included) and a `Spacing` that is applied there and nowhere else. It never changes and is shared by pointer, so a frame snapshot costs a pointer. `Geometry.Volume` shows one, alone in its geometry; its `Bounds` count in culling, `Scene.Bounds` and `Camera.Fit`. `Volume.Sample` and `At` read the field as the renderers do, for slices and probes, through `LocalToGrid` and `GridToLocal`.

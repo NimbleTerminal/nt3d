@@ -39,6 +39,7 @@ type volumeCaster struct {
 	step               float32
 	clips              [MaxVolumeClips][4]float32
 	clipCount          int
+	sectionOpacity     float32
 	// lut is the transfer function. Its alpha is the opacity itself for
 	// VolumeMIP and, for VolumeComposite, what one whole step absorbs,
 	// 1-(1-a)^stepLengths, so that a ray raises nothing to a power as it
@@ -70,6 +71,7 @@ func newVolumeCaster(f *Frame, d *Draw, width, height int) (c volumeCaster, ok b
 	c.right, c.up, c.forward = f.skyBasis()
 	c.width, c.height = float32(width), float32(height)
 	c.mode = style.Mode
+	c.sectionOpacity = style.SectionOpacity
 	c.lo, c.scale = style.scalarRange(v)
 	var opacityLength float32
 	c.step, opacityLength = style.lengths(v)
@@ -147,9 +149,13 @@ func (c *volumeCaster) cast(px, py, depth float32) (out [4]float32) {
 		t1 = stop.Sub(origin).Dot(dir)
 	}
 	ol, dl := c.toLocal.Point(origin), c.toLocal.Direction(dir)
+	var sectionT, sectionDir float32
 	for i := range c.clipCount {
 		n := nt3dmath.Vec3{X: c.clips[i][0], Y: c.clips[i][1], Z: c.clips[i][2]}
 		a, b := n.Dot(ol)-c.clips[i][3], n.Dot(dl)
+		if i == 0 && c.sectionOpacity > 0 && b != 0 {
+			sectionT, sectionDir = -a/b, b
+		}
 		switch {
 		case b > 0:
 			t0 = max(t0, -a/b)
@@ -188,13 +194,29 @@ func (c *volumeCaster) cast(px, py, depth float32) (out [4]float32) {
 	n := int(count)
 	switch c.vol.format {
 	case VolumeUint8:
-		return castSamples(c, c.vol.u8, start, along, n, stride, weight, rest)
+		out = castSamples(c, c.vol.u8, start, along, n, stride, weight, rest)
 	case VolumeInt16:
-		return castSamples(c, c.vol.i16, start, along, n, stride, weight, rest)
+		out = castSamples(c, c.vol.i16, start, along, n, stride, weight, rest)
 	case VolumeUint16:
-		return castSamples(c, c.vol.u16, start, along, n, stride, weight, rest)
+		out = castSamples(c, c.vol.u16, start, along, n, stride, weight, rest)
+	default:
+		out = castSamples(c, c.vol.f32, start, along, n, stride, weight, rest)
 	}
-	return castSamples(c, c.vol.f32, start, along, n, stride, weight, rest)
+	// A fixed plane may face away from the camera after orbiting.
+	if sectionDir != 0 && sectionT >= t0 && sectionT <= t1 {
+		p := og.Add(dg.Scale(sectionT))
+		gray := min(max((c.vol.sample(p.X, p.Y, p.Z)-c.lo)*c.scale, 0), 1)
+		a := c.sectionOpacity
+		for k := range 3 {
+			if sectionDir > 0 {
+				out[k] = a*gray + (1-a)*out[k]
+			} else {
+				out[k] += a * gray * (1 - out[3])
+			}
+		}
+		out[3] += a * (1 - out[3])
+	}
+	return out
 }
 
 // castSamples walks a ray's stretch inside the field: n steps of stride

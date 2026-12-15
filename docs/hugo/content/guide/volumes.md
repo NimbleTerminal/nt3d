@@ -61,6 +61,11 @@ A geometry with a `Volume` holds nothing else. Put the mesh that goes with it on
 | `OpacityLength` | The length of ray, in local units, over which a sample of opacity *a* absorbs *a* | The smallest spacing: opacity per voxel |
 | `Step` | The distance between a ray's samples, in local units | Half the smallest spacing |
 | `Clip` | Up to `MaxVolumeClips` planes, in local coordinates; only where `Normal·p ≥ Offset` is the volume drawn | No planes |
+| `SectionOpacity` | Grayscale opacity from 0 to 1 at the first clip plane | No section |
+
+To show a cross-section, set `SectionOpacity` to 0.8 and use `VolumeComposite` with a translucent transfer function. The renderer interpolates the scalar at the plane and maps it through `Range` to grayscale. The transfer function controls the surrounding volume independently. Orbiting behind the plane puts the retained volume in front of the section.
+
+For a maximum intensity projection through a slab, leave `SectionOpacity` at zero and set `Mode` to `VolumeMIP`. Use a unit normal **n** and offset **d** on the first plane. Give the second plane normal **−n** and offset **−(d + thickness)** in local units.
 
 **Maximum intensity projection** shows, for each pixel, the largest sample on its ray. The maximum is taken of the samples themselves, interpolated, before any mapping; that one value is then mapped through `Range` and `Transfer`, and its opacity is how much of the pixel it covers. With the default transfer function over a black background, that is the familiar gray projection.
 

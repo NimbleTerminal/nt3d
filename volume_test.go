@@ -968,3 +968,29 @@ func TestVolumeFloat32Samples(t *testing.T) {
 		t.Errorf("a constant float field maps from %v at %v a unit; want 7 and 1", lo, inverse)
 	}
 }
+
+// A section samples the actual intersection, even between two signed samples.
+// A foreground depth stop must hide the section as well as the volume.
+func TestVolumeSection(t *testing.T) {
+	vol, err := NewVolume(VolumeGrid{Size: [3]int{1, 1, 2}, Int16: []int16{-1000, 1000}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := nt3dmath.Identity()
+	c := volumeCaster{vol: vol, inverse: id, toLocal: id, toGrid: id, width: 1, height: 1, step: .5, lo: -1000, scale: 1. / 2000, clipCount: 1, sectionOpacity: .8}
+	for _, sign := range []float32{1, -1} {
+		c.clips[0] = [4]float32{0, 0, sign, .25 * sign}
+		if got := c.cast(.5, .5, 1); got != [4]float32{.2, .2, .2, .8} {
+			t.Fatal(got)
+		}
+		if got := c.cast(.5, .5, .1); got != [4]float32{} {
+			t.Fatal(got)
+		}
+	}
+	for _, a := range []float32{-1, 2, float32(math.NaN())} {
+		s := VolumeStyle{SectionOpacity: a, Clip: []VolumeClip{{Normal: nt3dmath.Vec3{Z: 1}}}}
+		if s.validate() == nil {
+			t.Fatal(a)
+		}
+	}
+}

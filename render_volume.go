@@ -90,7 +90,7 @@ func (c *volumeCaster) uniform(dst []byte) []byte {
 	dst = appendFloats(dst, c.up.X, c.up.Y, c.up.Z, float32(c.clipCount))
 	dst = appendFloats(dst, c.forward.X, c.forward.Y, c.forward.Z, flag(c.vol.format == VolumeInt16))
 	dst = appendFloats(dst, float32(c.vol.size[0]), float32(c.vol.size[1]), float32(c.vol.size[2]), c.step)
-	dst = appendFloats(dst, c.lo, c.scale, c.stepLengths, 0)
+	dst = appendFloats(dst, c.lo, c.scale, c.stepLengths, c.sectionOpacity)
 	for i := range c.clips {
 		dst = appendFloats(dst, c.clips[i][:]...)
 	}

@@ -86,6 +86,8 @@ func TestGPUVolumeMatchesSoftware(t *testing.T) {
 				Camera{Elevation: 50, Azimuth: 200}.Fit(v.Bounds(), 1), nt3dmath.Identity(), true},
 			{"composite, clipped", VolumeStyle{Mode: VolumeComposite, Transfer: transfer, Step: .35, Clip: []VolumeClip{{Normal: nt3dmath.Vec3{X: 1, Y: .4, Z: .2}, Offset: 22}}},
 				Camera{Projection: Perspective, Elevation: 30, Azimuth: 20}.Fit(v.Bounds(), 1), nt3dmath.Identity(), false},
+			{"section", VolumeStyle{Mode: VolumeComposite, SectionOpacity: .76, Transfer: transfer, Clip: []VolumeClip{{Normal: nt3dmath.Vec3{Z: -1}, Offset: -18}}},
+				Camera{Elevation: 35, Azimuth: -60}.Fit(v.Bounds(), 1), nt3dmath.Identity(), false},
 			{"composite, camera inside", VolumeStyle{Mode: VolumeComposite, Transfer: transfer, OpacityLength: 6},
 				Camera{Projection: Perspective, FOV: 70, Near: .5, Far: 400}.LookAt(center.Add(nt3dmath.Vec3{X: 3, Y: -2, Z: 1}), center.Add(nt3dmath.Vec3{X: 30, Y: 8, Z: 4})), nt3dmath.Identity(), false},
 			{"composite, transformed", VolumeStyle{Mode: VolumeComposite, Transfer: transfer, OpacityLength: 3},

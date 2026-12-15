@@ -431,6 +431,10 @@ type VolumeStyle struct {
 	Step float32
 	// Clip cuts the volume by planes, at most MaxVolumeClips of them.
 	Clip []VolumeClip
+	// SectionOpacity blends a grayscale sample of the first clip plane at
+	// its actual depth. Range controls grayscale independently of Transfer.
+	// Zero disables the section. One makes it opaque.
+	SectionOpacity float32
 }
 
 func (s *VolumeStyle) validate() error {
@@ -451,6 +455,9 @@ func (s *VolumeStyle) validate() error {
 			return fmt.Errorf("%w: transfer stop values must be 0..1 and not decrease", ErrVolume)
 		}
 	}
+	if !(s.SectionOpacity >= 0 && s.SectionOpacity <= 1) || s.SectionOpacity > 0 && len(s.Clip) == 0 {
+		return fmt.Errorf("%w: section opacity must be in [0,1] and requires a clip plane when enabled", ErrVolume)
+	}
 	if len(s.Clip) > MaxVolumeClips {
 		return fmt.Errorf("%w: %d clip planes, more than MaxVolumeClips (%d)", ErrVolume, len(s.Clip), MaxVolumeClips)
 	}
@@ -464,7 +471,7 @@ func (s *VolumeStyle) validate() error {
 
 // zero reports whether a style holds nothing.
 func (s *VolumeStyle) zero() bool {
-	return s.Mode == 0 && s.Range == ([2]float32{}) && s.Transfer == nil && s.OpacityLength == 0 && s.Step == 0 && s.Clip == nil
+	return s.Mode == 0 && s.Range == ([2]float32{}) && s.Transfer == nil && s.OpacityLength == 0 && s.Step == 0 && s.Clip == nil && s.SectionOpacity == 0
 }
 
 // validateVolumeGeometry checks a geometry's volume and style, and that it

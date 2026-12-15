@@ -21,9 +21,9 @@ const farAway: f32 = 1e30;
 // spare component of each vector holds a scalar: eye.w is 1 for a
 // perspective frame; right.w the mode, 0 MIP or 1 composite; up.w how many
 // clip planes; forward.w 1 when the samples are signed; size.w the step, in
-// local units. map is the range's low end, one over its width, and a step
-// in opacity lengths. opacity packs the table's straight opacities four to
-// a vector.
+// local units. map is the range's low end, one over its width, a step in
+// opacity lengths and section opacity. opacity packs the table's straight
+// opacities four to a vector.
 struct VolumeUniforms {
  inverse: mat4x4<f32>,
  toLocal: mat4x4<f32>,
@@ -141,11 +141,14 @@ fn stepOpacity(a: f32, lengths: f32) -> f32 {
  if stop.w != 0.0 {t1 = dot(stop.xyz - origin, dir);}
  let ol = (v.toLocal * vec4<f32>(origin, 1.0)).xyz;
  let dl = (v.toLocal * vec4<f32>(dir, 0.0)).xyz;
+ var sectionT = 0.0;
+ var sectionDir = 0.0;
  let clipCount = u32(v.up.w);
  for (var i = 0u; i < clipCount; i++) {
   let plane = v.clips[i];
   let a = dot(plane.xyz, ol) - plane.w;
   let b = dot(plane.xyz, dl);
+  if i == 0u && v.map.w > 0.0 && b != 0.0 {sectionT = -a / b; sectionDir = b;}
   if b > 0.0 {t0 = max(t0, -a / b);}
   else if b < 0.0 {t1 = min(t1, -a / b);}
   else if a < 0.0 {return none;}
@@ -216,7 +219,14 @@ fn stepOpacity(a: f32, lengths: f32) -> f32 {
  if !composite {
   if last == 0 {return none;}
   let rgba = transfer(mapped(most));
-  return vec4<f32>(rgba.rgb * rgba.a, rgba.a);
+  color = rgba.rgb * rgba.a;
+  through = 1.0 - rgba.a;
+ }
+ if sectionDir != 0.0 && sectionT >= t0 && sectionT <= t1 {
+  let face = vec3<f32>(clamp((field(og + dg * sectionT) - v.map.x) * v.map.y, 0.0, 1.0));
+  if sectionDir > 0.0 {color = mix(color, face, v.map.w);}
+  else {color += face * v.map.w * through;}
+  through *= 1.0 - v.map.w;
  }
  return vec4<f32>(color, 1.0 - through);
 }
