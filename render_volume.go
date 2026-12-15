@@ -495,6 +495,22 @@ func (g *gpuRenderer) volumeRemaining(v *Volume) (bytes int64, items int) {
 	return min(v.ByteSize(), budget.filled().Bytes), 1
 }
 
+// SetVolumeBudget sets what the renderer's device spends on volumes, from
+// the next frame that draws one: see VolumeBudget and VolumeHolder.
+func (g *gpuRenderer) SetVolumeBudget(b VolumeBudget) {
+	g.mu.Lock()
+	g.setVolumeBudget(b)
+	g.mu.Unlock()
+}
+
+// VolumeResidency reports what the renderer's device holds of a volume: see
+// VolumeHolder.
+func (g *gpuRenderer) VolumeResidency(v *Volume) (VolumeResidency, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.volumeResidency(v)
+}
+
 // setVolumeBudget sets what the device spends on volumes, from when a frame
 // next draws one.
 func (g *gpuRenderer) setVolumeBudget(b VolumeBudget) {
@@ -990,3 +1006,8 @@ func (g *gpuRenderer) releaseVolumes() {
 	}
 	*vs = gpuVolumes{}
 }
+
+var (
+	_ VolumeHolder = (*gpuRenderer)(nil)
+	_ VolumeHolder = (*GPUSession)(nil)
+)

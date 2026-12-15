@@ -315,6 +315,12 @@ func (m *Model) Failed() error { return m.failed }
 // RenderMode returns the currently active render mode (including automatic fallbacks).
 func (m *Model) RenderMode() RenderMode { return m.renderMode }
 
+// Renderer returns the GPU renderer the model draws with when its mode is
+// the GPU's, for what a renderer may be asked beyond drawing, such as
+// nt3d.VolumeHolder. It is replaced when the model falls back from the GPU
+// and returns to it.
+func (m *Model) Renderer() nt3d.Renderer { return m.renderer }
+
 // FrameRate is how many frames a second the widget has shown, over the last
 // second; zero once a second has passed without one. Frames are drawn as the
 // scene or camera changes, and at most 30 a second while it turns itself.

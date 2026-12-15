@@ -25,16 +25,19 @@ move to Done with their commit; git history has the details.
   selection into a dense per-frame buffer would address.
 
 - [ ] **Volume follow-ups** (`Volume`, drawn whole or in bricks of one level of detail):
-  grids larger than a 3D texture, bricked and streamed; skipping empty space (a
-  coarse occupancy grid would cut most of a sparse scan's samples);
-  gradient lighting and isosurfaces; slice planes and reformatted stacks
-  drawn by the engine, not only read through `Volume.Sample`; mixing
-  overlapping volumes, and transparent meshes inside one, sample by sample
-  instead of whole; picking what a ray meets inside; jittered ray starts
+  coarser levels of bricks, to show while the fine ones load and where the
+  budget runs out; leaping empty bricks along a ray instead of stepping
+  through them; isosurfaces; mixing overlapping volumes, and transparent
+  meshes inside one, sample by sample instead of whole; 16-bit labels, and
+  labels in bricks; a gradient texture where on-demand gradients are too
+  slow; clip planes for lines, points, outlines and shadows, and caps drawn
+  by the GPU instead of made on the CPU; drawing lines and points on top of
+  everything in any scene, as a volume's own marks are; jittered ray starts
   against the banding a coarse slice spacing shows; filtered `r16unorm`
   where a device offers it, in place of eight reads a sample; releasing
-  the CPU samples after upload (`SetReleaseCPU`); and measuring the
-  shader on phones.
+  the CPU samples after upload (`SetReleaseCPU`); controls for the demo
+  from ntimgui, which nt3d's demos do not link; and measuring bricks,
+  lighting and labels on Vulkan and on phones and integrated GPUs.
 - [ ] **Shared points, lines, and boxes**, only if something needs them
   (particles don't: they are many positions, not many copies): charts
   keep all their markers in one geometry, already one upload and draw,
@@ -154,6 +157,14 @@ move to Done with their commit; git history has the details.
   a transfer function and clip planes, with rays stopped at opaque
   surfaces; software and GPU pixels compared, every shader kind compiled
   in a browser, fuzzed, and benchmarked (`docs/performance/volume.md`).
+  Then, for the first application built on it: bricks within a memory
+  budget for volumes larger than a texture or supplied by a `VolumeSource`,
+  with residency reported; sections, slabs and camera-facing planes with
+  antialiased outlines; clip planes on scene nodes that cut meshes and
+  volumes together, with contours and caps; CPU picking of volumes;
+  gradient lighting; opacity and section transfer functions; label fields
+  with brush updates and smoothed, simplified label surfaces; marks and
+  screen projection; and the demo showing each.
 - **NVIDIA GB10 Vulkan parity across `nt3d` (`ntgpuimage` v0.7.0, `gogpu/wgpu` v0.35.7 / `neomantra/wgpu@84bcc0aa131c`, `gogpu/naga` v0.22.8)**:
   root, `host`, and example modules build against tagged `ntgpuimage` v0.7.0,
   upstream `naga` v0.22.8, and the rebased `local/v0.35.7-fixes` `wgpu` fork;

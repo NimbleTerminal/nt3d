@@ -56,6 +56,18 @@ type BindingLimiter interface {
 	BindingLimit() (int, error)
 }
 
+// VolumeHolder is a renderer or session that holds volumes on a GPU, and so
+// has a budget for them and knows what it holds of each; the GPU renderer
+// and GPUSession do.
+type VolumeHolder interface {
+	// SetVolumeBudget sets what the device spends on volumes, from the next
+	// frame that draws one.
+	SetVolumeBudget(VolumeBudget)
+	// VolumeResidency reports what the device holds of a volume, as of the
+	// last frame that drew it, and whether it holds anything of it.
+	VolumeResidency(*Volume) (VolumeResidency, bool)
+}
+
 // AdoptBindingLimit raises the binding limit (SetBindingLimit) to what r's
 // device holds, when r is a BindingLimiter, and returns the limit in force.
 // Any other value leaves the limit as it is. When the device cannot be

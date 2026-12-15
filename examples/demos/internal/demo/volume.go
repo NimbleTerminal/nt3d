@@ -158,14 +158,29 @@ const volumeScale = 1.0 / 60
 // first shown and kept: switching back uploads nothing. sourced are the
 // same fields supplied a brick at a time, which a renderer draws in bricks.
 type volumeScene struct {
-	volumes        []*nt3d.Volume
-	sourced        []*nt3d.Volume
-	bricks         bool
-	node, bar      nt3d.NodeID
-	field          int
-	mode           nt3d.VolumeMode
-	look, window   int
-	cut            bool
+	volumes      []*nt3d.Volume
+	sourced      []*nt3d.Volume
+	bricks       bool
+	node, bar    nt3d.NodeID
+	field        int
+	mode         nt3d.VolumeMode
+	look, window int
+	// cut is how the volume is cut: not at all, by a plane that faces the
+	// camera, by that plane locked where it last faced, or by the locked
+	// plane with a slab's projection on it. offset walks the plane through.
+	cut    int
+	offset float32
+	locked nt3d.ClipPlane
+	// lit lights the composited volume by its gradient, and draft draws
+	// it as it would be drawn while it moves: unlit, at three times the step.
+	lit, draft bool
+	// labels is how each field's segmentation is shown: not at all, filled
+	// on sections, outlined on sections, or in the volume as well.
+	labels   int
+	segments []*nt3d.VolumeLabels
+	// picked is what the last pick found, and marked whether it is shown.
+	picked         nt3d.VolumeHit
+	marked         bool
 	turn           float64 // Radians the volume has turned.
 	lastTime       float64
 	bytes, samples int
@@ -176,7 +191,7 @@ func volumeCamera(c *nt3d.Camera) {
 }
 
 func (d *demo) setupVolume() error {
-	d.volume = &volumeScene{mode: nt3d.VolumeComposite, look: 1, volumes: make([]*nt3d.Volume, len(volumeFields)), sourced: make([]*nt3d.Volume, len(volumeFields))}
+	d.volume = &volumeScene{mode: nt3d.VolumeComposite, look: 1, volumes: make([]*nt3d.Volume, len(volumeFields)), sourced: make([]*nt3d.Volume, len(volumeFields)), segments: make([]*nt3d.VolumeLabels, len(volumeFields))}
 	d.scene.SetLook(nt3d.Look{
 		Background: color.RGBA{10, 12, 20, 255},
 		Lighting: nt3d.Lighting{
@@ -219,12 +234,80 @@ func (d *demo) volumeStyle(v *nt3d.Volume) nt3d.VolumeStyle {
 		// stays faint through its whole thickness.
 		OpacityLength: 4,
 	}
-	if s.cut {
-		// Keep the half behind a plane through the center, tilted to show
-		// the inside of both inclusions.
-		style.Clip = []nt3d.VolumeClip{{Normal: nt3dmath.Vec3{X: -.8, Y: .5, Z: -.3}}}
+	if s.cut != volumeWhole {
+		// A plane square to the view, walked through the volume by its
+		// offset; or the plane it last was, locked in the volume, which the
+		// camera can then look at from the side.
+		plane := nt3d.ClipPlane{Facing: true, Offset: s.offset}
+		if s.cut != volumeCutFacing {
+			plane = s.locked
+		}
+		section := nt3d.VolumeSection{Plane: plane, Outline: nt3d.VolumeOutline{Color: color.RGBA{0, 224, 255, 255}}}
+		if s.cut == volumeCutSlab {
+			section.Thickness, section.Slab = 12, nt3d.VolumeSlabMax
+		}
+		style.Clip, style.Sections = []nt3d.ClipPlane{plane}, []nt3d.VolumeSection{section}
+	}
+	style.Box = nt3d.VolumeOutline{Color: color.RGBA{255, 255, 255, 50}, Width: 1}
+	if s.lit && !s.draft {
+		style.Lighting = nt3d.VolumeLighting{Ambient: .3, Diffuse: .7, Specular: .25}
+	}
+	if s.draft {
+		spacing := v.Spacing()
+		style.Step = 1.5 * min(spacing.X, spacing.Y, spacing.Z)
+	}
+	switch s.labels {
+	case volumeLabelsFilled:
+		style.Labels = []nt3d.VolumeLabel{{}, {Color: color.RGBA{255, 110, 40, 110}}, {Color: color.RGBA{70, 220, 255, 110}}}
+	case volumeLabelsOutlined:
+		style.Labels = []nt3d.VolumeLabel{{}, {Color: color.RGBA{255, 110, 40, 255}, Outline: true}, {Color: color.RGBA{70, 220, 255, 255}, Outline: true}}
+	case volumeLabelsSolid:
+		style.Labels = []nt3d.VolumeLabel{{}, {Color: color.RGBA{255, 110, 40, 160}, Solid: .5}, {Color: color.RGBA{70, 220, 255, 160}, Solid: .12}}
+	}
+	if s.marked {
+		cross := nt3d.CrosshairLines(s.picked.Local, 9, color.RGBA{255, 230, 0, 255})
+		style.Lines = nt3d.VolumeLines(cross, 2, true)
 	}
 	return style
+}
+
+const (
+	volumeWhole = iota
+	volumeCutFacing
+	volumeCutLocked
+	volumeCutSlab
+	volumeCuts
+)
+
+const (
+	volumeLabelsOff = iota
+	volumeLabelsFilled
+	volumeLabelsOutlined
+	volumeLabelsSolid
+	volumeLabelModes
+)
+
+// segment is a field's synthetic segmentation: label 1 on its brightest
+// samples, the upper third of its range, and label 2 on the middle third.
+func segment(v *nt3d.Volume) (*nt3d.VolumeLabels, error) {
+	size := v.Size()
+	lo, hi := v.Range()
+	labels := make([]uint8, size[0]*size[1]*size[2])
+	at := 0
+	for k := range size[2] {
+		for j := range size[1] {
+			for i := range size[0] {
+				switch s, _ := v.At(i, j, k); {
+				case s > lo+(hi-lo)*2/3:
+					labels[at] = 1
+				case s > lo+(hi-lo)/3:
+					labels[at] = 2
+				}
+				at++
+			}
+		}
+	}
+	return nt3d.NewVolumeLabels(size, labels)
 }
 
 // showVolume sets the node's geometry from the demo's state. Only the first
@@ -252,7 +335,20 @@ func (d *demo) showVolume() error {
 	}
 	size := v.Size()
 	s.bytes, s.samples = v.Bytes(), size[0]*size[1]*size[2]
-	if err := d.scene.SetNodeGeometry(s.node, nt3d.Geometry{Volume: v, VolumeStyle: d.volumeStyle(v)}); err != nil {
+	g := nt3d.Geometry{Volume: v, VolumeStyle: d.volumeStyle(v)}
+	if s.labels != volumeLabelsOff {
+		// The segmentation is made of the held samples, the first time it
+		// is shown, and laid over the field however it is supplied.
+		if s.segments[s.field] == nil {
+			l, err := segment(s.volumes[s.field])
+			if err != nil {
+				return err
+			}
+			s.segments[s.field] = l
+		}
+		g.VolumeLabels = s.segments[s.field]
+	}
+	if err := d.scene.SetNodeGeometry(s.node, g); err != nil {
 		return err
 	}
 	return d.placeVolume()
@@ -340,10 +436,77 @@ func bricksOf(v *nt3d.Volume) (*nt3d.Volume, error) {
 	})
 }
 
-func (d *demo) toggleVolumeCut() error {
-	d.volume.cut = !d.volume.cut
+// cycleVolumeCut steps through the ways the volume is cut. Locking takes
+// the plane that faces the camera now and fixes it in the volume.
+func (d *demo) cycleVolumeCut() error {
+	s := d.volume
+	s.cut = (s.cut + 1) % volumeCuts
+	if s.cut == volumeCutLocked {
+		v := s.volumes[s.field]
+		frame, err := d.scene.Frame(d.view.Camera(), 64, 64)
+		if err != nil {
+			return err
+		}
+		toward, ok := frame.VolumeView(s.node)
+		if !ok {
+			toward = nt3dmath.Vec3{X: 1}
+		}
+		s.locked = nt3d.ClipPlane{Facing: true, Offset: s.offset}.Resolve(v.Bounds(), toward)
+	}
 	return d.showVolume()
 }
+
+// moveVolumeCut walks the cutting plane through the volume, four local
+// units a step, whichever way it is held.
+func (d *demo) moveVolumeCut(step float32) error {
+	s := d.volume
+	if s.cut == volumeWhole {
+		return nil
+	}
+	if s.cut == volumeCutFacing {
+		s.offset += 4 * step
+	} else {
+		n := s.locked.Normal
+		s.locked.Offset += 4 * step * float32(math.Sqrt(float64(n.Dot(n))))
+	}
+	return d.showVolume()
+}
+
+func (d *demo) toggleVolumeLight() error {
+	d.volume.lit = !d.volume.lit
+	return d.showVolume()
+}
+
+func (d *demo) toggleVolumeDraft() error {
+	d.volume.draft = !d.volume.draft
+	return d.showVolume()
+}
+
+func (d *demo) cycleVolumeLabels() error {
+	d.volume.labels = (d.volume.labels + 1) % volumeLabelModes
+	return d.showVolume()
+}
+
+// pickVolume picks the volume through the middle of the view: the first
+// place that looks solid when it is composited, and its largest sample when
+// it is projected. A crosshair marks the place; picking again where there
+// is nothing takes it away.
+func (d *demo) pickVolume() error {
+	s := d.volume
+	const size = 256
+	frame, err := d.scene.Frame(d.view.Camera(), size, size)
+	if err != nil {
+		return err
+	}
+	find := nt3d.VolumePick{Find: nt3d.VolumeFindOpacity, Threshold: .3, Node: s.node}
+	if s.mode == nt3d.VolumeMIP {
+		find.Find = nt3d.VolumeFindMaximum
+	}
+	s.picked, s.marked = frame.PickVolume(size/2, size/2, find)
+	return d.showVolume()
+}
+
+func (d *demo) toggleVolumeCut() error { return d.cycleVolumeCut() }
 
 func (d *demo) volumeView(content string) string {
 	s := d.volume
@@ -352,19 +515,34 @@ func (d *demo) volumeView(content string) string {
 	if s.mode == nt3d.VolumeComposite {
 		mode = "composite"
 	}
-	cut := "whole"
-	if s.cut {
-		cut = "cut"
-	}
+	cut := [volumeCuts]string{"whole", "cut facing", "cut locked", "slab"}[s.cut]
 	if s.bricks {
 		cut += " · in bricks"
+		// What the GPU holds of them, when it is the GPU that draws.
+		if holder, ok := d.view.Renderer().(nt3d.VolumeHolder); ok && s.sourced[s.field] != nil {
+			if r, ok := holder.VolumeResidency(s.sourced[s.field]); ok && !r.Whole {
+				cut += fmt.Sprintf(" (%d of %d held, %d wanted, %.1f MB)", r.Held, r.Bricks, r.Wanted, float64(r.Bytes)/(1<<20))
+			}
+		}
+	}
+	if s.lit {
+		cut += " · lit"
+	}
+	if s.draft {
+		cut += " · draft"
+	}
+	if s.labels != volumeLabelsOff {
+		cut += " · labels " + [volumeLabelModes]string{"", "filled", "outlined", "solid"}[s.labels]
+	}
+	if s.marked {
+		cut += fmt.Sprintf(" · picked %v = %.0f, label %d", s.picked.Index, s.picked.Value, s.picked.Label)
 	}
 	turning := "still"
 	if d.animate {
 		turning = "turning"
 	}
 	w := volumeWindows[s.window]
-	return fmt.Sprintf("nt3d volume · m mode · t transfer · [ ] range · x cut · f field · b bricks · a turn · c fit · 1/2/3 backend · q quit\n%s\n%s · %s %d×%d×%d at %g×%g×%g, %.1f MB · %s · %s · range %.0f–%.0f%% · %s · %s · %s",
+	return fmt.Sprintf("nt3d volume · m mode · t transfer · [ ] range · x cut · , . move it · l light · s labels · p pick · n draft · f field · b bricks · a turn · c fit · 1/2/3 backend · q quit\n%s\n%s · %s %d×%d×%d at %g×%g×%g, %.1f MB · %s · %s · range %.0f–%.0f%% · %s · %s · %s",
 		content, d.rendering(), f.name, f.size[0], f.size[1], f.size[2], f.spacing.X, f.spacing.Y, f.spacing.Z, float64(s.bytes)/(1<<20),
 		mode, volumeLooks[s.look].name, w[0]*100, w[1]*100, cut, turning, d.status)
 }

@@ -87,3 +87,84 @@ func TestVolumeDemoControlsKeepTheSamples(t *testing.T) {
 		t.Error("turning did not move the node, or changed its volume")
 	}
 }
+
+// The volume demo's other controls: a plane that faces the camera, is
+// walked through the volume, locked in it and given a slab; gradient
+// lighting and a draft that drops it and lengthens the step; a
+// segmentation filled, outlined and drawn in the volume; a pick marked by
+// a crosshair; and the samples from a source. None of them replaces the
+// held samples, and every state draws.
+func TestVolumeDemoSectionsLightLabelsAndPick(t *testing.T) {
+	r, err := NewRunner("volume", nil, nil, nt3dmesh.ZUp, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	v := volumeDraw(t, r).Geometry.Volume
+	software := nt3d.NewSoftwareRenderer()
+	defer software.Close()
+	press := func(key string) nt3d.Geometry {
+		t.Helper()
+		r.SendKey(key)
+		f, err := r.Frame(r.Camera(), 96, 64)
+		if err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		if _, err := software.Render(f); err != nil {
+			t.Fatalf("%s: the frame does not draw: %v", key, err)
+		}
+		g := volumeDraw(t, r).Geometry
+		if g.Volume != v && !g.Volume.Sourced() {
+			t.Fatalf("%s replaced the volume", key)
+		}
+		return g
+	}
+	facing := press("x").VolumeStyle
+	if len(facing.Clip) != 1 || !facing.Clip[0].Facing || len(facing.Sections) != 1 || facing.Sections[0].Outline.Color.A == 0 {
+		t.Fatalf("x cuts by %+v with sections %+v; want a facing plane, its section and outline", facing.Clip, facing.Sections)
+	}
+	if moved := press(".").VolumeStyle; moved.Clip[0].Offset <= facing.Clip[0].Offset {
+		t.Errorf(". moved the plane from %v to %v", facing.Clip[0].Offset, moved.Clip[0].Offset)
+	}
+	locked := press("x").VolumeStyle
+	if locked.Clip[0].Facing || locked.Clip[0].Normal.Dot(locked.Clip[0].Normal) < .99 {
+		t.Fatalf("x again leaves the plane %+v; want it locked in the volume", locked.Clip[0])
+	}
+	if moved := press(",").VolumeStyle; moved.Clip[0].Offset >= locked.Clip[0].Offset || moved.Clip[0].Normal != locked.Clip[0].Normal {
+		t.Errorf(", moved the locked plane from %+v to %+v", locked.Clip[0], moved.Clip[0])
+	}
+	if slab := press("x").VolumeStyle; slab.Sections[0].Thickness <= 0 || slab.Sections[0].Slab != nt3d.VolumeSlabMax {
+		t.Errorf("x a third time gives the section %+v; want a slab's maximum", slab.Sections[0])
+	}
+	if whole := press("x").VolumeStyle; len(whole.Clip) != 0 || len(whole.Sections) != 0 {
+		t.Errorf("x a fourth time leaves %d clip planes", len(whole.Clip))
+	}
+	if lit := press("l").VolumeStyle; lit.Lighting.Diffuse == 0 {
+		t.Error("l did not light the volume")
+	}
+	if draft := press("n").VolumeStyle; draft.Lighting != (nt3d.VolumeLighting{}) || draft.Step == 0 {
+		t.Errorf("n draws with lighting %+v at step %v; want a draft", draft.Lighting, draft.Step)
+	}
+	press("n")
+	for i, want := range []struct{ outline, solid bool }{{false, false}, {true, false}, {false, true}} {
+		g := press("s")
+		if g.VolumeLabels == nil || len(g.VolumeStyle.Labels) != 3 || g.VolumeStyle.Labels[1].Outline != want.outline || (g.VolumeStyle.Labels[1].Solid > 0) != want.solid {
+			t.Fatalf("s, press %d: labels %v drawn as %+v", i+1, g.VolumeLabels != nil, g.VolumeStyle.Labels)
+		}
+		if g.VolumeLabels.Size() != v.Size() {
+			t.Fatalf("the segmentation is %v for a volume of %v", g.VolumeLabels.Size(), v.Size())
+		}
+	}
+	if off := press("s"); off.VolumeLabels != nil || off.VolumeStyle.Labels != nil {
+		t.Error("s a fourth time left the labels on")
+	}
+	if picked := press("p").VolumeStyle; len(picked.Lines) != 3 || !picked.Lines[0].Through {
+		t.Errorf("p marks its pick with %d lines; want a crosshair's three", len(picked.Lines))
+	}
+	if bricked := press("b"); !bricked.Volume.Sourced() || bricked.Volume.Size() != v.Size() {
+		t.Error("b did not show the field from a source")
+	}
+	if back := press("b"); back.Volume != v {
+		t.Error("b again did not show the held samples")
+	}
+}

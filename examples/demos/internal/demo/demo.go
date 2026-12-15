@@ -551,6 +551,10 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				err = d.stepDynamic()
 			}
 		case "p":
+			if d.volume != nil {
+				err = d.pickVolume()
+				break
+			}
 			if d.lights != nil {
 				d.cycleLightPost()
 				break
@@ -622,6 +626,10 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			d.flat = !d.flat
 			err = d.terrain()
 		case "l":
+			if d.volume != nil {
+				err = d.toggleVolumeLight()
+				break
+			}
 			if d.forest != nil {
 				err = d.cycleForestLOD()
 				break
@@ -653,6 +661,8 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			err = d.terrain()
 		case "s":
 			switch {
+			case d.volume != nil:
+				err = d.cycleVolumeLabels()
 			case d.toon != nil:
 				err = d.toggleToonShadows()
 			case d.fur != nil:
@@ -715,6 +725,14 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return d, d.stepSample(step)
 		case ",", ".":
+			if d.volume != nil {
+				step := float32(1)
+				if v.String() == "," {
+					step = -1
+				}
+				err = d.moveVolumeCut(step)
+				break
+			}
 			if d.camPath != nil {
 				delta := 500 * time.Millisecond
 				if v.String() == "," {
@@ -740,6 +758,10 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			d.toggleIndexing()
 		case "n":
+			if d.volume != nil {
+				err = d.toggleVolumeDraft()
+				break
+			}
 			if d.toon != nil {
 				err = d.cycleToonBands()
 				break
