@@ -927,7 +927,7 @@ func TestVolumeUniformMatchesTheShader(t *testing.T) {
 			strings.Contains(src, "var pages:") != bricked {
 			t.Errorf("variant %d does not hold exactly its own kind of texture", variant)
 		}
-		for _, placeholder := range []string{"MAX_STEPS", "LUT_SIZE", "LUT_QUARTER", "MAX_CLIPS", "OPAQUE"} {
+		for _, placeholder := range []string{"MAX_STEPS", "LUT_SIZE", "LUT_QUARTER", "MAX_CLIPS", "MAX_SECTIONS", "SLAB_STEPS", "MAX_EDGES", "EDGE_BIAS", "OPAQUE"} {
 			if strings.Contains(src, placeholder) {
 				t.Errorf("variant %d: %s is not filled in", variant, placeholder)
 			}
@@ -985,10 +985,11 @@ func TestVolumeSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := nt3dmath.Identity()
-	c := volumeCaster{vol: vol, inverse: id, toLocal: id, toGrid: id, width: 1, height: 1, step: .5, lo: -1000, scale: 1. / 2000, clipCount: 1, sectionOpacity: .8}
+	c := volumeCaster{vol: vol, inverse: id, toLocal: id, toGrid: id, width: 1, height: 1, step: .5, lo: -1000, scale: 1. / 2000, clipCount: 1, sectionCount: 1}
 	for _, sign := range []float32{1, -1} {
 		c.clips[0] = [4]float32{0, 0, sign, .25 * sign}
-		if got := c.cast(.5, .5, 1); got != [4]float32{.2, .2, .2, .8} {
+		c.sections[0] = casterSection{plane: c.clips[0], far: c.clips[0][3], opacity: .8, lo: c.lo, scale: c.scale, tint: [3]float32{1, 1, 1}}
+		if got := c.cast(.5, .5, 1); !near32(got[0], .2, 1e-6) || got[0] != got[1] || got[1] != got[2] || !near32(got[3], .8, 1e-6) {
 			t.Fatal(got)
 		}
 		if got := c.cast(.5, .5, .1); got != [4]float32{} {

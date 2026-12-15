@@ -107,6 +107,7 @@ func TestVolumeFromASourceDrawsAsTheSamplesHeldWhole(t *testing.T) {
 				"MIP":       {},
 				"composite": {Mode: VolumeComposite, Transfer: transfer},
 				"section":   {Mode: VolumeComposite, Transfer: transfer, Clip: []VolumeClip{cut}, SectionOpacity: .8},
+				"slab":      {Transfer: transfer, Sections: []VolumeSection{{Plane: cut, Thickness: 7, Slab: VolumeSlabMax, Opacity: .7}, {Plane: VolumeClip{Facing: true}, Transfer: true}}},
 			} {
 				for _, camera := range []Camera{
 					DefaultCamera().Fit(held.Bounds(), 1),

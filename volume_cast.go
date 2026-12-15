@@ -3,6 +3,7 @@
 package nt3d
 
 import (
+	"image/color"
 	"math"
 
 	nt3dmath "nimbleterminal.dev/nt3d/math"
@@ -39,7 +40,15 @@ type volumeCaster struct {
 	step               float32
 	clips              [MaxVolumeClips][4]float32
 	clipCount          int
-	sectionOpacity     float32
+	sections           [MaxVolumeSections]casterSection
+	sectionCount       int
+	linear             bool // The frame works in linear light.
+	// The outlines, as line segments on the screen, in the frame's pixels
+	// whatever the target's: frameScale takes the target's to them.
+	edges      [MaxVolumeOutlineEdges]casterEdge
+	edgeCount  int
+	frameScale [2]float32
+	frame      [2]float32
 	// lut is the transfer function. Its alpha is the opacity itself for
 	// VolumeMIP and, for VolumeComposite, what one whole step absorbs,
 	// 1-(1-a)^stepLengths, so that a ray raises nothing to a power as it
@@ -59,6 +68,13 @@ type volumeCaster struct {
 // newVolumeCaster prepares a frame's volume draw for casting at a target of
 // width by height pixels, and reports whether there is anything to cast.
 func newVolumeCaster(f *Frame, d *Draw, width, height int) (c volumeCaster, ok bool) {
+	return newVolumeCasterAt(f, d, width, height, 1)
+}
+
+// newVolumeCasterAt is newVolumeCaster for a target with so many pixels to
+// each of the picture's, as a supersampled one has: what is measured in
+// pixels, an outline's width, is measured in the picture's.
+func newVolumeCasterAt(f *Frame, d *Draw, width, height, pixels int) (c volumeCaster, ok bool) {
 	v := d.Geometry.Volume
 	if v == nil || v.id == 0 || width < 1 || height < 1 {
 		return c, false
@@ -78,17 +94,59 @@ func newVolumeCaster(f *Frame, d *Draw, width, height int) (c volumeCaster, ok b
 	c.right, c.up, c.forward = f.skyBasis()
 	c.width, c.height = float32(width), float32(height)
 	c.mode = style.Mode
-	c.sectionOpacity = style.SectionOpacity
+	c.linear = f.Linear
 	c.lo, c.scale = style.scalarRange(v)
 	var opacityLength float32
 	c.step, opacityLength = style.lengths(v)
+	// The view's direction in local coordinates, which facing planes take.
+	toward := c.toLocal.Direction(f.Forward)
+	plane := func(clip VolumeClip) [4]float32 {
+		clip = clip.Resolve(v.bounds, toward)
+		return [4]float32{clip.Normal.X, clip.Normal.Y, clip.Normal.Z, clip.Offset}
+	}
 	for _, clip := range style.Clip {
 		if c.clipCount == len(c.clips) {
 			break
 		}
-		c.clips[c.clipCount] = [4]float32{clip.Normal.X, clip.Normal.Y, clip.Normal.Z, clip.Offset}
+		c.clips[c.clipCount] = plane(clip)
 		c.clipCount++
 	}
+	section := func(sec VolumeSection) {
+		if c.sectionCount == len(c.sections) {
+			return
+		}
+		s := &c.sections[c.sectionCount]
+		c.sectionCount++
+		s.plane = plane(sec.Plane)
+		s.opacity = sec.Opacity
+		if s.opacity == 0 {
+			s.opacity = 1
+		}
+		// The slab's other face: Thickness beyond the plane, along a normal
+		// that need not be a unit one.
+		n := nt3dmath.Vec3{X: s.plane[0], Y: s.plane[1], Z: s.plane[2]}
+		s.far = s.plane[3] + sec.Thickness*float32(math.Sqrt(float64(n.Dot(n))))
+		s.slab, s.transfer = sec.Slab, sec.Transfer
+		s.lo, s.scale = c.lo, c.scale
+		if sec.Range != ([2]float32{}) {
+			s.lo, s.scale = sec.Range[0], 1/(sec.Range[1]-sec.Range[0])
+		}
+		s.tint = [3]float32{1, 1, 1}
+		if sec.Color != (color.RGBA{}) {
+			s.tint = [3]float32{float32(sec.Color.R) / 255, float32(sec.Color.G) / 255, float32(sec.Color.B) / 255}
+		}
+	}
+	if style.SectionOpacity > 0 && len(style.Clip) > 0 {
+		section(VolumeSection{Plane: style.Clip[0], Opacity: style.SectionOpacity})
+	}
+	for _, sec := range style.Sections {
+		if !sec.Hollow {
+			section(sec)
+		}
+	}
+	c.frame = [2]float32{c.width / float32(max(pixels, 1)), c.height / float32(max(pixels, 1))}
+	c.frameScale = [2]float32{c.frame[0] / c.width, c.frame[1] / c.height}
+	c.outline(f, d, style, toward)
 	c.lut = style.lut(f.Linear)
 	c.stepLengths = c.step / opacityLength
 	for i := range c.lut {
@@ -136,6 +194,15 @@ func (c *volumeCaster) cast(px, py, depth float32) (out [4]float32) {
 // castWith is cast for a caller that casts many rays: m remembers the brick
 // the last one read, and holds the error of a read that failed.
 func (c *volumeCaster) castWith(m *brickMemo, px, py, depth float32) (out [4]float32) {
+	out = c.march(m, px, py, depth)
+	if c.edgeCount > 0 {
+		out = c.lines(out, px, py, depth)
+	}
+	return out
+}
+
+// march is what the field and its sections add to a pixel.
+func (c *volumeCaster) march(m *brickMemo, px, py, depth float32) (out [4]float32) {
 	nx, ny := 2*px/c.width-1, 1-2*py/c.height
 	near, ok := c.unproject(nx, ny, 0)
 	if !ok {
@@ -163,13 +230,9 @@ func (c *volumeCaster) castWith(m *brickMemo, px, py, depth float32) (out [4]flo
 		t1 = stop.Sub(origin).Dot(dir)
 	}
 	ol, dl := c.toLocal.Point(origin), c.toLocal.Direction(dir)
-	var sectionT, sectionDir float32
 	for i := range c.clipCount {
 		n := nt3dmath.Vec3{X: c.clips[i][0], Y: c.clips[i][1], Z: c.clips[i][2]}
 		a, b := n.Dot(ol)-c.clips[i][3], n.Dot(dl)
-		if i == 0 && c.sectionOpacity > 0 && b != 0 {
-			sectionT, sectionDir = -a/b, b
-		}
 		switch {
 		case b > 0:
 			t0 = max(t0, -a/b)
@@ -203,55 +266,190 @@ func (c *volumeCaster) castWith(m *brickMemo, px, py, depth float32) (out [4]flo
 		count = float32(math.Floor(float64(count)))
 		rest = span - count*stride
 	}
-	start := og.Add(dg.Scale(t0))
-	along := dg.Scale(1 / length) // Grid coordinates for each local unit along the ray.
+	ray := volumeRay{og: og, dg: dg, start: og.Add(dg.Scale(t0)), along: dg.Scale(1 / length), length: length}
+	// The sections the ray meets between its ends, nearest first.
+	for i := range c.sectionCount {
+		s := &c.sections[i]
+		n := nt3dmath.Vec3{X: s.plane[0], Y: s.plane[1], Z: s.plane[2]}
+		a, b := n.Dot(ol), n.Dot(dl)
+		if b == 0 {
+			continue
+		}
+		// Where the ray meets the plane and, for a slab, its other face.
+		ta := -(a - s.plane[3]) / b
+		tb := -(a - s.far) / b
+		ta, tb = min(ta, tb), max(ta, tb)
+		if s.far == s.plane[3] {
+			if !(ta >= t0 && ta <= t1) {
+				continue
+			}
+		} else if ta, tb = max(ta, t0), min(tb, t1); !(tb > ta) {
+			continue
+		}
+		at := ray.count
+		for at > 0 && ray.hits[at-1].ta > ta {
+			ray.hits[at] = ray.hits[at-1]
+			at--
+		}
+		ray.hits[at] = sectionHit{index: i, ta: ta, tb: tb, at: (ta - t0) * length}
+		ray.count++
+	}
 	n := int(count)
 	switch c.vol.format {
 	case VolumeUint8:
-		out = castSamples(c, m, c.vol.u8, start, along, n, stride, weight, rest)
+		return castSamples(c, m, c.vol.u8, &ray, n, stride, weight, rest)
 	case VolumeInt16:
-		out = castSamples(c, m, c.vol.i16, start, along, n, stride, weight, rest)
+		return castSamples(c, m, c.vol.i16, &ray, n, stride, weight, rest)
 	case VolumeUint16:
-		out = castSamples(c, m, c.vol.u16, start, along, n, stride, weight, rest)
-	default:
-		out = castSamples(c, m, c.vol.f32, start, along, n, stride, weight, rest)
+		return castSamples(c, m, c.vol.u16, &ray, n, stride, weight, rest)
 	}
-	// A fixed plane may face away from the camera after orbiting.
-	if sectionDir != 0 && sectionT >= t0 && sectionT <= t1 {
-		p := og.Add(dg.Scale(sectionT))
-		s, ok := c.sample(m, p)
-		if !ok {
-			return out
-		}
-		gray := min(max((s-c.lo)*c.scale, 0), 1)
-		a := c.sectionOpacity
-		for k := range 3 {
-			if sectionDir > 0 {
-				out[k] = a*gray + (1-a)*out[k]
-			} else {
-				out[k] += a * gray * (1 - out[3])
+	return castSamples(c, m, c.vol.f32, &ray, n, stride, weight, rest)
+}
+
+// casterSection is a section prepared for a frame: its plane, resolved, and
+// its slab's far face as an offset along the same normal; its window; and
+// its tint, as encoded.
+type casterSection struct {
+	plane     [4]float32
+	far       float32
+	opacity   float32
+	slab      VolumeSlab
+	transfer  bool
+	lo, scale float32
+	tint      [3]float32
+}
+
+// sectionHit is where a ray meets a section: from ta to tb along it, the
+// same for a section without thickness, at local units from the ray's start.
+type sectionHit struct {
+	index  int
+	ta, tb float32
+	at     float32
+}
+
+// volumeRay is a ray's stretch inside the field, in grid coordinates: p at
+// t is og + t·dg, start is where the stretch begins, along is the grid
+// coordinates of one local unit, and length the local units of one t. hits
+// are the sections it meets, nearest first.
+type volumeRay struct {
+	og, dg, start, along nt3dmath.Vec3
+	length               float32
+	hits                 [MaxVolumeSections]sectionHit
+	count                int
+}
+
+// volumeSlabSteps is the most samples a ray takes across a section's slab.
+const volumeSlabSteps = 32
+
+// sectionColor is what a section shows where a ray meets it: its color, and
+// its opacity, which is zero where there is no sample to show.
+func (c *volumeCaster) sectionColor(m *brickMemo, ray *volumeRay, h *sectionHit) (rgba [4]float32) {
+	s := &c.sections[h.index]
+	var value float32
+	seen := false
+	if h.tb > h.ta {
+		// A slab: samples at the middles of equal steps across it, as many
+		// as the style's step asks for, within volumeSlabSteps.
+		n := int(min(max(float32(math.Ceil(float64((h.tb-h.ta)*ray.length/c.step))), 1), volumeSlabSteps))
+		sum := float32(0)
+		count := float32(0)
+		for k := range n {
+			t := h.ta + (h.tb-h.ta)*(float32(k)+.5)/float32(n)
+			x, ok := c.sample(m, ray.og.Add(ray.dg.Scale(t)))
+			if !ok {
+				continue
 			}
+			switch {
+			case !seen:
+				value = x
+			case s.slab == VolumeSlabMax:
+				value = max(value, x)
+			case s.slab == VolumeSlabMin:
+				value = min(value, x)
+			}
+			sum, count, seen = sum+x, count+1, true
 		}
-		out[3] += a * (1 - out[3])
+		if seen && s.slab == VolumeSlabMean {
+			value = sum / count
+		}
+	} else {
+		value, seen = c.sample(m, ray.og.Add(ray.dg.Scale(h.ta)))
 	}
-	return out
+	if !seen {
+		return rgba
+	}
+	x := min(max((value-s.lo)*s.scale, 0), 1)
+	if s.transfer {
+		// The transfer function's color where the section's own window puts
+		// the sample, tinted in the light the frame works in.
+		at := x * (volumeLUTSize - 1)
+		i := min(int(at), volumeLUTSize-2)
+		rgb := c.transfer(i, at-float32(i))
+		for k := range 3 {
+			rgba[k] = rgb[k] * c.working(s.tint[k])
+		}
+	} else {
+		// Gray as it is displayed: a sample half way up the window is half
+		// gray on the screen.
+		for k := range 3 {
+			rgba[k] = c.working(x * s.tint[k])
+		}
+	}
+	rgba[3] = s.opacity
+	return rgba
+}
+
+// working takes an encoded color component to the light the frame works in.
+func (c *volumeCaster) working(encoded float32) float32 {
+	if c.linear {
+		return float32(decodeSRGB(float64(encoded)))
+	}
+	return encoded
 }
 
 // castSamples walks a ray's stretch inside the field: n steps of stride
 // local units from start, each absorbing as weight whole steps do, then one
-// of rest.
-func castSamples[T volumeSample](c *volumeCaster, m *brickMemo, data []T, start, along nt3dmath.Vec3, n int, stride, weight, rest float32) (out [4]float32) {
+// of rest. The sections the ray meets are laid over what is behind them as
+// the walk reaches each: in front of the samples beyond it, and behind
+// those before. A section divides a maximum intensity projection, which
+// has no depth of its own, in two: the maximum of what is in front of the
+// section is drawn over it, and that of what is behind shows through what
+// the two leave.
+func castSamples[T volumeSample](c *volumeCaster, m *brickMemo, data []T, ray *volumeRay, n int, stride, weight, rest float32) (out [4]float32) {
 	size := c.vol.size
+	start, along := ray.start, ray.along
 	most, seen := float32(-math.MaxFloat32), false
 	through := float32(1) // How much of what is behind still shows.
 	last := n
 	if rest > 1e-4*c.step {
 		last++
 	}
+	lay := func(rgba [4]float32) {
+		a := rgba[3] * through
+		out[0], out[1], out[2] = out[0]+rgba[0]*a, out[1]+rgba[1]*a, out[2]+rgba[2]*a
+		through -= a
+	}
+	// project lays the maximum met since the last section, if any.
+	project := func() {
+		if seen {
+			lay(c.transfer(c.mapped(most)))
+			most, seen = -math.MaxFloat32, false
+		}
+	}
+	next := 0 // The first section not yet reached.
+walk:
 	for i := range last {
 		at, w := (float32(i)+.5)*stride, weight
 		if i == n {
 			at, w = float32(n)*stride+rest/2, rest/c.step
+		}
+		for next < ray.count && ray.hits[next].at <= at {
+			project()
+			lay(c.sectionColor(m, ray, &ray.hits[next]))
+			next++
+			if through < volumeOpaque {
+				break walk
+			}
 		}
 		p := start.Add(along.Scale(at))
 		var s float32
@@ -281,12 +479,9 @@ func castSamples[T volumeSample](c *volumeCaster, m *brickMemo, data []T, start,
 			break
 		}
 	}
-	if c.mode == VolumeMIP {
-		if !seen {
-			return out
-		}
-		rgba := c.transfer(c.mapped(most))
-		return [4]float32{rgba[0] * rgba[3], rgba[1] * rgba[3], rgba[2] * rgba[3], rgba[3]}
+	project()
+	for ; next < ray.count && through >= volumeOpaque; next++ {
+		lay(c.sectionColor(m, ray, &ray.hits[next]))
 	}
 	out[3] = 1 - through
 	return out
@@ -340,6 +535,30 @@ func (c *volumeCaster) screenRect(clip nt3dmath.Mat4) (x0, y0, x1, y1 int) {
 	if !validFloat(loX, loY, hiX, hiY) {
 		return 0, 0, w, h
 	}
+	// Room for an outline along the box's silhouette.
+	margin := float32(0)
+	for i := range c.edgeCount {
+		margin = max(margin, (c.edges[i].half+1)/c.frameScale[0])
+	}
 	clampInt := func(v float32, most int) int { return int(max(0, min(float32(most), v))) }
-	return clampInt(loX-1, w), clampInt(loY-1, h), clampInt(hiX+2, w), clampInt(hiY+2, h)
+	return clampInt(loX-1-margin, w), clampInt(loY-1-margin, h), clampInt(hiX+2+margin, w), clampInt(hiY+2+margin, h)
+}
+
+// VolumeView is the direction the frame looks in, as a unit vector in the
+// local coordinates of the draw of a scene node: what a Facing plane of a
+// volume on that node is square to, for VolumeClip.Resolve. It reports
+// false when the frame has no draw of the node, or the node's transform
+// cannot be inverted.
+func (f Frame) VolumeView(node NodeID) (nt3dmath.Vec3, bool) {
+	for i := range f.Draws {
+		if d := &f.Draws[i]; d.Node == node {
+			toLocal, ok := d.world().InverseAffine()
+			toward := toLocal.Direction(f.Forward).Normalize()
+			if !ok || toward == (nt3dmath.Vec3{}) || !finiteVec(toward) {
+				return nt3dmath.Vec3{}, false
+			}
+			return toward, true
+		}
+	}
+	return nt3dmath.Vec3{}, false
 }

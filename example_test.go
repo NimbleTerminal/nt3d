@@ -1077,6 +1077,41 @@ func ExampleVolumeSource() {
 	// 1000 0
 }
 
+// A plane that faces the camera, walked through the volume by its offset:
+// what is nearer than it is cut away, the field is drawn on it in gray, a
+// thin slab beyond it adds its brightest samples, and an outline shows
+// where it meets the field's box. Locking it makes it a plane fixed in the
+// volume, which the camera can then orbit.
+func ExampleVolumeSection() {
+	plane := nt3d.VolumeClip{Facing: true, Offset: -10} // 10 units nearer than the volume's middle.
+	style := nt3d.VolumeStyle{
+		Mode: nt3d.VolumeComposite,
+		Clip: []nt3d.VolumeClip{plane},
+		Sections: []nt3d.VolumeSection{{
+			Plane:     plane,
+			Thickness: 5, Slab: nt3d.VolumeSlabMax,
+			Outline: nt3d.VolumeOutline{Color: color.RGBA{0, 224, 255, 255}},
+		}},
+	}
+	volume, err := nt3d.NewVolume(nt3d.VolumeGrid{Size: [3]int{64, 64, 32}, Uint8: make([]uint8, 64*64*32), Spacing: nt3dmath.Vec3{X: 1, Y: 1, Z: 2}})
+	if err != nil {
+		panic(err)
+	}
+	scene := nt3d.NewScene()
+	node, err := scene.SetGeometry("scan", nt3d.Geometry{Volume: volume, VolumeStyle: style})
+	if err != nil {
+		panic(err)
+	}
+	frame, err := scene.Frame(nt3d.Camera{Elevation: 0, Azimuth: 0}.Fit(volume.Bounds(), 1), 64, 64)
+	if err != nil {
+		panic(err)
+	}
+	toward, _ := frame.VolumeView(node)
+	fixed := plane.Resolve(volume.Bounds(), toward)
+	fmt.Println(fixed.Facing, len(volume.Section(fixed)), "corners")
+	// Output: false 4 corners
+}
+
 // A section at z = 3.5 shows the interpolated field between two sample
 // layers. Moving the plane changes only the style.
 func ExampleVolumeStyle_section() {

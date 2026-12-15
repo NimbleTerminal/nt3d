@@ -58,7 +58,7 @@ func volumeVariant(v *Volume, bricked bool) int {
 
 // volumeUniformSize is the bytes of the volume shader's VolumeUniforms,
 // which volumeCaster.uniform writes; a layout test compares them.
-const volumeUniformSize = 3*64 + 7*16 + MaxVolumeClips*16 + volumeLUTSize*16 + volumeLUTSize/4*16
+const volumeUniformSize = 3*64 + 8*16 + MaxVolumeClips*16 + MaxVolumeSections*64 + MaxVolumeOutlineEdges*48 + volumeLUTSize*16 + volumeLUTSize/4*16
 
 // volumeShaderSections are the parts of the volume shader that only some
 // kinds of texture use.
@@ -88,6 +88,10 @@ func volumeShaderSource(variant int) string {
 		"LUT_SIZE", strconv.Itoa(volumeLUTSize)+"u",
 		"LUT_QUARTER", strconv.Itoa(volumeLUTSize/4)+"u",
 		"MAX_CLIPS", strconv.Itoa(MaxVolumeClips)+"u",
+		"MAX_SECTIONS", strconv.Itoa(MaxVolumeSections)+"u",
+		"MAX_EDGES", strconv.Itoa(MaxVolumeOutlineEdges)+"u",
+		"EDGE_BIAS", strconv.FormatFloat(outlineBias, 'g', -1, 32),
+		"SLAB_STEPS", strconv.Itoa(volumeSlabSteps)+".0",
 		"OPAQUE", strconv.FormatFloat(volumeOpaque, 'g', -1, 32),
 	).Replace(src)
 }
@@ -108,10 +112,24 @@ func (c *volumeCaster) uniform(dst []byte) []byte {
 	dst = appendFloats(dst, c.up.X, c.up.Y, c.up.Z, float32(c.clipCount))
 	dst = appendFloats(dst, c.forward.X, c.forward.Y, c.forward.Z, flag(c.vol.format == VolumeInt16))
 	dst = appendFloats(dst, float32(c.vol.size[0]), float32(c.vol.size[1]), float32(c.vol.size[2]), c.step)
-	dst = appendFloats(dst, c.lo, c.scale, c.stepLengths, c.sectionOpacity)
-	dst = appendFloats(dst, float32(c.vol.brick), 0, 0, 0)
+	dst = appendFloats(dst, c.lo, c.scale, c.stepLengths, float32(c.sectionCount))
+	dst = appendFloats(dst, float32(c.vol.brick), flag(c.linear), 0, 0)
+	dst = appendFloats(dst, c.frame[0], c.frame[1], float32(c.edgeCount), 0)
 	for i := range c.clips {
 		dst = appendFloats(dst, c.clips[i][:]...)
+	}
+	for i := range c.sections {
+		s := &c.sections[i]
+		dst = appendFloats(dst, s.plane[:]...)
+		dst = appendFloats(dst, s.opacity, s.far, float32(s.slab), flag(s.transfer))
+		dst = appendFloats(dst, s.lo, s.scale, 0, 0)
+		dst = appendFloats(dst, s.tint[0], s.tint[1], s.tint[2], 0)
+	}
+	for i := range c.edges {
+		e := &c.edges[i]
+		dst = appendFloats(dst, e.a[0], e.a[1], e.a[2], e.half)
+		dst = appendFloats(dst, e.b[0], e.b[1], e.b[2], float32(2*e.group)+flag(e.through))
+		dst = appendFloats(dst, e.color[:]...)
 	}
 	for i := range c.lut {
 		dst = appendFloats(dst, c.lut[i][:]...)

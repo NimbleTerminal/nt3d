@@ -61,11 +61,9 @@ A geometry with a `Volume` holds nothing else. Put the mesh that goes with it on
 | `OpacityLength` | The length of ray, in local units, over which a sample of opacity *a* absorbs *a* | The smallest spacing: opacity per voxel |
 | `Step` | The distance between a ray's samples, in local units | Half the smallest spacing |
 | `Clip` | Up to `MaxVolumeClips` planes, in local coordinates; only where `Normal·p ≥ Offset` is the volume drawn | No planes |
-| `SectionOpacity` | Grayscale opacity from 0 to 1 at the first clip plane | No section |
-
-To show a cross-section, set `SectionOpacity` to 0.8 and use `VolumeComposite` with a translucent transfer function. The renderer interpolates the scalar at the plane and maps it through `Range` to grayscale. The transfer function controls the surrounding volume independently. Orbiting behind the plane puts the retained volume in front of the section.
-
-For a maximum intensity projection through a slab, leave `SectionOpacity` at zero and set `Mode` to `VolumeMIP`. Use a unit normal **n** and offset **d** on the first plane. Give the second plane normal **−n** and offset **−(d + thickness)** in local units.
+| `Sections` | Up to `MaxVolumeSections` planes the field itself is drawn on; see [Sections](#sections) | No sections |
+| `Box` | An outline of the field's box | No outline |
+| `SectionOpacity` | Short for one more section: on the first clip plane, in gray across `Range`, of this opacity | No section |
 
 **Maximum intensity projection** shows, for each pixel, the largest sample on its ray. The maximum is taken of the samples themselves, interpolated, before any mapping; that one value is then mapped through `Range` and `Transfer`, and its opacity is how much of the pixel it covers. With the default transfer function over a black background, that is the familiar gray projection.
 
@@ -157,7 +155,60 @@ Each side may be up to `MaxVolumeSourceDimension`, 4096, and `MaxVolumeBytes` do
 
 The volume keeps what it has read, most recently used first, up to `VolumeGrid.CacheBytes` (256 MiB unless named). The software renderer, `Volume.At` and `Volume.Sample` read through the same cache and wait for what they need, so CPU sampling works whatever the GPU holds.
 
-## Slices
+## Sections
+
+A `VolumeSection` draws the field on a plane through the volume: a flat picture of the samples the plane passes through, at the plane's own depth. The volume in front of it is composited over it and the volume behind shows through whatever it leaves, so it sits in the volume as a sheet of glass would. Opaque geometry hides it as it hides the volume.
+
+```go
+plane := nt3d.VolumeClip{Normal: nt3dmath.Vec3{Z: 1}, Offset: 42}
+style := nt3d.VolumeStyle{
+	Mode:     nt3d.VolumeComposite,
+	Transfer: haze,
+	Clip:     []nt3d.VolumeClip{plane}, // Cut away what is in front of the plane...
+	Sections: []nt3d.VolumeSection{{   // ...and show the cut face.
+		Plane:   plane,
+		Outline: nt3d.VolumeOutline{Color: color.RGBA{0, 224, 255, 255}},
+	}},
+}
+```
+
+A section does not cut the volume: `Clip` does. A section on a clip plane's own plane shows the cut face; one without a clip plane has the volume on both sides of it.
+
+| `VolumeSection` | Meaning | Zero means |
+| --- | --- | --- |
+| `Plane` | Where it lies, as a `VolumeClip`: fixed in the volume, or `Facing` the camera | |
+| `Opacity` | How much of what is behind it it hides | 1, opaque |
+| `Color` | A tint | White |
+| `Transfer` | Color it by the style's transfer function, ignoring the function's opacity | Gray |
+| `Range` | A window of its own: the scalar range it spans, which may be inverted | The style's `Range` |
+| `Thickness`, `Slab` | A slab this thick, in local units along the plane's normal, shown by the mean (`VolumeSlabMean`), largest (`VolumeSlabMax`) or smallest (`VolumeSlabMin`) of the samples along each ray across it | The samples on the plane |
+| `Outline` | A line where the plane, and a slab's far face, cut the field's box | No outline |
+| `Hollow` | Draw only the outline | Draw the section |
+
+Gray is display gray: a sample half way up the window is a half-gray pixel, whether the frame works in linear light or not.
+
+A section divides a **maximum intensity projection**, which has no depth of its own, in two: the largest sample in front of the section is drawn over it, and the largest behind shows through what the two leave. Several sections cross each other correctly, each at its depth.
+
+A slab's samples are taken along each ray, at the style's `Step` and at most 32 of them, between the plane and its far face. Seen square on, that is a projection through `Thickness` of the field; `VolumeSlabMax` is the thin-slab maximum intensity projection. To draw nothing but the slab, add clip planes on both of its faces.
+
+### Planes that face the camera
+
+A `VolumeClip` whose `Facing` is set turns with the camera instead of staying with the volume. It is square to the view, and its `Offset` is how far beyond the center of the volume's bounds it lies along the view, in local units; `Normal` is not read. It serves as a clip plane, a section's plane, or both, and a mouse wheel that changes `Offset` walks it through the volume.
+
+To lock such a plane in place, so that orbiting then looks at it from the side, resolve it against the frame it was last drawn in:
+
+```go
+toward, _ := frame.VolumeView(node) // The view direction in the node's local coordinates.
+fixed := facing.Resolve(volume.Bounds(), toward)
+```
+
+### Outlines
+
+A `VolumeOutline` is a line the volume's own pass draws: `VolumeSection.Outline` where a section's plane cuts the field's box, the whole box whatever the clip planes leave of the volume, and `VolumeStyle.Box` along the box's twelve edges. It has a `Color`, whose alpha is its opacity, a `Width` in pixels (1.5 unless named) and a soft edge a pixel wide. A plane seen edge-on is outlined as one line. It is hidden where an opaque surface is nearer than the line itself, unless it is `Through`. It is drawn over the volume, and is no denser at its corners.
+
+`Volume.Section` gives the same polygon as points in local coordinates, to anchor a label or build geometry of your own, and `nt3dmath.BoxSection` cuts any box, turned and stretched by a matrix, by any plane.
+
+## Reading the field
 
 `Volume.Sample` reads the field at grid coordinates exactly as the renderers do, and reports whether the point is in the field at all:
 
@@ -166,7 +217,7 @@ toGrid := volume.LocalToGrid()
 value, ok := volume.Sample(toGrid.Point(localPoint))
 ```
 
-A slice on any plane, or a reformatted stack, is the plane's points read this way; an application that wants one as a picture fills a texture from it and shows it on a quad, which sits in the scene with the volume like any other surface.
+A reformatted stack, a profile along a line or a statistic over a region is the field read this way. To see the field on a plane, draw a [section](#sections).
 
 ## What is not here
 

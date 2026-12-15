@@ -312,7 +312,18 @@ func (b *gpuBricks) want(v *Volume, c *volumeCaster, ok bool, f *Frame, d *Draw)
 		}
 		n++
 	}
-	section := c.sectionOpacity > 0 && c.clipCount > 0
+	// Each section's slab, as a plane and how far beyond it the slab reaches.
+	var sections [MaxVolumeSections]gridPlane
+	var reach [MaxVolumeSections]float32
+	for i := range c.sectionCount {
+		s := &c.sections[i]
+		p := nt3dmath.Vec3{X: s.plane[0], Y: s.plane[1], Z: s.plane[2]}
+		sections[i] = gridPlane{
+			n: nt3dmath.Vec3{X: p.X*g[0] + p.Y*g[1] + p.Z*g[2], Y: p.X*g[4] + p.Y*g[5] + p.Z*g[6], Z: p.X*g[8] + p.Y*g[9] + p.Z*g[10]},
+			d: p.X*g[12] + p.Y*g[13] + p.Z*g[14] - s.plane[3],
+		}
+		reach[i] = s.far - s.plane[3]
+	}
 	// The view's four sides, each w ± x or w ± y of clip space.
 	clip := f.Matrix.Mul(d.world()).Mul(g)
 	w, wd := row(&clip, 3)
@@ -333,9 +344,9 @@ next:
 		}
 		if (known == nil || known[i]) && !lut.shows(ranges[2*i], ranges[2*i+1]) {
 			cut := false
-			if section {
-				least, most := planes[0].span(lo, hi)
-				cut = least <= 0 && most >= 0
+			for k := range c.sectionCount {
+				least, most := sections[k].span(lo, hi)
+				cut = cut || least <= reach[k] && most >= 0
 			}
 			if !cut {
 				continue

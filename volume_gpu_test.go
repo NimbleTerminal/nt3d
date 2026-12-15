@@ -388,6 +388,9 @@ func TestGPUVolumeInOtherKindsOfFrame(t *testing.T) {
 	defer r.Close()
 	v := testPhantom(t, VolumeUint8, [3]int{40, 36, 20}, nt3dmath.Vec3{X: 1, Y: 1, Z: 2})
 	style := VolumeStyle{Mode: VolumeComposite, Transfer: []VolumeStop{{0, color.RGBA{}}, {.3, color.RGBA{60, 120, 255, 40}}, {1, color.RGBA{255, 240, 200, 255}}}, OpacityLength: 3}
+	// Outlines are measured in the frame's pixels, whatever the target's.
+	style.Box = VolumeOutline{Color: color.RGBA{255, 255, 255, 160}, Width: 2}
+	style.Sections = []VolumeSection{{Plane: VolumeClip{Facing: true}, Opacity: .5, Outline: VolumeOutline{Color: color.RGBA{0, 224, 255, 255}, Width: 3}}}
 	s, _ := phantomScene(t, v, style)
 	center := v.Bounds().Min.Add(v.Bounds().Max).Scale(.5)
 	// A pane of glass in front of the volume and one behind it.
@@ -421,6 +424,12 @@ func TestGPUVolumeInOtherKindsOfFrame(t *testing.T) {
 		meanLimit, farLimit := .25, .005
 		if name == "MSAA" {
 			meanLimit, farLimit = 1, .03
+		}
+		// Bloom spreads the outlines' thin bright lines, which the two
+		// renderers blur a little differently: the same picture without
+		// outlines is within a quarter of a level.
+		if name == "bloom" {
+			meanLimit = 1
 		}
 		mean, far := volumeDiff(gpu, software)
 		if mean > meanLimit || far > farLimit {

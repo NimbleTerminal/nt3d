@@ -13,6 +13,7 @@ type softwareTarget struct {
 	img                 *image.RGBA
 	depth, acc          []float32
 	width, height       int
+	scale               int // Target pixels to each of the picture's: more than 1 when supersampled.
 	linear              bool
 	oitMode             bool
 	oitAccum, oitReveal []float32

@@ -64,6 +64,11 @@ const (
 	MaxVolumeStops = 64
 	// MaxVolumeClips is the most clip planes a volume style has.
 	MaxVolumeClips = 6
+	// MaxVolumeSections is the most sections a volume style has.
+	MaxVolumeSections = 4
+	// MaxVolumeOutlineEdges is the most line segments a volume's outlines
+	// are drawn with: enough for the box and every section's slab.
+	MaxVolumeOutlineEdges = 64
 	// MaxVolumeSteps is the most samples one ray takes through a volume. A
 	// ray whose stretch inside the volume would need more at the style's
 	// Step takes this many longer steps instead, across the whole stretch.
@@ -468,9 +473,93 @@ type VolumeStop struct {
 // VolumeClip is a plane, in the volume's local coordinates, that cuts the
 // volume: only where Normal·p ≥ Offset is it drawn. Normal need not be a
 // unit vector.
+//
+// A plane that is Facing turns with the camera instead of staying with the
+// volume: it is square to the view, Normal is not read, and Offset is how
+// far beyond the center of the volume's bounds it lies along the view, in
+// local units: what is nearer the camera than that is cut away. Resolve
+// gives the fixed plane a facing one is for a camera, to lock it in place.
 type VolumeClip struct {
 	Normal nt3dmath.Vec3
 	Offset float32
+	Facing bool
+}
+
+// VolumeOutline is a line the volume's own pass draws over it: where a
+// section's plane cuts the volume's box, or the box's edges. It is
+// antialiased, as wide on the screen wherever it lies, drawn whichever way
+// its plane is turned to the camera (edge-on it is one line), and over the
+// volume itself. The zero value draws nothing.
+type VolumeOutline struct {
+	// Color is the line's color, and its alpha the line's opacity. A zero
+	// alpha draws no line.
+	Color color.RGBA
+	// Width is the line's width in render pixels. Zero means 1.5.
+	Width float32
+	// Through shows the line through opaque geometry in front of it. It is
+	// otherwise hidden where a surface is nearer than the line itself.
+	Through bool
+}
+
+// VolumeSlab is how a section of some Thickness shows the samples across
+// it.
+type VolumeSlab uint8
+
+const (
+	VolumeSlabMean VolumeSlab = iota // Their average.
+	VolumeSlabMax                    // The largest: a thin-slab maximum intensity projection.
+	VolumeSlabMin                    // The smallest.
+)
+
+// VolumeSection draws the field itself on a plane through the volume: a
+// flat picture of the samples the plane passes through, at the plane's own
+// depth, among whatever of the volume is drawn in front of and behind it.
+// The zero value but for its Plane is an opaque section in gray across the
+// style's Range.
+//
+// A section does not cut the volume: VolumeStyle.Clip does, and a section
+// on a clip plane's own Plane shows the cut face. Without that clip plane
+// the volume is drawn on both sides of the section, in front of it and,
+// through what the section leaves, behind.
+type VolumeSection struct {
+	// Plane is where the section lies. The side its Normal points to is the
+	// side a Thickness extends to; otherwise only the plane matters, not
+	// which way it faces.
+	Plane VolumeClip
+	// Opacity is how much of what is behind the section it hides, up to 1.
+	// Zero means 1.
+	Opacity float32
+	// Color tints the section. Zero means white.
+	Color color.RGBA
+	// Transfer colors the section by the style's transfer function,
+	// ignoring the function's opacity, instead of in gray.
+	Transfer bool
+	// Range is the scalar range the section spans, as VolumeStyle.Range is
+	// for the volume: a window of its own. Both zero means the style's.
+	Range [2]float32
+	// Thickness makes the section a slab: it shows, by Slab, the samples
+	// along each ray between the plane and one this far beyond it along
+	// Normal, in local units. Zero shows the samples on the plane.
+	Thickness float32
+	Slab      VolumeSlab
+	// Outline draws where the plane cuts the volume's box, the whole box
+	// whatever the clip planes leave of the volume, and where the far face
+	// of a slab does.
+	Outline VolumeOutline
+	// Hollow draws no section, only its Outline: a plane marked in the
+	// volume without the field drawn on it.
+	Hollow bool
+}
+
+// Section is where a plane cuts the volume's box: the corners of the
+// polygon, in order around it, in local coordinates. A plane that misses
+// the box has none. A Facing plane has no place without a view: Resolve it
+// first.
+func (v *Volume) Section(plane VolumeClip) []nt3dmath.Vec3 {
+	if v == nil || plane.Facing || plane.validate() != nil {
+		return nil
+	}
+	return nt3dmath.BoxSection(v.corner(0), v.corner(7), v.gridToLocal, plane.Normal, plane.Offset, nil)
 }
 
 // VolumeStyle is how a Geometry's Volume is drawn. It is display state
@@ -505,9 +594,13 @@ type VolumeStyle struct {
 	Step float32
 	// Clip cuts the volume by planes, at most MaxVolumeClips of them.
 	Clip []VolumeClip
-	// SectionOpacity blends a grayscale sample of the first clip plane at
-	// its actual depth. Range controls grayscale independently of Transfer.
-	// Zero disables the section. One makes it opaque.
+	// Sections draws the field on planes through the volume, at most
+	// MaxVolumeSections of them.
+	Sections []VolumeSection
+	// Box draws the edges of the volume's box.
+	Box VolumeOutline
+	// SectionOpacity is short for one more section: on the first clip
+	// plane, in gray across Range, of this opacity. Zero is none.
 	SectionOpacity float32
 }
 
@@ -536,16 +629,65 @@ func (s *VolumeStyle) validate() error {
 		return fmt.Errorf("%w: %d clip planes, more than MaxVolumeClips (%d)", ErrVolume, len(s.Clip), MaxVolumeClips)
 	}
 	for _, c := range s.Clip {
-		if !finiteVec(c.Normal) || !validFloat(c.Offset) || c.Normal == (nt3dmath.Vec3{}) {
-			return fmt.Errorf("%w: a clip plane needs a finite, nonzero normal and a finite offset", ErrVolume)
+		if err := c.validate(); err != nil {
+			return err
 		}
+	}
+	count := len(s.Sections)
+	if s.SectionOpacity > 0 {
+		count++
+	}
+	if count > MaxVolumeSections {
+		return fmt.Errorf("%w: %d sections, more than MaxVolumeSections (%d)", ErrVolume, count, MaxVolumeSections)
+	}
+	for i := range s.Sections {
+		sec := &s.Sections[i]
+		if err := sec.Plane.validate(); err != nil {
+			return err
+		}
+		if !(sec.Opacity >= 0 && sec.Opacity <= 1) || !(sec.Thickness >= 0) || !validFloat(sec.Thickness) || sec.Slab > VolumeSlabMin {
+			return fmt.Errorf("%w: a section's opacity must be 0..1, its thickness finite and not negative, and its slab a known one", ErrVolume)
+		}
+		if !validFloat(sec.Range[0], sec.Range[1]) || sec.Range[0] == sec.Range[1] && sec.Range[0] != 0 {
+			return fmt.Errorf("%w: a section's range must be finite, and its ends differ (or both be zero for the style's)", ErrVolume)
+		}
+		if err := sec.Outline.validate(); err != nil {
+			return err
+		}
+	}
+	return s.Box.validate()
+}
+
+func (o VolumeOutline) validate() error {
+	if !validWidth(o.Width) {
+		return fmt.Errorf("%w: an outline's width must be finite, not negative, and no wider than a line may be", ErrVolume)
 	}
 	return nil
 }
 
+func (c VolumeClip) validate() error {
+	if !finiteVec(c.Normal) || !validFloat(c.Offset) || c.Normal == (nt3dmath.Vec3{}) && !c.Facing {
+		return fmt.Errorf("%w: a plane needs a finite, nonzero normal, unless it is Facing, and a finite offset", ErrVolume)
+	}
+	return nil
+}
+
+// Resolve is the plane as it lies in a volume's local coordinates when
+// seen along a direction: a plane that is not Facing is itself, and one
+// that is becomes the fixed plane square to toward, the view direction in
+// the volume's local coordinates, at its Offset beyond the center of
+// bounds. Frame.VolumeView gives a frame's view direction for a node.
+func (c VolumeClip) Resolve(bounds nt3dmath.AABB, toward nt3dmath.Vec3) VolumeClip {
+	if !c.Facing {
+		return c
+	}
+	n := toward.Normalize()
+	return VolumeClip{Normal: n, Offset: n.Dot(bounds.Min.Add(bounds.Max).Scale(.5)) + c.Offset}
+}
+
 // zero reports whether a style holds nothing.
 func (s *VolumeStyle) zero() bool {
-	return s.Mode == 0 && s.Range == ([2]float32{}) && s.Transfer == nil && s.OpacityLength == 0 && s.Step == 0 && s.Clip == nil && s.SectionOpacity == 0
+	return s.Mode == 0 && s.Range == ([2]float32{}) && s.Transfer == nil && s.OpacityLength == 0 && s.Step == 0 && s.Clip == nil && s.SectionOpacity == 0 && s.Sections == nil && s.Box == (VolumeOutline{})
 }
 
 // validateVolumeGeometry checks a geometry's volume and style, and that it

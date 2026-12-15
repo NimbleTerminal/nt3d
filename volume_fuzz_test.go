@@ -81,7 +81,18 @@ func (r *fuzzStream) volumeStyle() VolumeStyle {
 		s.Transfer = append(s.Transfer, VolumeStop{Value: float32(r.u8()) / 200, Color: r.rgba()})
 	}
 	for range r.u8() % 4 {
-		s.Clip = append(s.Clip, VolumeClip{Normal: r.vec(), Offset: r.f32()})
+		s.Clip = append(s.Clip, VolumeClip{Normal: r.vec(), Offset: r.f32(), Facing: r.bit()})
+	}
+	for range r.u8() % 6 {
+		s.Sections = append(s.Sections, VolumeSection{
+			Plane: VolumeClip{Normal: r.vec(), Offset: r.f32(), Facing: r.bit()}, Opacity: float32(r.u8()) / 200, Color: r.rgba(),
+			Transfer: r.bit(), Range: [2]float32{r.f32(), r.f32()}, Thickness: r.f32(), Slab: VolumeSlab(r.u8() % 4),
+			Outline: VolumeOutline{Color: r.rgba(), Width: float32(r.u8()) / 8, Through: r.bit()}, Hollow: r.bit(),
+		})
+	}
+	if r.bit() {
+		s.Box = VolumeOutline{Color: r.rgba(), Width: float32(r.u8() % 40)}
+		s.SectionOpacity = float32(r.u8()) / 200
 	}
 	return s
 }

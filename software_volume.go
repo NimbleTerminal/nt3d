@@ -18,7 +18,7 @@ import (
 // waits for them; the picture is without a brick whose read fails, and the
 // renderer returns the error (see volumeSourceError).
 func (dst *softwareTarget) drawVolume(f *Frame, d *Draw) {
-	c, ok := newVolumeCaster(f, d, dst.width, dst.height)
+	c, ok := newVolumeCasterAt(f, d, dst.width, dst.height, dst.scale)
 	if !ok {
 		return
 	}

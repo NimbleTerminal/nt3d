@@ -146,7 +146,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 	if rig.shadowLight >= 0 && !prepass {
 		rig.shadow = buildShadowMap(&f, drawn, softwareShadowSize(&f))
 	}
-	dst := softwareTarget{img: img, depth: depth, width: f.Width, height: f.Height, linear: linear}
+	dst := softwareTarget{img: img, depth: depth, width: f.Width, height: f.Height, scale: scale, linear: linear}
 	mesh := softwareMeshPass{frame: &f, dst: &dst, rig: &rig, scale: px, aniso: f.anisotropy(),
 		prepass: prepass, ao: ao, inverseScene: inverseScene, right: right, up: up}
 	if !prepass && (wantHDR || (f.Environment != nil && f.Environment.hdr && linear)) {
