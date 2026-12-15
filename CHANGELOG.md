@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Add `nt3dmesh.ClosedSurface` to weld coincident vertices and check triangle topology before export.
-
 Nothing that compiled against v0.15.0 stops compiling. The guide has a new page for [Volumes](https://nimbleterminal.github.io/nt3d/docs/guide/volumes/).
 
 ### Clip planes
@@ -17,6 +15,10 @@ Nothing that compiled against v0.15.0 stops compiling. The guide has a new page 
 ### On top
 
 - `Scene.SetNodeOnTop` (`NodeOnTop`, `Draw.OnTop`) draws a node's lines, arrows and points over everything else in the picture, surfaces and volumes alike, in the software renderer and on the GPU, and picks them first.
+
+### Meshes
+
+- `nt3dmesh.ClosedSurface` readies a solid for export: it copies a geometry's triangles with vertices at exactly the same position welded, and returns an error unless they form a closed, consistently wound manifold surface. It does not check outward orientation, self-intersection or wall thickness.
 
 ### Volumes (`Volume`, `VolumeStyle`), experimental
 
