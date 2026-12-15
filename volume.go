@@ -66,9 +66,11 @@ const (
 	MaxVolumeClips = 6
 	// MaxVolumeSections is the most sections a volume style has.
 	MaxVolumeSections = 4
-	// MaxVolumeOutlineEdges is the most line segments a volume's outlines
-	// are drawn with: enough for the box and every section's slab.
-	MaxVolumeOutlineEdges = 64
+	// MaxVolumeLines is the most VolumeStyle.Lines a volume style has.
+	MaxVolumeLines = 32
+	// MaxVolumeOutlineEdges is the most line segments a volume's pass draws:
+	// enough for the box, every section's slab and MaxVolumeLines lines.
+	MaxVolumeOutlineEdges = 96
 	// MaxVolumeSteps is the most samples one ray takes through a volume. A
 	// ray whose stretch inside the volume would need more at the style's
 	// Step takes this many longer steps instead, across the whole stretch.
@@ -646,6 +648,10 @@ type VolumeStyle struct {
 	SectionTransfer []VolumeStop
 	// Box draws the edges of the volume's box.
 	Box VolumeOutline
+	// Lines are marks drawn over the volume by its own pass, at most
+	// MaxVolumeLines: a crosshair, a region's outline, a ruler. See
+	// VolumeLine, and CrosshairLines and the functions beside it.
+	Lines []VolumeLine
 	// Labels is how each label of the geometry's VolumeLabels is drawn:
 	// Labels[i] is label i's. Label 0 is no label, so Labels[0] is not read,
 	// and a label beyond the slice is not drawn.
@@ -685,6 +691,14 @@ func (s *VolumeStyle) validate() error {
 	}
 	if err := s.Lighting.validate(); err != nil {
 		return err
+	}
+	if len(s.Lines) > MaxVolumeLines {
+		return fmt.Errorf("%w: %d lines, more than MaxVolumeLines (%d)", ErrVolume, len(s.Lines), MaxVolumeLines)
+	}
+	for _, l := range s.Lines {
+		if !finiteVec(l.A) || !finiteVec(l.B) || !validWidth(l.Width) {
+			return fmt.Errorf("%w: a line needs finite ends and a width a line may have", ErrVolume)
+		}
 	}
 	if len(s.Labels) > MaxVolumeLabels {
 		return fmt.Errorf("%w: %d label styles, more than MaxVolumeLabels (%d)", ErrVolume, len(s.Labels), MaxVolumeLabels)
@@ -740,7 +754,7 @@ func (o VolumeOutline) validate() error {
 // zero reports whether a style holds nothing.
 func (s *VolumeStyle) zero() bool {
 	return s.Mode == 0 && s.Range == ([2]float32{}) && s.Transfer == nil && s.OpacityLength == 0 && s.Step == 0 && s.Clip == nil && s.SectionOpacity == 0 && s.Sections == nil && s.Box == (VolumeOutline{}) &&
-		s.Opacity == nil && s.SectionTransfer == nil && s.Lighting == (VolumeLighting{}) && s.Labels == nil
+		s.Opacity == nil && s.SectionTransfer == nil && s.Lighting == (VolumeLighting{}) && s.Labels == nil && s.Lines == nil
 }
 
 // validateVolumeGeometry checks a geometry's volume and style, and that it

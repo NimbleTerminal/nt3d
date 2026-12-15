@@ -46,6 +46,8 @@ func TestGPUVolumeSectionsMatchSoftware(t *testing.T) {
 					{Plane: VolumeClip{Normal: nt3dmath.Vec3{Z: -1}, Offset: -center.Z - 6}, Thickness: 4, Slab: VolumeSlabMin, Range: [2]float32{hi, lo}},
 				}},
 				"outlined": {Mode: VolumeComposite, Transfer: brickTransfer, Clip: []VolumeClip{oblique}, Box: VolumeOutline{Color: color.RGBA{255, 255, 255, 90}},
+					Lines: append(VolumeLines(CrosshairLines(center, 12, color.RGBA{255, 60, 200, 255}), 2, true),
+						VolumeLines(CircleLines(center, nt3dmath.Vec3{X: 1, Y: 1}, 15, 24, color.RGBA{255, 255, 0, 160}), 3, false)...),
 					Sections: []VolumeSection{
 						{Plane: oblique, Thickness: 9, Slab: VolumeSlabMax, Outline: VolumeOutline{Color: color.RGBA{0, 224, 255, 255}, Width: 3}},
 						{Plane: VolumeClip{Facing: true}, Hollow: true, Outline: VolumeOutline{Color: color.RGBA{255, 200, 0, 200}, Width: 2, Through: true}},

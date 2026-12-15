@@ -248,6 +248,38 @@ A `VolumeOutline` is a line the volume's own pass draws: `VolumeSection.Outline`
 
 `Volume.Section` gives the same polygon as points in local coordinates, to anchor a label or build geometry of your own, and `nt3dmath.BoxSection` cuts any box, turned and stretched by a matrix, by any plane.
 
+## Marks
+
+A crosshair where a pick landed, the outline of a region, a ruler between two points: marks are line segments in the data's own coordinates, so they stay with the data as the node moves. These build them, two vertices a segment as `Geometry.Lines` holds them:
+
+| | |
+| --- | --- |
+| `CrosshairLines(center, half, color)` | Three segments through a point, one along each axis |
+| `PolylineLines(points, closed, color)` | Each point to the next |
+| `BoxLines(lower, upper, matrix, color)` | The twelve edges of a box, turned and stretched by a matrix |
+| `RectangleLines(center, u, v, color)` | The four edges of a rectangle turned any way |
+| `CircleLines(center, normal, radius, segments, color)` | A circle square to a normal |
+| `RulerLines(a, b, side, every, tick, color)` | A segment with a tick at every division, and its length |
+| `SectionContour`, `Volume.Section` | Where a plane cuts a mesh, or a volume's box |
+
+Drawn as `Geometry.Lines` on a node of their own they are lines like any others: `LineWidth` pixels wide, hidden by what is in front of them, in any scene. Given to a volume they are drawn by the volume's own pass, as its outlines are: antialiased, and through surfaces in front of them if asked.
+
+```go
+hit, _ := frame.PickVolume(x, y, nt3d.VolumePick{Find: nt3d.VolumeFindOpacity})
+cross := nt3d.CrosshairLines(hit.Local, 8, color.RGBA{255, 220, 0, 255})
+style.Lines = nt3d.VolumeLines(cross, 2, true) // 2 pixels wide, showing through.
+```
+
+`VolumeStyle.Lines` holds up to `MaxVolumeLines` (32) `VolumeLine`s. A line whose ends are one point is a round dot of its width, for a marker. Lines that follow one another alike are laid as one, so a translucent polyline is no denser at its joints. The volume's clip planes do not cut them.
+
+Text, and what a mark means, is the application's. `Frame.Project(position)` and `Frame.ProjectLocal(node, local)` say where a point is on the screen, in pixels with its depth and whether it is in view, to put a label or a control beside it:
+
+```go
+if x, y, _, visible := frame.ProjectLocal(node, hit.Local); visible {
+	hud.Label(x+6, y-6, fmt.Sprintf("%.0f", hit.Value))
+}
+```
+
 ## Labels
 
 A `VolumeLabels` is a field of labels on a volume's grid: one small integer a sample, in the grid's own order, saying what the sample belongs to, with 0 for nothing. Give it to the geometry beside the volume, and say in the style how each label is drawn:

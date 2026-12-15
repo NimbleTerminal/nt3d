@@ -24,6 +24,8 @@ Nothing that compiled against v0.15.0 stops compiling. The guide has a new page 
 
 - Package `mask`: `SurfaceGridWith` (`Options`) smooths a label's surface without shrinking it, simplifies it by merging corners, and makes it in pieces that join exactly, with `Pieces` naming the pieces a changed box of labels alters.
 
+- Marks on the data: `CrosshairLines`, `PolylineLines`, `BoxLines`, `RectangleLines`, `CircleLines` and `RulerLines` build line segments for `Geometry.Lines`; `VolumeStyle.Lines` (`VolumeLine`, `VolumeLines`, `MaxVolumeLines`) has a volume's own pass draw up to 32 of them antialiased, as dots where their ends meet, hidden by nearer surfaces or through them; and `Frame.Project` and `Frame.ProjectLocal` give a point's place on the screen for a HUD's labels. `MaxVolumeOutlineEdges` is now 96.
+
 - `Frame.PickVolume` (`VolumePick`, `VolumeFind…`, `VolumeHit`) picks a volume on the CPU along a pixel's ray as the picture cuts it: where the ray enters and leaves, the largest or smallest sample, the first place opaque enough, or a section's plane, returning the place in the frame's, local and grid coordinates, the nearest sample and its stored value, the interpolated field, the distance, the depth and the opacity in front. `Frame.VolumeRay` (`VolumeRay`) gives the ray in local coordinates with its entry and exit.
 
 - A `VolumeClip` that is `Facing` turns with the camera: square to the view, its `Offset` measured from the center of the volume's bounds. `VolumeClip.Resolve` and `Frame.VolumeView` give the fixed plane it is for a frame, to lock it.

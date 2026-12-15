@@ -1133,6 +1133,29 @@ func ExampleVolumeLabels() {
 	// Output: 1 0
 }
 
+// A ruler between two places in a volume, measured in the volume's own
+// units, and where on the screen to write its length.
+func ExampleRulerLines() {
+	volume, err := nt3d.NewVolume(nt3d.VolumeGrid{Size: [3]int{64, 64, 32}, Uint8: make([]uint8, 64*64*32), Spacing: nt3dmath.Vec3{X: .5, Y: .5, Z: 2}})
+	if err != nil {
+		panic(err)
+	}
+	// From sample (10, 20, 4) to sample (50, 20, 16), as places.
+	toLocal := volume.GridToLocal()
+	a, b := toLocal.Point(nt3dmath.Vec3{X: 10, Y: 20, Z: 4}), toLocal.Point(nt3dmath.Vec3{X: 50, Y: 20, Z: 16})
+	ruler, length := nt3d.RulerLines(a, b, nt3dmath.Vec3{Y: 1}, 5, 1, color.RGBA{255, 220, 0, 255})
+
+	scene := nt3d.NewScene()
+	node, _ := scene.SetGeometry("scan", nt3d.Geometry{Volume: volume, VolumeStyle: nt3d.VolumeStyle{Lines: nt3d.VolumeLines(ruler, 2, true)}})
+	frame, err := scene.Frame(nt3d.DefaultCamera().Fit(volume.Bounds(), 1), 200, 200)
+	if err != nil {
+		panic(err)
+	}
+	_, _, _, visible := frame.ProjectLocal(node, a.Add(b).Scale(.5))
+	fmt.Printf("%.1f units, labeled on screen: %v\n", length, visible)
+	// Output: 31.2 units, labeled on screen: true
+}
+
 // ballSource supplies a field from a formula, a box at a time: a ball of
 // 1000 in a field of zeros.
 type ballSource struct{ size [3]int }

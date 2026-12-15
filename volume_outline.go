@@ -68,6 +68,21 @@ func (c *volumeCaster) outline(f *Frame, d *Draw, style *VolumeStyle, toward nt3
 		}
 		group++
 	}
+	// The style's lines: those that follow one another alike are laid as
+	// one, so that a polyline is no denser at its joints.
+	for i, l := range style.Lines {
+		if l.Color.A == 0 {
+			continue
+		}
+		o := VolumeOutline{Color: l.Color, Width: l.Width, Through: l.Through}
+		if i > 0 {
+			if p := style.Lines[i-1]; p.Color != l.Color || p.Width != l.Width || p.Through != l.Through {
+				group++
+			}
+		}
+		add(o, l.A, l.B)
+	}
+	group++
 	var corners [6]nt3dmath.Vec3
 	for i := range style.Sections {
 		sec := &style.Sections[i]
