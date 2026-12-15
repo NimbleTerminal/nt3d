@@ -125,11 +125,40 @@ A ray takes at most `MaxVolumeSteps` (2048) samples. A stretch that would need m
 
 - **Opaque surfaces** stop rays. A mesh in front of a volume hides it, one behind shows through all of it, and one inside shows through just the part in front of it. Cutout and transmissive surfaces count as opaque here. A volume writes no depth.
 - **Order.** A volume draws with the blended work, after everything opaque, in the depth order of its bounds' center among transparent meshes and blended points. A transparent mesh wholly in front of the volume or wholly behind it therefore blends correctly; one inside or crossing the volume is drawn wholly before or after it, not interleaved with it. With `Frame.OIT`, transparent meshes are composited first and every volume draws over them.
-- **Several volumes** are each marched alone and composited in that order. Where two overlap, the one whose center is nearer is drawn over the other; their samples are not mixed along the ray.
+- **Several volumes** are each marched alone and laid over one another whole; see [Several volumes](#several-volumes).
 - **Picking.** `Scene.Pick` and GPU picks pass through a volume to what is behind it. `Frame.PickVolume` picks the volume itself; see [Picking a volume](#picking-a-volume).
-- **Lighting, fog and shadows** do not touch a volume: it emits and absorbs, and is not shaded. Its bounds count where bounds do, in shadow fitting as in culling. Bloom, exposure and tone mapping apply to it as to the rest of the picture.
+- **The scene's lighting, fog and shadows** do not touch a volume: it emits and absorbs, and is shaded only by its own [`Lighting`](#lighting). Its bounds count where bounds do, in shadow fitting as in culling. Bloom, exposure and tone mapping apply to it as to the rest of the picture.
 - **Background.** Over an opaque background, what a volume does not cover shows the background. A `GPUSession` composing over a target it keeps (`GPUTarget.Load` with a transparent `Background`) shows the host's picture through it by the same coverage. The software renderer's picture is always opaque.
 - **Wireframe** draws the twelve edges of the field's box, where the node puts it.
+
+## Several volumes
+
+A scene shows as many volumes as it has nodes for, each with its own grid and spacing, its own place and orientation through its node's transform, its own range, transfer function, opacity and visibility. What is guaranteed of them together:
+
+- **Each is marched alone**, and they are laid over one another whole: the one whose bounds' center is nearer the camera over the other and, of two in the same place, the one drawn later (`SetNodeDrawOrder`, else the order they were added) over the earlier.
+- **Their samples are not mixed along a ray.** Where two overlap in depth the nearer one's picture covers the farther's by its coverage, as if it lay wholly in front. Two aligned fields are therefore layered, not fused sample by sample.
+- **One plane cuts them all.** Volumes under a node with `SetNodeClip` are cut by that node's planes, each in its own coordinates as the node's transform has them, with the meshes under it.
+- **Sections on one plane blend.** A section is flat, so two volumes' sections on the same plane are at the same depth, and the later one's `Opacity` and `Color` lay it over the earlier: one field over another on a shared cutting plane, such as a colored map over a gray scan.
+- **Registration is not nt3d's.** It takes each volume's transform as it is given.
+
+```go
+study, _ := scene.Add(nt3d.Root, "study")
+_ = scene.SetNodeClip(study, []nt3d.ClipPlane{plane})           // Cuts both.
+_ = scene.Reparent(scan, study)                                 // Gray section, opaque.
+_ = scene.Reparent(overlay, study)                              // Drawn later: its section over the scan's,
+_ = scene.SetTransform(overlay, registration)                   // by its Opacity, in its transfer function's colors.
+```
+
+## While it moves
+
+A volume's cost is its rays' samples, and both are the style's to trade while something moves:
+
+- **`Step`** is the distance between samples. Twice the default halves the samples; opacity is corrected for the step, so the picture keeps its density and loses only fine detail.
+- **`Lighting`** costs six more reads of each sample that is not transparent. Draw unlit while moving.
+- **The frame's size** is the number of rays. A frame of half the width and height costs a quarter.
+- **`VolumeBudget.FrameBytes`** bounds what a frame uploads of a volume in bricks, so a camera move never waits on data: the frame draws what it has and `VolumeResidency` says what is still to come.
+
+Set the draft style while the pointer is down and the full one when it lifts: a style is a few numbers and uploads nothing. A source's reads that a moved camera no longer wants are canceled, and early rays end as soon as what is behind could no longer show.
 
 ## On the GPU
 
@@ -359,4 +388,4 @@ A reformatted stack, a profile along a line or a statistic over a region is the 
 
 ## What is not here
 
-Bricks have one level of detail: there are no coarser levels to show while the fine ones load or where the budget runs out. Rays step through empty bricks rather than leaping them. There is no gradient lighting or isosurfaces, no sample-by-sample mixing of overlapping volumes or of transparent meshes inside one, and no picking of what a ray meets inside. `ROADMAP.md` lists them.
+Bricks have one level of detail: there are no coarser levels to show while the fine ones load or where the budget runs out. Rays step through the bricks they do not draw, a read of the page table each, rather than leaping them. Overlapping volumes, and transparent meshes inside a volume, are layered whole and not mixed sample by sample. Labels are bytes, and a labeled volume's labels must fit one 3D texture. Gradients are computed as they are needed, not kept. A clipped node's lines, points, outlines and shadows are not cut, and a cap over a cut is made on the CPU each time its plane moves. `ROADMAP.md` lists what is open.

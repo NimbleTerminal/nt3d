@@ -94,6 +94,7 @@ func (r VolumeResidency) Complete() bool { return r.Whole || r.Resident == r.Wan
 type brickWant struct {
 	index int32
 	key   float32
+	cut   bool // A section cuts it: it is wanted whatever its samples.
 }
 
 // gpuBricks is a device's atlas and page table for one volume.
@@ -112,6 +113,7 @@ type gpuBricks struct {
 	victimClock          uint32
 	clock, statsClock    uint32
 	order                []brickWant
+	lut                  brickLUT // The style of the draw whose bricks are being loaded.
 	tail                 int
 	scratch              []byte
 	brick                volumeBrick
@@ -288,14 +290,16 @@ func (p gridPlane) span(lo, hi nt3dmath.Vec3) (least, most float32) {
 // frame that only stages uploads, it is every brick.
 func (b *gpuBricks) want(v *Volume, c *volumeCaster, ok bool, f *Frame, d *Draw) {
 	b.order = b.order[:0]
+	b.lut = brickLUT{}
 	count := v.brickCount()
 	if !ok {
 		for i := range count {
-			b.order = append(b.order, brickWant{int32(i), float32(i)})
+			b.order = append(b.order, brickWant{index: int32(i), key: float32(i)})
 		}
 		return
 	}
 	lut := newBrickLUT(c)
+	b.lut = lut
 	ranges, known := v.brickRanges()
 	g := v.gridToLocal
 	row := func(m *nt3dmath.Mat4, r int) (nt3dmath.Vec3, float32) {
@@ -342,13 +346,13 @@ next:
 				continue next
 			}
 		}
-		if (known == nil || known[i]) && !lut.shows(ranges[2*i], ranges[2*i+1]) {
-			cut := false
+		cut := false
+		if learned := known == nil || known[i]; !learned || !lut.shows(ranges[2*i], ranges[2*i+1]) {
 			for k := range c.sectionCount {
 				least, most := sections[k].span(lo, hi)
 				cut = cut || least <= reach[k] && most >= 0
 			}
-			if !cut {
+			if learned && !cut {
 				continue
 			}
 		}
@@ -358,7 +362,7 @@ next:
 			away := center.Sub(eye)
 			key = away.Dot(away)
 		}
-		b.order = append(b.order, brickWant{int32(i), key})
+		b.order = append(b.order, brickWant{int32(i), key, cut})
 	}
 	slices.SortFunc(b.order, func(p, q brickWant) int {
 		switch {
@@ -450,6 +454,7 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 	b.tail = len(b.order) - 1
 	st.Wanted += len(b.order)
 	var failed error
+	_, known := v.brickRanges()
 	for at, w := range b.order {
 		if at > b.tail && b.brickSlot[w.index] < 0 {
 			// A nearer brick took this one's slot, or none is left.
@@ -464,29 +469,52 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 			st.Pending++
 			continue
 		}
-		var data []byte
-		if v.source != nil {
-			brick, pending, err := v.cache.get(int(w.index), wait, b.clock)
-			if pending {
+		// A brick whose samples nothing has read yet is read first, to learn
+		// whether the style shows it at all: one it leaves transparent
+		// throughout takes no slot, and is not wanted again. One that is
+		// known to show takes its slot first, and is read only if it has one.
+		learned := v.source == nil || known[w.index]
+		var brick *volumeBrick
+		read := func() (ok bool) {
+			var pending bool
+			var err error
+			if brick, pending, err = v.cache.get(int(w.index), wait, b.clock); pending {
 				st.Pending++
-				continue
+				return false
 			}
 			if err != nil {
 				st.Failed++
 				st.Err = err
+				return false
+			}
+			return true
+		}
+		if !learned {
+			if !read() {
 				continue
 			}
-			b.scratch = brick.bytes(b.scratch[:0])
-			data = b.scratch
-		} else {
-			v.denseBrick(int(w.index), &b.brick)
-			b.scratch = b.brick.bytes(b.scratch[:0])
-			data = b.scratch
+			if b.lut.c != nil && !w.cut && !b.lut.shows(brick.lo, brick.hi) {
+				st.Wanted--
+				continue
+			}
 		}
 		slot := b.takeSlot(at)
 		if slot < 0 {
 			st.Missing++
 			continue
+		}
+		var data []byte
+		switch {
+		case v.source == nil:
+			v.denseBrick(int(w.index), &b.brick)
+			b.scratch = b.brick.bytes(b.scratch[:0])
+			data = b.scratch
+		case brick == nil && !read():
+			b.free = append(b.free, slot)
+			continue
+		default:
+			b.scratch = brick.bytes(b.scratch[:0])
+			data = b.scratch
 		}
 		sx, sy, sz := int(slot)%b.grid[0], int(slot)/b.grid[0]%b.grid[1], int(slot)/(b.grid[0]*b.grid[1])
 		err := dev.Queue().WriteTexture(

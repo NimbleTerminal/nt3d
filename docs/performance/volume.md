@@ -88,10 +88,72 @@ every software frame allocates; none of it grows with the volume. Rows are
 cast on up to eight goroutines. `NewVolume`'s time is its one pass over the
 samples for their range.
 
+## Bricks, lighting and size
+
+Measured on 2026-12-15 on the same Apple M5 Max (Metal), with the changes
+that added bricks, sections, lighting and labels.
+`TestGPUVolumeCostBySize` (`go test -tags webgpu -run TestGPUVolumeCostBySize
+-v .`) draws each grid whole and in bricks (the same samples from a
+`VolumeSource`), as a maximum projection, composited, and composited with
+gradient lighting: the first frame, which reads and uploads everything the
+view wants, then 16 frames at 640×480 with the camera turning, drawn and
+read back.
+
+| Grid | Samples | Held | MIP | Composite | Lit | Textures | Bricks held |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 128³ | int16 | whole | 2.1 ms | 1.6 ms | 8.6 ms | 4.0 MB | |
+| 128³ | int16 | bricks | 1.8 ms | 1.9 ms | 9.8 ms | 4.4 MB | 64 of 64 |
+| 256³ | int16 | whole | 2.8 ms | 3.0 ms | 16 ms | 32 MB | |
+| 256³ | int16 | bricks | 3.3 ms | 3.2 ms | 19 ms | 35 MB | 512 of 512 |
+| 512×512×128 | int16 | whole | 2.6 ms | 2.5 ms | 6.2 ms | 64 MB | |
+| 512×512×128 | int16 | bricks | 3.2 ms | 1.9 ms | 7.2 ms | 75 MB | 1024, or 136 composited |
+| 512×512×128 at 1×1×4 | int16 | whole | 5.4 ms | 4.5 ms | 28 ms | 64 MB | |
+| 512×512×128 at 1×1×4 | int16 | bricks | 6.7 ms | 5.5 ms | 33 ms | 75 MB | 1024 of 1024 |
+| 512³ | uint8 | whole | 6.1 ms | 5.3 ms | 15 ms | 128 MB | |
+| 512³ | uint8 | bricks | 10 ms | 6.8 ms | 35 ms | 140 MB | 4096, or 3320 composited |
+
+Frame times are means; the best frames are a fifth to a third less.
+
+- **Bricks cost a tenth to a fifth more a frame** than one texture, for the
+  page table read each sample makes, and a tenth more memory, for the
+  samples bricks share with their neighbors. An 8-bit volume loses more,
+  since in bricks its samples are mixed in the shader, eight reads each,
+  where one texture is filtered by the sampler in one.
+- **Bricks the style leaves transparent are not loaded.** The even
+  512×512×128 phantom, most of whose box is empty, is composited from 136
+  of its 1,024 bricks, and so drawn faster in bricks than whole.
+- **Lighting costs three to six times an unlit frame**, for the six more
+  reads of each sample that is not transparent. It stays interactive here
+  at every size; where it does not, light the volume when it settles.
+- **An uneven grid costs its depth.** At 1×1×4 the same samples make a
+  volume four times as deep in local units, crossed in steps of half the
+  finest spacing: about twice the samples a ray, and twice the frame.
+- **The first frame** of a volume in bricks reads and uploads what the view
+  wants: 8 to 100 ms for these, 300 ms for the 4,096 bricks of 512³.
+
+A volume larger than its budget: 1024×1024×512 bytes from a formula, 512 MB
+of samples, under `VolumeBudget{Bytes: 256 << 20}`. The first frame took
+1.4 s, most of it the source's formula: every brick in view is read once to
+learn what it holds, 16,384 of them, of which the style shows 2,254. Those
+fit the budget, and the frames after took 7.9 ms each with the camera
+turning, with nothing more read, uploaded or evicted. Where the bricks a
+view shows do not fit, the nearest are held and the rest are missing; each
+frame then replaces the bricks that have crossed that boundary.
+
+Software, `go test -run '^$' -bench SoftwareVolume .`, 320×320: lighting
+takes a composited frame of the 128×128×48 grid from 15 ms to 71 ms, and of
+256×256×128 from 28 ms to 85 ms. With sections, bricks and labels to look
+for, an unlit ray costs a little more than the table above has it: a
+maximum projection 9 and 18 ms for the two grids where it was 7.5 and 15,
+a composited frame 15 and 28 ms where it was 14 and 25, and a style edit
+3.0 µs.
+
 ## Not measured here
 
 Phones and integrated GPUs, where eight texture reads a sample for 16-bit
-and float volumes will cost more than they do here; float volumes' frame
+and float volumes, and the six more of a lit one, will cost more than they do
+here; bricks, lighting, sections and labels on Vulkan, which the volume
+tests of 2026-12-14 predate; float volumes' frame
 times, which the parity tests draw but this test does not time; browsers, where the shader was
 compiled and drawn by headless Chrome but not timed; and WebAssembly, which
 `task bench` times for the software benchmarks.

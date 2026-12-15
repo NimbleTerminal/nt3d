@@ -513,18 +513,6 @@ func castSamples[T volumeSample](c *volumeCaster, m *brickMemo, data []T, ray *v
 	if rest > 1e-4*c.step {
 		last++
 	}
-	lay := func(rgba [4]float32) {
-		a := rgba[3] * through
-		out[0], out[1], out[2] = out[0]+rgba[0]*a, out[1]+rgba[1]*a, out[2]+rgba[2]*a
-		through -= a
-	}
-	// project lays the maximum met since the last section, if any.
-	project := func() {
-		if seen {
-			lay(c.transfer(c.mapped(most)))
-			most, seen = -math.MaxFloat32, false
-		}
-	}
 	next := 0 // The first section not yet reached.
 walk:
 	for i := range last {
@@ -533,8 +521,12 @@ walk:
 			at, w = float32(n)*stride+rest/2, rest/c.step
 		}
 		for next < ray.count && ray.hits[next].at <= at {
-			project()
-			lay(c.sectionColor(m, ray, &ray.hits[next]))
+			// The maximum met since the last section, then the section.
+			if seen {
+				out, through = layOver(out, through, c.transfer(c.mapped(most)))
+				most, seen = -math.MaxFloat32, false
+			}
+			out, through = layOver(out, through, c.sectionColor(m, ray, &ray.hits[next]))
 			next++
 			if through < volumeOpaque {
 				break walk
@@ -637,12 +629,22 @@ walk:
 			break
 		}
 	}
-	project()
+	if seen {
+		out, through = layOver(out, through, c.transfer(c.mapped(most)))
+	}
 	for ; next < ray.count && through >= volumeOpaque; next++ {
-		lay(c.sectionColor(m, ray, &ray.hits[next]))
+		out, through = layOver(out, through, c.sectionColor(m, ray, &ray.hits[next]))
 	}
 	out[3] = 1 - through
 	return out
+}
+
+// layOver lays a color of some opacity behind what a ray has gathered:
+// through is how much of what is behind still shows.
+func layOver(out [4]float32, through float32, rgba [4]float32) ([4]float32, float32) {
+	a := rgba[3] * through
+	out[0], out[1], out[2] = out[0]+rgba[0]*a, out[1]+rgba[1]*a, out[2]+rgba[2]*a
+	return out, through - a
 }
 
 // sample reads the field at grid coordinates, and reports whether there is
