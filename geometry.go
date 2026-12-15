@@ -183,6 +183,10 @@ type Geometry struct {
 	// VolumeStyle is how Volume is drawn: its mode, scalar range, transfer
 	// function, step and clip planes.
 	VolumeStyle VolumeStyle
+	// VolumeLabels optionally lays a field of labels over Volume, of the
+	// same size: a segmentation, drawn as VolumeStyle.Labels says each label
+	// is. It is shared by pointer, as the volume is.
+	VolumeLabels *VolumeLabels
 	// KeepCPU opts out of CPU slice release when a GPUSession has
 	// SetReleaseCPU(true), keeping CPU vertex, index, and primitive arrays for
 	// nodes that are picked with Scene.Pick / Scene.TryPick or rendered in
@@ -305,8 +309,8 @@ func validateGeometryCert(g Geometry, certifiedMesh bool) error {
 		if err := validateVolumeGeometry(&g); err != nil {
 			return err
 		}
-	} else if !g.VolumeStyle.zero() {
-		return fmt.Errorf("%w: a volume style without a volume", ErrVolume)
+	} else if !g.VolumeStyle.zero() || g.VolumeLabels != nil {
+		return fmt.Errorf("%w: a volume style or labels without a volume", ErrVolume)
 	}
 	if g.Displacement != nil && !g.Displacement.valid() {
 		return fmt.Errorf("nt3d: invalid vertex displacement")

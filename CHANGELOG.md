@@ -20,6 +20,10 @@ Nothing that compiled against v0.15.0 stops compiling. The guide has a new page 
 
 - `VolumeStyle.Opacity` (`VolumeOpacityStop`) gives opacity apart from color, `VolumeStyle.SectionTransfer` gives sections a transfer function apart from the volume's, and `VolumeStyle.Evaluate` returns the color and opacity of a sample as the renderers map it, for legends and readouts.
 
+- `Geometry.VolumeLabels` (`VolumeLabels`, `NewVolumeLabels`, `VolumeStyle.Labels`, `VolumeLabel`, `MaxVolumeLabels`) lays a field of up to 255 labels over a volume: each label filled or outlined in its color on the sections it lies on, drawn as a haze in the composited volume (`Solid`), or hidden, read from its nearest sample and never mixed, in software and on the GPU. `VolumeLabels.Update` replaces a box of labels and a GPU uploads that box alone. `VolumeHit.Label` and `VolumeFindLabel` pick labels.
+
+- Package `mask`: `SurfaceGridWith` (`Options`) smooths a label's surface without shrinking it, simplifies it by merging corners, and makes it in pieces that join exactly, with `Pieces` naming the pieces a changed box of labels alters.
+
 - `Frame.PickVolume` (`VolumePick`, `VolumeFind…`, `VolumeHit`) picks a volume on the CPU along a pixel's ray as the picture cuts it: where the ray enters and leaves, the largest or smallest sample, the first place opaque enough, or a section's plane, returning the place in the frame's, local and grid coordinates, the nearest sample and its stored value, the interpolated field, the distance, the depth and the opacity in front. `Frame.VolumeRay` (`VolumeRay`) gives the ray in local coordinates with its entry and exit.
 
 - A `VolumeClip` that is `Facing` turns with the camera: square to the view, its `Offset` measured from the center of the volume's bounds. `VolumeClip.Resolve` and `Frame.VolumeView` give the fixed plane it is for a frame, to lock it.

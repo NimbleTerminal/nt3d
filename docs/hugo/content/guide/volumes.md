@@ -248,6 +248,43 @@ A `VolumeOutline` is a line the volume's own pass draws: `VolumeSection.Outline`
 
 `Volume.Section` gives the same polygon as points in local coordinates, to anchor a label or build geometry of your own, and `nt3dmath.BoxSection` cuts any box, turned and stretched by a matrix, by any plane.
 
+## Labels
+
+A `VolumeLabels` is a field of labels on a volume's grid: one small integer a sample, in the grid's own order, saying what the sample belongs to, with 0 for nothing. Give it to the geometry beside the volume, and say in the style how each label is drawn:
+
+```go
+labels, err := nt3d.NewVolumeLabels(volume.Size(), segmentation) // []uint8, copied
+geometry := nt3d.Geometry{
+	Volume:       volume,
+	VolumeLabels: labels,
+	VolumeStyle: nt3d.VolumeStyle{
+		Mode:     nt3d.VolumeComposite,
+		Sections: []nt3d.VolumeSection{{Plane: cut}},
+		Labels: []nt3d.VolumeLabel{
+			{},                                           // Label 0 is no label.
+			{Color: color.RGBA{255, 110, 40, 90}},        // 1: filled on sections, a third strong.
+			{Color: color.RGBA{60, 220, 255, 255}, Outline: true}, // 2: its edge alone.
+			{Color: color.RGBA{255, 220, 0, 255}, Solid: .2},      // 3: on sections, and in the volume.
+		},
+	},
+}
+```
+
+| `VolumeLabel` | Meaning |
+| --- | --- |
+| `Color` | The label's color; its alpha is how strongly the label marks the sections it lies on, laid over the section's own picture. A zero alpha leaves sections unmarked |
+| `Outline` | Mark only the label's edge on sections: its samples that have a neighbor of another label |
+| `Solid` | Draw the label in the composited volume itself, as a haze of its color this opaque over one `OpacityLength`, in front of the field there. `VolumeMIP` does not draw it |
+| `Hidden` | Draw nothing of it |
+
+Labels are categories, so they are never mixed: a place has the label of its nearest sample, on every renderer. There are 255 of them besides 0, any number shown at once, each on or off by its style alone. Labels are cut as the volume is: on sections they are where the section is, and in the volume where the clip planes leave it.
+
+`labels.Update(start, size, box)` replaces a box of labels, as a brush does. A GPU renderer keeps the labels in a texture of their own and uploads the box that changed, and no more; the volume's samples are not touched. Labels are a texture the size of the whole grid, a byte a sample, so a labeled volume must fit a 3D texture on the device even where its samples are drawn in bricks.
+
+`VolumeHit.Label` is the label where a pick lands, and `VolumeFindLabel` finds the first labeled place on a ray.
+
+For a label as a surface, lit and shadowed like any mesh, package `nimbleterminal.dev/nt3d/mask` cuts one out of the labels by marching cubes: `mask.SurfaceGridWith(size, volume.GridToLocal(), labels.Labels(), label, color, mask.Options{Smooth: 3})`. `Options.Simplify` thins it, and `Options.Lo` and `Hi` make it in pieces, so that after a brush stroke only the pieces `mask.Pieces` names are made again. Put the surfaces under a node with the volume and clip that node, and they are cut together; `SectionCap` closes a surface where the plane cuts it.
+
 ## Picking a volume
 
 `Frame.PickVolume` looks along the ray through a pixel for something in the volumes the frame draws, and says where it is every way an application wants it:
@@ -269,6 +306,7 @@ if ok {
 | `VolumeFindOpacity` | The first place where the samples in front have together hidden `Threshold` (a half unless named) of what is behind: the surface of what looks solid. Opacity is accumulated as `VolumeComposite` accumulates it, by the style's range, transfer function, opacity length and step, whatever the style's mode |
 | `VolumeFindMaximum`, `VolumeFindMinimum` | The largest or smallest sample on the ray: what a maximum intensity projection shows |
 | `VolumeFindSection` | Where the ray meets the plane of `Sections[Section]` |
+| `VolumeFindLabel` | The first place with a label in the geometry's `VolumeLabels`: `Label`, or any the style does not hide |
 
 The ray is the pixel's ray as the picture has it: cut by the camera's near plane, the node's transform, the grid's spacing and axes, the style's clip planes and the node's, and the field's box. `Depth` stops it at a depth of the frame, so that what an opaque surface hides is not picked: pick the meshes first and pass `Hit.Depth`. `Node` picks one node's volume; otherwise the nearest hit among the frame's volumes is returned. `hit.Opacity` is how much the volume in front of the place hides of it.
 

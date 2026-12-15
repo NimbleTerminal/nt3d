@@ -58,7 +58,7 @@ func volumeVariant(v *Volume, bricked bool) int {
 
 // volumeUniformSize is the bytes of the volume shader's VolumeUniforms,
 // which volumeCaster.uniform writes; a layout test compares them.
-const volumeUniformSize = 3*64 + 11*16 + volumeCasterClips*16 + MaxVolumeSections*64 + MaxVolumeOutlineEdges*48 + 2*volumeLUTSize*16 + volumeLUTSize/4*16
+const volumeUniformSize = 3*64 + 11*16 + volumeCasterClips*16 + MaxVolumeSections*64 + MaxVolumeOutlineEdges*48 + 2*volumeLUTSize*16 + MaxVolumeLabels*16 + MaxVolumeLabels/2*16 + volumeLUTSize/4*16
 
 // volumeShaderSections are the parts of the volume shader that only some
 // kinds of texture use.
@@ -90,6 +90,8 @@ func volumeShaderSource(variant int) string {
 		"MAX_CLIPS", strconv.Itoa(volumeCasterClips)+"u",
 		"MAX_SECTIONS", strconv.Itoa(MaxVolumeSections)+"u",
 		"MAX_EDGES", strconv.Itoa(MaxVolumeOutlineEdges)+"u",
+		"MAX_LABELS", strconv.Itoa(MaxVolumeLabels)+"u",
+		"HALF_LABELS", strconv.Itoa(MaxVolumeLabels/2)+"u",
 		"EDGE_BIAS", strconv.FormatFloat(outlineBias, 'g', -1, 32),
 		"SLAB_STEPS", strconv.Itoa(volumeSlabSteps)+".0",
 		"OPAQUE", strconv.FormatFloat(volumeOpaque, 'g', -1, 32),
@@ -117,7 +119,14 @@ func (c *volumeCaster) uniform(dst []byte) []byte {
 	dst = appendFloats(dst, c.frame[0], c.frame[1], float32(c.edgeCount), 0)
 	dst = appendFloats(dst, c.light.X, c.light.Y, c.light.Z, flag(c.lit))
 	dst = appendFloats(dst, c.ambient, c.diffuse, c.specular, c.shininess)
-	dst = appendFloats(dst, c.edgeScale, c.gradientOpacity, 0, 0)
+	labels := float32(0)
+	if c.labels != nil {
+		labels = 1
+		if c.labelSolid {
+			labels = 2
+		}
+	}
+	dst = appendFloats(dst, c.edgeScale, c.gradientOpacity, labels, 0)
 	for i := range c.clips {
 		dst = appendFloats(dst, c.clips[i][:]...)
 	}
@@ -140,6 +149,13 @@ func (c *volumeCaster) uniform(dst []byte) []byte {
 	for i := range c.sectionLUT {
 		dst = appendFloats(dst, c.sectionLUT[i][:]...)
 	}
+	for i := range c.palette {
+		p := &c.palette[i]
+		dst = appendFloats(dst, p.rgb[0], p.rgb[1], p.rgb[2], p.fill)
+	}
+	for i := range c.palette {
+		dst = appendFloats(dst, c.palette[i].solid, c.palette[i].solidStep)
+	}
 	return appendFloats(dst, c.opacity[:]...)
 }
 
@@ -157,6 +173,29 @@ type gpuVolumeShared struct {
 	textures  map[uint64]*sharedVolume
 	budget    VolumeBudget
 	clock     uint32 // Counts the frames that prepared volumes.
+	// labels is every uploaded field of labels, by its identity, and
+	// noLabels the single zero a draw without labels reads.
+	labels       map[uint64]*sharedLabels
+	noLabels     *wgpu.Texture
+	noLabelsView *wgpu.TextureView
+}
+
+// sharedLabels is a field of labels on a device, counted by the views that
+// hold it, as it stood at a revision.
+type sharedLabels struct {
+	tex      *wgpu.Texture
+	view     *wgpu.TextureView
+	refs     int
+	revision uint64
+}
+
+func (l *sharedLabels) release() {
+	if l.view != nil {
+		l.view.Release()
+	}
+	if l.tex != nil {
+		l.tex.Release()
+	}
 }
 
 // sharedVolume is a volume's samples on a device, counted by the views that
@@ -236,6 +275,15 @@ func (s *gpuVolumeShared) release() {
 	for _, t := range s.textures {
 		t.release()
 	}
+	for _, l := range s.labels {
+		l.release()
+	}
+	if s.noLabelsView != nil {
+		s.noLabelsView.Release()
+	}
+	if s.noLabels != nil {
+		s.noLabels.Release()
+	}
 	*s = gpuVolumeShared{}
 }
 
@@ -245,6 +293,10 @@ type gpuVolume struct {
 	shared *sharedVolume
 	id     uint64
 	owner  assetOwner
+	// labels is the field of labels the view last drew over the volume, if
+	// any, which it holds while it draws it.
+	labels   *sharedLabels
+	labelsID uint64
 }
 
 // gpuVolumeDraw is one volume draw of a frame: its uniform, and the bind
@@ -258,6 +310,7 @@ type gpuVolumeDraw struct {
 	bind           *wgpu.BindGroup
 	samples, depth *wgpu.TextureView // What bind holds.
 	pages          *wgpu.TextureView // A bricked volume's page table.
+	labels         *wgpu.TextureView // The draw's labels, or the single zero.
 }
 
 func (d *gpuVolumeDraw) release() {
@@ -460,6 +513,7 @@ func (g *gpuRenderer) dropVolume(v *Volume, h *gpuVolume) {
 			d.bind, d.samples, d.depth, d.pages = nil, nil, nil, nil
 		}
 	}
+	g.dropLabels(h)
 	g.shared.mu.Lock()
 	h.shared.refs--
 	dead := h.shared.refs <= 0
@@ -470,6 +524,129 @@ func (g *gpuRenderer) dropVolume(v *Volume, h *gpuVolume) {
 	if dead {
 		h.shared.release()
 	}
+}
+
+// dropLabels ends a hold's hold on the labels it last drew, which are
+// released when no view holds them, with the bind groups that held them.
+func (g *gpuRenderer) dropLabels(h *gpuVolume) {
+	l := h.labels
+	if l == nil {
+		return
+	}
+	for _, d := range g.volumes.draws {
+		if d.labels == l.view && d.bind != nil {
+			d.bind.Release()
+			d.bind, d.samples, d.depth, d.pages, d.labels = nil, nil, nil, nil, nil
+		}
+	}
+	g.shared.mu.Lock()
+	l.refs--
+	dead := l.refs <= 0
+	if dead && g.shared.volume.labels[h.labelsID] == l {
+		delete(g.shared.volume.labels, h.labelsID)
+	}
+	g.shared.mu.Unlock()
+	if dead {
+		l.release()
+	}
+	h.labels, h.labelsID = nil, 0
+}
+
+// labelUploadSlab is about how many bytes of labels one queue write carries.
+const labelUploadSlab = 4 << 20
+
+// holdLabels is the texture view a draw reads its labels from: the field's
+// own texture, uploaded if no view of the device has, and brought up to
+// date by the boxes Update has replaced since; or, for a draw that shows
+// no labels, a single zero.
+func (g *gpuRenderer) holdLabels(dev *wgpu.Device, h *gpuVolume, l *VolumeLabels) (*wgpu.TextureView, error) {
+	s := &g.shared.volume
+	if l == nil {
+		g.dropLabels(h)
+		g.shared.mu.Lock()
+		defer g.shared.mu.Unlock()
+		if s.noLabelsView == nil {
+			tex, err := dev.CreateTexture(&wgpu.TextureDescriptor{
+				Label: "nt3d no labels", Size: wgpu.Extent3D{Width: 1, Height: 1, DepthOrArrayLayers: 1},
+				MipLevelCount: 1, SampleCount: 1, Dimension: gputypes.TextureDimension3D, Format: gputypes.TextureFormatR8Uint,
+				Usage: gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
+			})
+			if err != nil {
+				return nil, err
+			}
+			view, err := dev.CreateTextureView(tex, &wgpu.TextureViewDescriptor{Dimension: gputypes.TextureViewDimension3D})
+			if err != nil {
+				tex.Release()
+				return nil, err
+			}
+			s.noLabels, s.noLabelsView = tex, view
+		}
+		return s.noLabelsView, nil
+	}
+	if h.labels != nil && h.labelsID != l.id {
+		g.dropLabels(h)
+	}
+	g.shared.mu.Lock()
+	defer g.shared.mu.Unlock()
+	if h.labels == nil {
+		if s.labels == nil {
+			s.labels = make(map[uint64]*sharedLabels)
+		}
+		sl := s.labels[l.id]
+		if sl == nil {
+			if limit := volumeTextureLimit(dev); limit > 0 && uint32(max(l.size[0], l.size[1], l.size[2])) > limit {
+				return nil, fmt.Errorf("%w: %d×%d×%d labels need a 3D texture larger than this device's limit of %d a side", ErrVolume, l.size[0], l.size[1], l.size[2], limit)
+			}
+			tex, err := dev.CreateTexture(&wgpu.TextureDescriptor{
+				Label: "nt3d volume labels", Size: wgpu.Extent3D{Width: uint32(l.size[0]), Height: uint32(l.size[1]), DepthOrArrayLayers: uint32(l.size[2])},
+				MipLevelCount: 1, SampleCount: 1, Dimension: gputypes.TextureDimension3D, Format: gputypes.TextureFormatR8Uint,
+				Usage: gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("%w: %d×%d×%d label texture: %w", ErrVolume, l.size[0], l.size[1], l.size[2], err)
+			}
+			view, err := dev.CreateTextureView(tex, &wgpu.TextureViewDescriptor{Dimension: gputypes.TextureViewDimension3D})
+			if err != nil {
+				tex.Release()
+				return nil, err
+			}
+			sl = &sharedLabels{tex: tex, view: view}
+			s.labels[l.id] = sl
+		}
+		sl.refs++
+		h.labels, h.labelsID = sl, l.id
+	}
+	sl := h.labels
+	lo, hi, now, whole := l.since(sl.revision)
+	if now == sl.revision {
+		return sl.view, nil
+	}
+	if whole {
+		lo, hi = [3]int{}, l.size
+	}
+	// The box that changed, a slab of slices at a time.
+	nx, ny := hi[0]-lo[0], hi[1]-lo[1]
+	slices := max(1, labelUploadSlab/max(nx*ny, 1))
+	for z := lo[2]; z < hi[2]; z += slices {
+		n := min(slices, hi[2]-z)
+		g.volumes.scratch = g.volumes.scratch[:0]
+		for k := z; k < z+n; k++ {
+			for j := lo[1]; j < hi[1]; j++ {
+				row := lo[0] + l.size[0]*(j+l.size[1]*k)
+				g.volumes.scratch = append(g.volumes.scratch, l.data[row:row+nx]...)
+			}
+		}
+		err := dev.Queue().WriteTexture(
+			&wgpu.ImageCopyTexture{Texture: sl.tex, Origin: wgpu.Origin3D{X: uint32(lo[0]), Y: uint32(lo[1]), Z: uint32(z)}}, g.volumes.scratch,
+			&wgpu.ImageDataLayout{BytesPerRow: uint32(nx), RowsPerImage: uint32(ny)},
+			&wgpu.Extent3D{Width: uint32(nx), Height: uint32(ny), DepthOrArrayLayers: uint32(n)})
+		if err != nil {
+			return nil, err
+		}
+		g.shared.recordTextureUpload(g.stagingUpload, int64(len(g.volumes.scratch)), sl.revision != 0 || z > lo[2])
+	}
+	sl.revision = now
+	return sl.view, nil
 }
 
 // loadBricks readies the bricks of a held volume that a draw wants, where
@@ -633,10 +810,16 @@ func (g *gpuRenderer) prepareVolumes(dev *wgpu.Device, f Frame) error {
 			failed = err
 			continue
 		}
-		if draw.samples != h.shared.samples() && draw.bind != nil {
+		labels, err := g.holdLabels(dev, h, caster.labels)
+		if err != nil {
+			failed = err
+			continue
+		}
+		if (draw.samples != h.shared.samples() || draw.labels != labels) && draw.bind != nil {
 			draw.bind.Release()
 			draw.bind = nil
 		}
+		draw.labels = labels
 		draw.index, draw.variant, draw.samples, draw.pages = i, volumeVariant(caster.vol, h.shared.bricks != nil), h.shared.samples(), nil
 		if h.shared.bricks != nil {
 			draw.pages = h.shared.bricks.pagesView
@@ -685,6 +868,8 @@ func (s *gpuVolumeShared) ensureVariant(dev *wgpu.Device, variant int) (err erro
 					gputypes.BindGroupLayoutEntry{Binding: 3, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: gputypes.TextureSampleTypeUint, ViewDimension: gputypes.TextureViewDimension3D}})
 			}
 		}
+		entries = append(entries,
+			gputypes.BindGroupLayoutEntry{Binding: 4, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: gputypes.TextureSampleTypeUint, ViewDimension: gputypes.TextureViewDimension3D}})
 		if s.groups[variant], err = dev.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{Label: "nt3d volume", Entries: entries}); err != nil {
 			return err
 		}
@@ -756,6 +941,7 @@ func (g *gpuRenderer) bindVolumes(dev *wgpu.Device) error {
 		} else if d.pages != nil {
 			entries = append(entries, wgpu.BindGroupEntry{Binding: 3, TextureView: d.pages})
 		}
+		entries = append(entries, wgpu.BindGroupEntry{Binding: 4, TextureView: d.labels})
 		bind, err := dev.CreateBindGroup(&wgpu.BindGroupDescriptor{Label: "nt3d volume", Layout: s.groups[d.variant], Entries: entries})
 		if err != nil {
 			return err

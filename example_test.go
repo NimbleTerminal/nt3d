@@ -1094,6 +1094,45 @@ func ExampleFrame_PickVolume() {
 	// Output: true [8 8 11] 1000
 }
 
+// Labels over a volume: a segmentation drawn on a section, and a brush
+// stroke that changes a few of them.
+func ExampleVolumeLabels() {
+	size := [3]int{32, 32, 16}
+	volume, err := nt3d.NewVolume(nt3d.VolumeGrid{Size: size, Uint8: make([]uint8, 32*32*16)})
+	if err != nil {
+		panic(err)
+	}
+	labels, err := nt3d.NewVolumeLabels(size, make([]uint8, 32*32*16))
+	if err != nil {
+		panic(err)
+	}
+	cut := nt3d.ClipPlane{Normal: nt3dmath.Vec3{Z: 1}, Offset: 8}
+	scene := nt3d.NewScene()
+	_, err = scene.SetGeometry("scan", nt3d.Geometry{
+		Volume:       volume,
+		VolumeLabels: labels,
+		VolumeStyle: nt3d.VolumeStyle{
+			Clip:     []nt3d.ClipPlane{cut},
+			Sections: []nt3d.VolumeSection{{Plane: cut}},
+			Labels:   []nt3d.VolumeLabel{{}, {Color: color.RGBA{255, 110, 40, 90}}},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	// A stroke: a box of 4×4×2 samples takes label 1. The next frame
+	// uploads those 32 labels, and nothing of the volume.
+	stroke := make([]uint8, 4*4*2)
+	for i := range stroke {
+		stroke[i] = 1
+	}
+	if err := labels.Update([3]int{10, 12, 7}, [3]int{4, 4, 2}, stroke); err != nil {
+		panic(err)
+	}
+	fmt.Println(labels.At(11, 13, 8), labels.At(20, 20, 8))
+	// Output: 1 0
+}
+
 // ballSource supplies a field from a formula, a box at a time: a ball of
 // 1000 in a field of zeros.
 type ballSource struct{ size [3]int }

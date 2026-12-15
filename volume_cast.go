@@ -71,8 +71,13 @@ type volumeCaster struct {
 	light                nt3dmath.Vec3 // Toward the light, a unit vector; zero when it is at the camera.
 	ambient, diffuse     float32
 	specular, shininess  float32
-	edgeScale            float32 // One over the gradient, of mapped values to a local unit, that is lit in full.
-	gradientOpacity      float32
+	// The draw's labels, if any of them is drawn, and each one's style;
+	// labelSolid says some label is drawn in the volume itself.
+	labels          *VolumeLabels
+	palette         [MaxVolumeLabels]casterLabel
+	labelSolid      bool
+	edgeScale       float32 // One over the gradient, of mapped values to a local unit, that is lit in full.
+	gradientOpacity float32
 	// bricked says the samples are read through the volume's bricks: those
 	// of a VolumeSource, or, when absent is set, a volume drawn as a GPU
 	// renderer that holds only some of its bricks draws it, for comparison.
@@ -195,6 +200,7 @@ func newVolumeCasterAt(f *Frame, d *Draw, width, height, pixels int) (c volumeCa
 		c.edgeScale, c.gradientOpacity = abs(c.scale)/edge, l.GradientOpacity
 	}
 	c.stepLengths = c.step / opacityLength
+	c.setLabels(d)
 	for i := range c.lut {
 		c.opacity[i] = c.lut[i][3]
 		if c.mode == VolumeComposite {
@@ -455,6 +461,11 @@ func (c *volumeCaster) sectionColor(m *brickMemo, ray *volumeRay, h *sectionHit)
 	if !seen {
 		return rgba
 	}
+	if c.labels != nil {
+		// The label of the place on the section's plane, laid over its
+		// color once that is found.
+		defer c.mark(&rgba, ray.og.Add(ray.dg.Scale(h.ta)))
+	}
 	x := min(max((value-s.lo)*s.scale, 0), 1)
 	if s.transfer {
 		// The transfer function's color where the section's own window puts
@@ -530,6 +541,21 @@ walk:
 			}
 		}
 		p := start.Add(along.Scale(at))
+		if c.labelSolid {
+			// A label drawn in the volume: a haze of its color, in front of
+			// the field at the same place.
+			if label, _, _, _ := c.labelAt(p); label != 0 {
+				if st := &c.palette[label]; st.solid > 0 {
+					a := st.solidStep
+					if w != 1 {
+						a = stepOpacity(st.solid, w*c.stepLengths)
+					}
+					a *= through
+					out[0], out[1], out[2] = out[0]+st.rgb[0]*a, out[1]+st.rgb[1]*a, out[2]+st.rgb[2]*a
+					through -= a
+				}
+			}
+		}
 		var s float32
 		if c.bricked {
 			// A brick that is not held adds nothing to the ray.

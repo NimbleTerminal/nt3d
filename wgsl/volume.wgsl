@@ -24,6 +24,8 @@ const maxClips: u32 = MAX_CLIPS;
 const maxSections: u32 = MAX_SECTIONS;
 const slabSteps: f32 = SLAB_STEPS;
 const maxEdges: u32 = MAX_EDGES;
+const maxLabels: u32 = MAX_LABELS;
+const halfLabels: u32 = HALF_LABELS;
 const farAway: f32 = 1e30;
 // inverse takes clip space to frame space, toLocal frame space to the
 // volume's local coordinates, and toGrid those to grid coordinates. The
@@ -41,6 +43,12 @@ const farAway: f32 = 1e30;
 // edge one over the gradient that is lit in full, and how far the
 // gradient thins the volume. sectionLut is the transfer function the
 // sections take their color from.
+//
+// edge.z says how the draw's labels are drawn: 0 not at all, 1 on
+// sections, 2 in the volume as well. labels is each label's color and how
+// strongly it marks a section, negative when it marks its edge alone;
+// solids is each label's opacity in the volume, straight and over one
+// whole step, two labels to a vector.
 //
 // A Section is a plane the field is drawn on: its plane, as a clip plane
 // is; look, its opacity, the offset of its slab's far face along the same
@@ -84,10 +92,40 @@ struct VolumeUniforms {
  edges: array<Edge, maxEdges>,
  lut: array<vec4<f32>, lutSize>,
  sectionLut: array<vec4<f32>, lutSize>,
+ labels: array<vec4<f32>, maxLabels>,
+ solids: array<vec4<f32>, halfLabels>,
  opacity: array<vec4<f32>, lutQuarter>,
 };
 @group(0) @binding(0) var<uniform> v: VolumeUniforms;
 @group(0) @binding(1) var sceneDepth: texture_depth_2d;
+// The draw's labels, one a sample of the volume's grid, or a single zero
+// when it has none: a label is its nearest sample's, never mixed.
+@group(0) @binding(4) var labelField: texture_3d<u32>;
+fn labelOf(c: vec3<i32>) -> i32 {
+ return i32(textureLoad(labelField, clamp(c, vec3<i32>(0), vec3<i32>(v.size.xyz) - 1), 0).r);
+}
+// labelAt is the sample nearest grid coordinates, and its label in w.
+fn labelAt(g: vec3<f32>) -> vec4<i32> {
+ let c = vec3<i32>(clamp(g + 0.5, vec3<f32>(0.0), v.size.xyz - 1.0));
+ return vec4<i32>(c, labelOf(c));
+}
+// mark lays a place's label over a section's color there.
+fn mark(color: vec3<f32>, g: vec3<f32>) -> vec3<f32> {
+ let at = labelAt(g);
+ if at.w == 0 {return color;}
+ let style = v.labels[at.w];
+ var fill = style.a;
+ if fill == 0.0 {return color;}
+ if fill < 0.0 {
+  // Its edge alone: a sample with a neighbor of another label.
+  let c = at.xyz;
+  if labelOf(c - vec3<i32>(1, 0, 0)) == at.w && labelOf(c + vec3<i32>(1, 0, 0)) == at.w &&
+     labelOf(c - vec3<i32>(0, 1, 0)) == at.w && labelOf(c + vec3<i32>(0, 1, 0)) == at.w &&
+     labelOf(c - vec3<i32>(0, 0, 1)) == at.w && labelOf(c + vec3<i32>(0, 0, 1)) == at.w {return color;}
+  fill = -fill;
+ }
+ return mix(color, style.rgb, fill);
+}
 // BEGIN_FILTERED
 @group(0) @binding(2) var samples: texture_3d<f32>;
 @group(0) @binding(3) var sampleFilter: sampler;
@@ -223,13 +261,15 @@ fn sectionColor(i: u32, og: vec3<f32>, dg: vec3<f32>, scale: f32, ta: f32, tb: f
  }
  if !seen {return vec4<f32>(0.0);}
  let x = clamp((value - s.window.x) * s.window.y, 0.0, 1.0);
+ var rgb = working(x * s.tint.rgb);
  if s.look.w > 0.5 {
   let at = x * f32(lutSize - 1u);
   let below = min(floor(at), f32(lutSize - 2u));
   let entry = u32(below);
-  return vec4<f32>(mix(v.sectionLut[entry], v.sectionLut[entry + 1u], at - below).rgb * working(s.tint.rgb), s.look.x);
+  rgb = mix(v.sectionLut[entry], v.sectionLut[entry + 1u], at - below).rgb * working(s.tint.rgb);
  }
- return vec4<f32>(working(x * s.tint.rgb), s.look.x);
+ if v.edge.z > 0.5 {rgb = mark(rgb, og + dg * ta);}
+ return vec4<f32>(rgb, s.look.x);
 }
 // lay puts an outline over a pixel, by how much of the pixel it covers.
 fn lay(under: vec4<f32>, color: vec4<f32>, cover: f32) -> vec4<f32> {
@@ -402,6 +442,23 @@ fn march(pos: vec4<f32>, dims: vec2<f32>, depth: f32) -> vec4<f32> {
    if through < OPAQUE {opaque = true; break;}
   }
   if opaque {break;}
+  if v.edge.z > 1.5 {
+   // A label drawn in the volume: a haze of its color, in front of the
+   // field at the same place.
+   let here = labelAt(start + along * at);
+   if here.w != 0 {
+    let pair = v.solids[here.w / 2];
+    var solid = pair.xy;
+    if (here.w & 1) == 1 {solid = pair.zw;}
+    if solid.x > 0.0 {
+     var la = solid.y;
+     if w != 1.0 {la = stepOpacity(solid.x, w * v.map.z);}
+     la *= through;
+     color += v.labels[here.w].rgb * la;
+     through -= la;
+    }
+   }
+  }
   let read = field(start + along * at);
   if read.y == 0.0 {continue;}
   let s = read.x;

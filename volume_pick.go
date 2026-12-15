@@ -46,6 +46,10 @@ const (
 	// VolumeFindSection is where the ray meets the plane of the style's
 	// section VolumePick.Section.
 	VolumeFindSection
+	// VolumeFindLabel is the first place on the ray that has a label in the
+	// geometry's VolumeLabels: VolumePick.Label, or any label the style
+	// does not hide when that is 0.
+	VolumeFindLabel
 )
 
 // VolumePick says what Frame.PickVolume looks for.
@@ -56,6 +60,8 @@ type VolumePick struct {
 	Threshold float32
 	// Section is which of VolumeStyle.Sections VolumeFindSection looks for.
 	Section int
+	// Label is the label VolumeFindLabel looks for, or 0 for any.
+	Label uint8
 	// Node, when not zero, is the only node whose volume is picked.
 	Node NodeID
 	// Depth, when not zero, stops the ray at a depth of the frame, as
@@ -88,6 +94,9 @@ type VolumeHit struct {
 	// Opacity is how much of what is behind the place the samples in front
 	// of it hide, as VolumeFindOpacity accumulates it.
 	Opacity float32
+	// Label is the label of the sample at Index, in the geometry's
+	// VolumeLabels: 0 when it has none there, or no labels at all.
+	Label uint8
 }
 
 // volumeDraws calls visit with a caster for each volume the frame draws,
@@ -136,7 +145,11 @@ func (f Frame) PickVolume(x, y float32, pick VolumePick) (hit VolumeHit, ok bool
 		if !found {
 			return true
 		}
-		t, opacity, found := c.find(&s, pick)
+		labels := d.Geometry.VolumeLabels
+		if labels != nil && labels.size != c.vol.size {
+			labels = nil
+		}
+		t, opacity, found := c.find(&s, pick, labels, d.Geometry.VolumeStyle.Labels)
 		if !found {
 			return true
 		}
@@ -158,6 +171,7 @@ func (f Frame) PickVolume(x, y float32, pick VolumePick) (hit VolumeHit, ok bool
 			hit.Index[k] = int(min(max(float32(math.Floor(float64(g+.5))), 0), float32(v.size[k]-1)))
 		}
 		hit.Value, _ = v.At(hit.Index[0], hit.Index[1], hit.Index[2])
+		hit.Label = labels.At(hit.Index[0], hit.Index[1], hit.Index[2])
 		ok = true
 		return true
 	})
@@ -166,8 +180,31 @@ func (f Frame) PickVolume(x, y float32, pick VolumePick) (hit VolumeHit, ok bool
 
 // find is where along a span, as a t of its ray, a pick's quarry lies, and
 // the opacity accumulated in front of it.
-func (c *volumeCaster) find(s *volumeSpan, pick VolumePick) (t, opacity float32, ok bool) {
+func (c *volumeCaster) find(s *volumeSpan, pick VolumePick, labels *VolumeLabels, styles []VolumeLabel) (t, opacity float32, ok bool) {
 	switch pick.Find {
+	case VolumeFindLabel:
+		if labels == nil {
+			return 0, 0, false
+		}
+		// Each step's nearest sample, as the marcher reads labels.
+		count, stride, _, rest := c.steps(s)
+		for i := range int(count) + 1 {
+			at := (float32(i) + .5) * stride
+			if i == int(count) {
+				if at = count*stride + rest/2; !(rest > 1e-4*c.step) {
+					break
+				}
+			}
+			here := s.t0 + at/s.length
+			p := s.og.Add(s.dg.Scale(here))
+			label := labels.At(int(min(max(p.X+.5, 0), float32(labels.size[0]-1))), int(min(max(p.Y+.5, 0), float32(labels.size[1]-1))), int(min(max(p.Z+.5, 0), float32(labels.size[2]-1))))
+			if label == 0 || pick.Label != 0 && label != pick.Label || pick.Label == 0 && int(label) < len(styles) && styles[label].Hidden {
+				continue
+			}
+			_, opacity, _ = c.walk(s, VolumeFindOpacity, 2, here)
+			return here, opacity, true
+		}
+		return 0, 0, false
 	case VolumeFindEntry:
 		return s.t0, 0, true
 	case VolumeFindSection:

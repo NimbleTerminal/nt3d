@@ -646,6 +646,10 @@ type VolumeStyle struct {
 	SectionTransfer []VolumeStop
 	// Box draws the edges of the volume's box.
 	Box VolumeOutline
+	// Labels is how each label of the geometry's VolumeLabels is drawn:
+	// Labels[i] is label i's. Label 0 is no label, so Labels[0] is not read,
+	// and a label beyond the slice is not drawn.
+	Labels []VolumeLabel
 	// SectionOpacity is short for one more section: on the first clip
 	// plane, in gray across Range, of this opacity. Zero is none.
 	SectionOpacity float32
@@ -681,6 +685,14 @@ func (s *VolumeStyle) validate() error {
 	}
 	if err := s.Lighting.validate(); err != nil {
 		return err
+	}
+	if len(s.Labels) > MaxVolumeLabels {
+		return fmt.Errorf("%w: %d label styles, more than MaxVolumeLabels (%d)", ErrVolume, len(s.Labels), MaxVolumeLabels)
+	}
+	for _, l := range s.Labels {
+		if !(l.Solid >= 0 && l.Solid <= 1) {
+			return fmt.Errorf("%w: a label's Solid must be 0..1", ErrVolume)
+		}
 	}
 	if !(s.SectionOpacity >= 0 && s.SectionOpacity <= 1) || s.SectionOpacity > 0 && len(s.Clip) == 0 {
 		return fmt.Errorf("%w: section opacity must be in [0,1] and requires a clip plane when enabled", ErrVolume)
@@ -728,7 +740,7 @@ func (o VolumeOutline) validate() error {
 // zero reports whether a style holds nothing.
 func (s *VolumeStyle) zero() bool {
 	return s.Mode == 0 && s.Range == ([2]float32{}) && s.Transfer == nil && s.OpacityLength == 0 && s.Step == 0 && s.Clip == nil && s.SectionOpacity == 0 && s.Sections == nil && s.Box == (VolumeOutline{}) &&
-		s.Opacity == nil && s.SectionTransfer == nil && s.Lighting == (VolumeLighting{})
+		s.Opacity == nil && s.SectionTransfer == nil && s.Lighting == (VolumeLighting{}) && s.Labels == nil
 }
 
 // validateVolumeGeometry checks a geometry's volume and style, and that it
@@ -742,6 +754,9 @@ func validateVolumeGeometry(g *Geometry) error {
 		g.Displacement != nil || g.Billboard != nil || len(g.LightMapUV) != 0 || g.WireGrid != ([2]int{}) || g.PointStyle != (PointStyle{}) || g.LineWidth != 0 ||
 		g.GPUBoxes != nil || g.GPUPoints != nil {
 		return fmt.Errorf("%w: a geometry with a volume holds nothing else", ErrVolume)
+	}
+	if l := g.VolumeLabels; l != nil && (l.id == 0 || l.size != g.Volume.size) {
+		return fmt.Errorf("%w: a volume's labels are made by NewVolumeLabels, of the volume's own size", ErrVolume)
 	}
 	return g.VolumeStyle.validate()
 }

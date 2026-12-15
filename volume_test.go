@@ -927,7 +927,7 @@ func TestVolumeUniformMatchesTheShader(t *testing.T) {
 			strings.Contains(src, "var pages:") != bricked {
 			t.Errorf("variant %d does not hold exactly its own kind of texture", variant)
 		}
-		for _, placeholder := range []string{"MAX_STEPS", "LUT_SIZE", "LUT_QUARTER", "MAX_CLIPS", "MAX_SECTIONS", "SLAB_STEPS", "MAX_EDGES", "EDGE_BIAS", "OPAQUE"} {
+		for _, placeholder := range []string{"MAX_STEPS", "LUT_SIZE", "LUT_QUARTER", "MAX_CLIPS", "MAX_SECTIONS", "SLAB_STEPS", "MAX_EDGES", "EDGE_BIAS", "MAX_LABELS", "HALF_LABELS", "OPAQUE"} {
 			if strings.Contains(src, placeholder) {
 				t.Errorf("variant %d: %s is not filled in", variant, placeholder)
 			}
