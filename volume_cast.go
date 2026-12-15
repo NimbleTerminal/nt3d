@@ -212,12 +212,25 @@ func (c *volumeCaster) castWith(m *brickMemo, px, py, depth float32) (out [4]flo
 	return out
 }
 
-// march is what the field and its sections add to a pixel.
-func (c *volumeCaster) march(m *brickMemo, px, py, depth float32) (out [4]float32) {
+// volumeSpan is the stretch of a pixel's ray that lies in the volume as it
+// is drawn: between the near plane and whatever stops the ray, inside the
+// clip planes and the field's box. The ray is origin + t·dir in the frame's
+// space, ol + t·dl in local coordinates and og + t·dg in the grid's, for t
+// from t0 to t1; length is the local units of one t.
+type volumeSpan struct {
+	origin, dir    nt3dmath.Vec3
+	ol, dl, og, dg nt3dmath.Vec3
+	t0, t1, length float32
+}
+
+// span is the stretch of the ray through the pixel whose center is (px,
+// py) that lies in the volume, if any does: depth is the depth buffer's
+// value there, 1 or more where nothing opaque is.
+func (c *volumeCaster) span(px, py, depth float32) (s volumeSpan, ok bool) {
 	nx, ny := 2*px/c.width-1, 1-2*py/c.height
 	near, ok := c.unproject(nx, ny, 0)
 	if !ok {
-		return out
+		return s, false
 	}
 	// The ray, in frame space, and the stretch of it between the near plane
 	// and whatever stops it.
@@ -232,7 +245,7 @@ func (c *volumeCaster) march(m *brickMemo, px, py, depth float32) (out [4]float3
 		ahead, ok := c.unproject(nx, ny, 1)
 		if !ok {
 			if ahead, ok = c.unproject(nx, ny, .5); !ok {
-				return out
+				return s, false
 			}
 		}
 		dir = ahead.Sub(near).Normalize()
@@ -250,7 +263,7 @@ func (c *volumeCaster) march(m *brickMemo, px, py, depth float32) (out [4]float3
 		case b < 0:
 			t1 = min(t1, -a/b)
 		case a < 0:
-			return out
+			return s, false
 		}
 	}
 	og, dg := c.toGrid.Point(ol), c.toGrid.Direction(dl)
@@ -260,15 +273,21 @@ func (c *volumeCaster) march(m *brickMemo, px, py, depth float32) (out [4]float3
 		nt3dmath.Vec3{X: float32(size[0]) - .5, Y: float32(size[1]) - .5, Z: float32(size[2]) - .5}, t0, t1)
 	length := float32(math.Sqrt(float64(dl.Dot(dl)))) // Local units for each unit of t.
 	if !ok || !(t1 > t0) || !(length > 0) {
-		return out
+		return s, false
 	}
+	return volumeSpan{origin: origin, dir: dir, ol: ol, dl: dl, og: og, dg: dg, t0: t0, t1: t1, length: length}, true
+}
+
+// steps is how a span is walked: count whole steps of stride local units,
+// each absorbing as weight steps of the style's do, then one of rest.
+func (c *volumeCaster) steps(s *volumeSpan) (count, stride, weight, rest float32) {
 	// Whole steps, sampled at their middles, then what is left over as one
 	// shorter step: together they cover the stretch exactly, whatever the
 	// step. A stretch of more than MaxVolumeSteps steps is covered by that
 	// many longer ones.
-	span := (t1 - t0) * length
-	stride, count := c.step, span/c.step
-	weight, rest := float32(1), float32(0)
+	span := (s.t1 - s.t0) * s.length
+	stride, count = c.step, span/c.step
+	weight, rest = 1, 0
 	if count >= MaxVolumeSteps {
 		count = MaxVolumeSteps
 		stride = span / MaxVolumeSteps
@@ -277,6 +296,17 @@ func (c *volumeCaster) march(m *brickMemo, px, py, depth float32) (out [4]float3
 		count = float32(math.Floor(float64(count)))
 		rest = span - count*stride
 	}
+	return count, stride, weight, rest
+}
+
+// march is what the field and its sections add to a pixel.
+func (c *volumeCaster) march(m *brickMemo, px, py, depth float32) (out [4]float32) {
+	span, ok := c.span(px, py, depth)
+	if !ok {
+		return out
+	}
+	ol, dl, og, dg, t0, t1, length := span.ol, span.dl, span.og, span.dg, span.t0, span.t1, span.length
+	count, stride, weight, rest := c.steps(&span)
 	ray := volumeRay{og: og, dg: dg, start: og.Add(dg.Scale(t0)), along: dg.Scale(1 / length), length: length}
 	// The sections the ray meets between its ends, nearest first.
 	for i := range c.sectionCount {

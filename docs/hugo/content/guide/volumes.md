@@ -86,7 +86,7 @@ A ray takes at most `MaxVolumeSteps` (2048) samples. A stretch that would need m
 - **Opaque surfaces** stop rays. A mesh in front of a volume hides it, one behind shows through all of it, and one inside shows through just the part in front of it. Cutout and transmissive surfaces count as opaque here. A volume writes no depth.
 - **Order.** A volume draws with the blended work, after everything opaque, in the depth order of its bounds' center among transparent meshes and blended points. A transparent mesh wholly in front of the volume or wholly behind it therefore blends correctly; one inside or crossing the volume is drawn wholly before or after it, not interleaved with it. With `Frame.OIT`, transparent meshes are composited first and every volume draws over them.
 - **Several volumes** are each marched alone and composited in that order. Where two overlap, the one whose center is nearer is drawn over the other; their samples are not mixed along the ray.
-- **Picking.** `Scene.Pick` and GPU picks pass through a volume to what is behind it. `Volume.Sample` reads the field at a point of your choosing.
+- **Picking.** `Scene.Pick` and GPU picks pass through a volume to what is behind it. `Frame.PickVolume` picks the volume itself; see [Picking a volume](#picking-a-volume).
 - **Lighting, fog and shadows** do not touch a volume: it emits and absorbs, and is not shaded. Its bounds count where bounds do, in shadow fitting as in culling. Bloom, exposure and tone mapping apply to it as to the rest of the picture.
 - **Background.** Over an opaque background, what a volume does not cover shows the background. A `GPUSession` composing over a target it keeps (`GPUTarget.Load` with a transparent `Background`) shows the host's picture through it by the same coverage. The software renderer's picture is always opaque.
 - **Wireframe** draws the twelve edges of the field's box, where the node puts it.
@@ -207,6 +207,34 @@ fixed := facing.Resolve(volume.Bounds(), toward)
 A `VolumeOutline` is a line the volume's own pass draws: `VolumeSection.Outline` where a section's plane cuts the field's box, the whole box whatever the clip planes leave of the volume, and `VolumeStyle.Box` along the box's twelve edges. It has a `Color`, whose alpha is its opacity, a `Width` in pixels (1.5 unless named) and a soft edge a pixel wide. A plane seen edge-on is outlined as one line. It is hidden where an opaque surface is nearer than the line itself, unless it is `Through`. It is drawn over the volume, and is no denser at its corners.
 
 `Volume.Section` gives the same polygon as points in local coordinates, to anchor a label or build geometry of your own, and `nt3dmath.BoxSection` cuts any box, turned and stretched by a matrix, by any plane.
+
+## Picking a volume
+
+`Frame.PickVolume` looks along the ray through a pixel for something in the volumes the frame draws, and says where it is every way an application wants it:
+
+```go
+hit, ok := frame.PickVolume(x, y, nt3d.VolumePick{Find: nt3d.VolumeFindOpacity, Threshold: .3})
+if ok {
+	// hit.Position in the frame's space, hit.Local in the volume's local
+	// coordinates, hit.Grid in samples; hit.Index the nearest sample and
+	// hit.Value what it stores; hit.Sample the field at the place itself;
+	// hit.Distance along the ray, hit.Depth to compare with a mesh's Hit.Depth.
+}
+```
+
+| `VolumePick.Find` | Finds |
+| --- | --- |
+| `VolumeFindEntry`, the zero value | Where the ray enters the volume as it is drawn |
+| `VolumeFindExit` | Where it leaves |
+| `VolumeFindOpacity` | The first place where the samples in front have together hidden `Threshold` (a half unless named) of what is behind: the surface of what looks solid. Opacity is accumulated as `VolumeComposite` accumulates it, by the style's range, transfer function, opacity length and step, whatever the style's mode |
+| `VolumeFindMaximum`, `VolumeFindMinimum` | The largest or smallest sample on the ray: what a maximum intensity projection shows |
+| `VolumeFindSection` | Where the ray meets the plane of `Sections[Section]` |
+
+The ray is the pixel's ray as the picture has it: cut by the camera's near plane, the node's transform, the grid's spacing and axes, the style's clip planes and the node's, and the field's box. `Depth` stops it at a depth of the frame, so that what an opaque surface hides is not picked: pick the meshes first and pass `Hit.Depth`. `Node` picks one node's volume; otherwise the nearest hit among the frame's volumes is returned. `hit.Opacity` is how much the volume in front of the place hides of it.
+
+Samples are read on the CPU, as `Volume.Sample` reads them, whatever a GPU holds. A volume with a `VolumeSource` reads the bricks the ray passes through and waits for them.
+
+`Frame.VolumeRay(node, x, y)` gives the ray itself, in the volume's local coordinates with a local unit to each unit along it, and the distances at which it enters and leaves, for an application that wants to walk it its own way.
 
 ## Reading the field
 

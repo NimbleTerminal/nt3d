@@ -1064,6 +1064,36 @@ func ExampleScene_SetNodeClip() {
 	// Output: true true
 }
 
+// Picking a volume: the first place along a pixel's ray that looks solid,
+// and the sample there.
+func ExampleFrame_PickVolume() {
+	// A block of 1000 in the middle of a field of zeros.
+	const n = 16
+	samples := make([]int16, n*n*n)
+	for k := 4; k < 12; k++ {
+		for j := 4; j < 12; j++ {
+			for i := 4; i < 12; i++ {
+				samples[i+n*(j+n*k)] = 1000
+			}
+		}
+	}
+	volume, err := nt3d.NewVolume(nt3d.VolumeGrid{Size: [3]int{n, n, n}, Int16: samples})
+	if err != nil {
+		panic(err)
+	}
+	scene := nt3d.NewScene()
+	_, _ = scene.SetGeometry("block", nt3d.Geometry{Volume: volume, VolumeStyle: nt3d.VolumeStyle{Mode: nt3d.VolumeComposite}})
+	// Straight down the z axis at the middle of the field.
+	camera := nt3d.Camera{Xmag: 8, Ymag: 8, Far: 100}.LookAt(nt3dmath.Vec3{X: 7.5, Y: 7.5, Z: 40}, nt3dmath.Vec3{X: 7.5, Y: 7.5})
+	frame, err := scene.Frame(camera, 64, 64)
+	if err != nil {
+		panic(err)
+	}
+	hit, ok := frame.PickVolume(32, 32, nt3d.VolumePick{Find: nt3d.VolumeFindOpacity})
+	fmt.Println(ok, hit.Index, hit.Value)
+	// Output: true [8 8 11] 1000
+}
+
 // ballSource supplies a field from a formula, a box at a time: a ball of
 // 1000 in a field of zeros.
 type ballSource struct{ size [3]int }
