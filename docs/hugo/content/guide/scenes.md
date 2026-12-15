@@ -93,10 +93,12 @@ cut := nt3d.ClipPlane{Normal: nt3dmath.Vec3{Z: 1}, Offset: 42}
 _ = scene.SetNodeClip(study, []nt3d.ClipPlane{cut})
 ```
 
-- **Triangles are cut across**, pixel by pixel, in the software renderer and on the GPU alike: along the cut a surface's color, lighting and texture are exactly what they are on the whole surface, since nothing is rebuilt. A pick goes through what is cut away.
+- **Triangles and boxes are cut across**, pixel by pixel, in the software renderer and on the GPU alike: along the cut a surface's color, lighting and texture are exactly what they are on the whole surface, since nothing is rebuilt.
+- **Lines and arrows end where a plane crosses them**, a point is cut whole where its center is, and an outline is cut with the surface it outlines.
+- **What is cut away is not picked and casts no shadow.**
 - **Volumes are cut too**, as by the same planes in their `VolumeStyle.Clip`, which cut them besides. A volume and the surfaces that belong with it are cut together by clipping a node above them all.
 - **It is drawing state.** Setting planes uploads no geometry, however large the meshes: a plane can follow a pointer. The planes move with the node.
-- **Lines, points, boxes, arrows, outlines and shadows are not cut.** A clipped mesh casts its whole shadow.
+- **Gaussian splats are not cut**, and a geometry with a shader hook casts its whole shadow.
 - **A frame draws with at most `MaxClipSets` (8) different sets of planes.** A set is one node's planes, shared by everything under it, so that is eight clipped subtrees, not eight meshes. More is `ErrClip`.
 - **A node's planes are fixed.** A volume's plane that is `Facing` follows the camera; to cut a mesh along it, `Resolve` it for the frame (see [Volumes](../volumes/#planes-that-face-the-camera)) and set the result.
 

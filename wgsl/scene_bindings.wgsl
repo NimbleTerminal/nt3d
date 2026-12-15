@@ -52,24 +52,25 @@ fn eyeDistance(world:vec3<f32>)->f32 {
  if u.eye.w>0.5 {return length(world-u.eye.xyz);}
  return dot(world-u.eye.xyz,u.forward.xyz);
 }
-// An instance record's normal[3].z holds two things: 1 when its texture is
-// drawn each frame, and twice the set of clip planes that cut it, from 1,
-// or 0 for none. u.clips holds the sets, clipPlanes planes each, in world
+// An instance record's normal[3].z holds three things: 1 when its texture
+// is drawn each frame; twice the set of clip planes that cut it, from 1,
+// or 0 for none; and 32 when its lines and points are drawn on top of
+// everything. u.clips holds the sets, clipPlanes planes each, in world
 // space: a plane (n, d) cuts a point p away where n·p < d.
 fn procedural(z:f32)->bool {return (u32(z)&1u)==1u;}
-fn clipSet(z:f32)->u32 {return u32(z)>>1u;}
+fn clipSet(z:f32)->u32 {return (u32(z)>>1u)&15u;}
+fn onTop(z:f32)->bool {return (u32(z)&32u)!=0u;}
 fn clipCuts(which:u32,world:vec3<f32>)->bool {
  if which==0u {return false;}
  let first=(which-1u)*clipPlanes;
  for (var i=0u;i<clipPlanes;i++) {let p=u.clips[first+i];if dot(p.xyz,world)<p.w {return true;}}
  return false;
 }
-// clipped reports whether a mesh's fragment is cut away by its node's
-// clip planes. Only meshes name their instance in optics.w.
-fn clipped(o:Out)->bool {
- if o.optics.w<0.5 {return false;}
- return clipCuts(clipSet(instances[u32(o.optics.w)-1u].normal[3].z),o.world);
-}
+// clipped reports whether a fragment is cut away by its node's clip planes.
+// The vertex stage leaves the planes' set in rect.w, which nothing else of
+// a mesh, a box, a line or a point reads, beside the world position the
+// fragment is at: on a line its center line's, on a point its center's.
+fn clipped(o:Out)->bool {return clipCuts(u32(o.rect.w),o.world);}
 fn worldPosition(pos:vec3<f32>,index:f32)->vec3<f32> {return (instances[u32(index)].world*vec4<f32>(pos,1.0)).xyz;}
 fn output(pos: vec3<f32>, normal: vec3<f32>, color: vec4<f32>) -> Out {
  var o: Out; o.clip=clipPosition(pos,color.w);
@@ -78,7 +79,8 @@ fn output(pos: vec3<f32>, normal: vec3<f32>, color: vec4<f32>) -> Out {
  if dot(normal,normal)>0.0 {
   o.normal=normalize((inst.normal*vec4<f32>(normal,0.0)).xyz);o.spec=inst.normal[3].xy;o.absorption.w=inst.normal[2].w;
  }
- o.color=vec4<f32>(decode(color.rgb),1.0);o.uv=vec2<f32>(0.0);o.flags=vec4<f32>(0.0);return o;
+ o.color=vec4<f32>(decode(color.rgb),1.0);o.uv=vec2<f32>(0.0);o.flags=vec4<f32>(0.0);
+ o.rect.w=f32(clipSet(inst.normal[3].z));return o;
 }
 fn instanceBaseColor(ii:u32)->vec4<f32> {
  let c=instances[ii].coat;

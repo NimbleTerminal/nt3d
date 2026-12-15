@@ -182,3 +182,108 @@ func TestGPUNodeClipCutsAVolumeAndItsSurface(t *testing.T) {
 		t.Errorf("differs from software by a mean of %.3f, %.2f%% far", mean, far*100)
 	}
 }
+
+// The GPU cuts everything a clipped node draws where the software renderer
+// does: boxes, lines, arrows, opaque, blended and sprite points, an outlined
+// sphere, a textured two-sided panel, and the shadows they all cast; and
+// picks through what is cut as Scene.Pick does.
+func TestGPUNodeClipCutsEveryPrimitiveAndShadows(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+	s, group, _ := clippedScene(t)
+	s.SetLook(Look{Background: color.RGBA{20, 24, 40, 255}, Lighting: Lighting{
+		Ambient: Ambient{Sky: color.RGBA{255, 255, 255, 255}, Ground: color.RGBA{160, 160, 170, 255}, Intensity: .35},
+		Lights:  []Light{{Direction: nt3dmath.Vec3{X: .3, Y: -.2, Z: 1}, Intensity: .9, Shadows: true}},
+	}})
+	add := func(name string, g Geometry) NodeID {
+		id, err := s.SetGeometry(name, g)
+		check(t, err)
+		check(t, s.Reparent(id, group))
+		return id
+	}
+	white := color.RGBA{255, 255, 255, 255}
+	marks := Geometry{LineWidth: 3,
+		Boxes:  []Box{{Min: nt3dmath.Vec3{X: -1.8, Y: -1.9, Z: -.4}, Size: nt3dmath.Vec3{X: 3.4, Y: .3, Z: .5}, Color: color.RGBA{120, 200, 90, 255}}},
+		Arrows: []Arrow{{Start: nt3dmath.Vec3{X: -1.9, Y: 1.8, Z: .6}, End: nt3dmath.Vec3{X: 1.9, Y: 1.5, Z: .2}, Width: 3, HeadSize: 9, Color: color.RGBA{255, 220, 0, 255}}},
+	}
+	for i := range 8 {
+		y := -1.6 + float32(i)*.45
+		marks.Lines = append(marks.Lines, Vertex{Position: nt3dmath.Vec3{X: -2, Y: y, Z: .9}, Color: white}, Vertex{Position: nt3dmath.Vec3{X: 2, Y: y + .3, Z: .7}, Color: color.RGBA{255, 80, 200, 255}})
+	}
+	add("marks", marks)
+	for name, style := range map[string]PointStyle{
+		"discs":    {Units: PixelUnits},
+		"blended":  {Units: PixelUnits, Blend: AlphaBlend},
+		"additive": {Units: WorldUnits, Blend: AdditiveBlend},
+	} {
+		g := Geometry{PointStyle: style}
+		z := map[string]float32{"discs": 1.1, "blended": 1.3, "additive": 1.5}[name]
+		for i := range 60 {
+			x, y := -2+float32(i%10)*.44, -1.2+float32(i/10)*.44
+			p := Point{Position: nt3dmath.Vec3{X: x, Y: y, Z: z}, Radius: 3, Color: color.RGBA{uint8(40 * (i % 6)), 200, 255, 200}}
+			if style.Units == WorldUnits {
+				p.Radius = .09
+			}
+			g.Points = append(g.Points, p)
+		}
+		add(name, g)
+	}
+	outlined, err := BuildSphere(Sphere{Radius: .45, Color: color.RGBA{250, 250, 250, 255}})
+	check(t, err)
+	outlined.Outline = OutlineStyle{Width: 3, Color: color.RGBA{0, 0, 0, 255}}
+	check(t, s.SetTransform(add("outlined", outlined), nt3dmath.Translation(nt3dmath.Vec3{X: .2, Y: -.9, Z: 1.2})))
+
+	camera := Camera{Projection: Perspective, Elevation: 40, Azimuth: 25}.Fit(s.Bounds(), .85)
+	frame := func() Frame {
+		f, err := s.Frame(camera, 200, 160)
+		check(t, err)
+		return f
+	}
+	whole, err := session.RenderToImage(frame())
+	check(t, err)
+	check(t, s.SetNodeClip(group, []ClipPlane{{Normal: nt3dmath.Vec3{X: 1, Y: .4, Z: .1}, Offset: .05}}))
+	f := frame()
+	got, err := session.RenderToImage(f)
+	check(t, err)
+	want, err := NewSoftwareRenderer().Render(f)
+	check(t, err)
+	mean, far := volumeDiff(want, got)
+	t.Logf("mean %.3f, %.2f%% far", mean, far*100)
+	// Lines, points and outlines are a pixel or two wide, and the two
+	// renderers place their edges a fraction of a pixel apart: more pixels
+	// differ outright than in a scene of surfaces alone.
+	if mean > 1.5 || far > .03 {
+		t.Errorf("the clipped scene differs from software by a mean of %.3f, %.2f%% far", mean, far*100)
+	}
+	unclipped, err := NewSoftwareRenderer().Render(func() Frame { check(t, s.SetNodeClip(group, nil)); return frame() }())
+	check(t, err)
+	check(t, s.SetNodeClip(group, []ClipPlane{{Normal: nt3dmath.Vec3{X: 1, Y: .4, Z: .1}, Offset: .05}}))
+	base, baseFar := volumeDiff(unclipped, whole)
+	if mean > base+.6 || far > baseFar+.012 {
+		t.Errorf("clipped, the renderers differ by %.3f and %.2f%%; whole, by %.3f and %.2f%%: the cut adds too much", mean, far*100, base, baseFar*100)
+	}
+	if changed, _ := volumeDiff(whole, got); changed < 2 {
+		t.Errorf("the plane changed the picture by only %.3f", changed)
+	}
+	// The GPU picks meshes, boxes and opaque points, and Scene.Pick lines,
+	// arrows and blended points besides, so the two differ where those are,
+	// cut or not: the cut must add next to nothing to that.
+	target := pickTarget(t, dev, f.Width, f.Height, image.Rectangle{})
+	pixels := pickGrid(f.Width, f.Height, 7)
+	differing := func(f Frame) (off int) {
+		picks := gpuPick(t, dev, session, f, target, pixels, nil)
+		for i, p := range pixels {
+			if samePick(picks[i], s.Pick(camera, f, float32(p[0])+.5, float32(p[1])+.5, 0), .05) != "" {
+				off++
+			}
+		}
+		return off
+	}
+	clipped := differing(f)
+	check(t, s.SetNodeClip(group, nil))
+	if plain := differing(frame()); clipped > plain+len(pixels)/50 {
+		t.Errorf("%d of %d GPU picks differ from Scene.Pick in the clipped scene, and %d in the whole one", clipped, len(pixels), plain)
+	}
+}

@@ -107,10 +107,12 @@ func validateClip(planes []ClipPlane) error {
 
 // SetNodeClip cuts id, and every node under it that has no planes of its
 // own, by planes in id's local coordinates: at most MaxClipPlanes, and nil
-// for none. Where a plane cuts, the node's triangles and volumes are not
-// drawn and are not picked; triangles are cut across, with everything
-// along the cut as it would be on the whole surface. Lines, points, boxes,
-// arrows, outlines and shadows are not cut: a clipped mesh casts its whole
+// for none. Where a plane cuts, nothing of the node is drawn, picked or
+// casts a shadow: triangles, boxes and volumes are cut across, with
+// everything along the cut as it would be on the whole surface; lines and
+// arrows end where the plane crosses them; a point is cut whole, where its
+// center is; and an outline is cut with the surface it outlines. Gaussian
+// splats are not cut, and a geometry with a shader hook casts its whole
 // shadow.
 //
 // The planes are drawing state, like a transform. Setting them uploads no
@@ -224,6 +226,65 @@ func validateFrameClip(f *Frame) error {
 		}
 	}
 	return nil
+}
+
+// clipStroke is the part of a segment, in a draw's local coordinates, that
+// its clip planes leave, and whether they leave any: its ends moved along
+// it, their colors with them.
+func clipStroke(planes []ClipPlane, world *nt3dmath.Mat4, a, b Vertex) (Vertex, Vertex, bool) {
+	if len(planes) == 0 {
+		return a, b, true
+	}
+	wa, wb := world.Point(a.Position), world.Point(b.Position)
+	t0, t1 := float32(0), float32(1)
+	for i := range planes {
+		da, db := planes[i].Normal.Dot(wa)-planes[i].Offset, planes[i].Normal.Dot(wb)-planes[i].Offset
+		switch {
+		case da < 0 && db < 0:
+			return a, b, false
+		case da < 0:
+			t0 = max(t0, da/(da-db))
+		case db < 0:
+			t1 = min(t1, da/(da-db))
+		}
+	}
+	if !(t1 > t0) {
+		return a, b, false
+	}
+	from, to := a, b
+	if t0 > 0 {
+		from = interpolateVertex(a, b, float64(t0))
+	}
+	if t1 < 1 {
+		to = interpolateVertex(a, b, float64(t1))
+	}
+	return from, to, true
+}
+
+// clipCorners is the part of a polygon, given by corners that know their
+// world positions, that clip planes leave: its corners along the cuts
+// mixed from their neighbors as corners along the near plane are.
+func clipCorners(polygon []clipCorner, planes []ClipPlane) []clipCorner {
+	for i := range planes {
+		if len(polygon) < 3 {
+			return nil
+		}
+		out := make([]clipCorner, 0, len(polygon)+1)
+		previous := polygon[len(polygon)-1]
+		dp := planes[i].Normal.Dot(previous.world) - planes[i].Offset
+		for _, current := range polygon {
+			dc := planes[i].Normal.Dot(current.world) - planes[i].Offset
+			if (dp >= 0) != (dc >= 0) {
+				out = append(out, lerpCorner(previous, current, dp/(dp-dc)))
+			}
+			if dc >= 0 {
+				out = append(out, current)
+			}
+			previous, dp = current, dc
+		}
+		polygon = out
+	}
+	return polygon
 }
 
 // clipped reports whether a draw's planes cut a point of the frame's space

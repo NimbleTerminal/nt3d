@@ -21,8 +21,7 @@ fn pickOut(o:Out,vi:u32,slot:u32,kind:u32,index:u32,datum:u32)->PickOut {
  r.clip=vec4<f32>((o.clip.x-p.x*o.clip.w)*p.z,(o.clip.y-p.y*o.clip.w)*p.w,o.clip.z,o.clip.w);
  r.uv=o.uv;r.cut=o.cut;r.repeat=o.flags.y;r.full=o.flags.z;
  // A mesh's clip planes cut its picks as they cut its picture.
- r.world=o.world;r.cutSet=0.0;
- if o.optics.w>0.5 {r.cutSet=f32(clipSet(instances[u32(o.optics.w)-1u].normal[3].z));}
+ r.world=o.world;r.cutSet=o.rect.w;
  r.id=vec4<u32>(min(u32(instances[slot].normal[3][3]),0xFFFFFFu)|(kind<<24u),index,datum,0u);
  return r;
 }
@@ -45,7 +44,7 @@ fn pickOut(o:Out,vi:u32,slot:u32,kind:u32,index:u32,datum:u32)->PickOut {
 }
 fn pickID(o:PickOut)->vec4<u32> {return vec4<u32>(o.id.xyz,bitcast<u32>(o.clip.z));}
 @fragment fn fs_pick(o:PickOut)->@location(0) vec4<u32> {if clipCuts(u32(o.cutSet),o.world) {discard;} return pickID(o);}
-@fragment fn fs_pick_point(o:PickOut)->@location(0) vec4<u32> {if dot(o.uv,o.uv)>1.0 {discard;} return pickID(o);}
+@fragment fn fs_pick_point(o:PickOut)->@location(0) vec4<u32> {if dot(o.uv,o.uv)>1.0 {discard;} if clipCuts(u32(o.cutSet),o.world) {discard;} return pickID(o);}
 // As fs_cutout: the texture's alpha against the threshold, here sampled at
 // the pick pass's one sample a frame pixel.
 @fragment fn fs_pick_cutout(o:PickOut)->@location(0) vec4<u32> {

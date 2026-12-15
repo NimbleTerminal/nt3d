@@ -250,7 +250,7 @@ fn nt3dMaterial(in: NT3DMaterialInput) -> vec4<f32> {
 	if set.cutoutPipeline != nil || set.textureBlends != [2]*wgpu.RenderPipeline{} || set.spritePipelines != [3]*wgpu.RenderPipeline{} {
 		t.Fatal("drawing an opaque textured mesh compiled cutout, blend, or sprite pipelines")
 	}
-	if sTex.g.shared.shadowPipelines != [7]*wgpu.RenderPipeline{} {
+	if sTex.g.shared.shadowPipelines != [12]*wgpu.RenderPipeline{} {
 		t.Fatal("drawing an unshadowed textured mesh compiled shadow pipelines")
 	}
 }

@@ -276,6 +276,18 @@ func (g *gpuRenderer) shadowScenePipeline(i int) *wgpu.RenderPipeline {
 			layout, vertex, cull = g.textureLayout, "vs_shadow_texture", gputypes.CullModeNone
 		case 6:
 			layout, vertex, fragment, cull = g.textureLayout, "vs_shadow_texture", "fs_shadow_cutout", gputypes.CullModeNone
+		// The same for casters a node's clip planes cut, which need a
+		// fragment stage to be cut in: see shadowClipSlot.
+		case 7:
+			fragment = "fs_shadow_clip"
+		case 8:
+			vertex, fragment = "vs_shadow_box", "fs_shadow_clip"
+		case 9:
+			layout, vertex, fragment = g.textureLayout, "vs_shadow_texture", "fs_shadow_clip"
+		case 10:
+			fragment, cull = "fs_shadow_clip", gputypes.CullModeNone
+		case 11:
+			layout, vertex, fragment, cull = g.textureLayout, "vs_shadow_texture", "fs_shadow_clip", gputypes.CullModeNone
 		}
 		p, err := g.shadowPipeline(g.dev, layout, vertex, fragment, cull)
 		if err != nil {

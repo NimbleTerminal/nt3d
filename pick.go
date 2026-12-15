@@ -101,6 +101,12 @@ func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, 
 		// depth clips: a point's center may lie off screen.
 		set := func(kind Primitive, index, datum int, p nt3dmath.Vec3, bias float32) {
 			world := inst.world().Point(p)
+			// What the node's clip planes cut away is not drawn, and so not
+			// picked: a line where it is hit, a point by its center.
+			// Gaussian splats are not cut.
+			if len(inst.Clip) > 0 && !(kind == PointPrimitive && g.PointStyle.Shape == GaussianPoint) && inst.clipped(world) {
+				return
+			}
 			_, _, z, w := f.Matrix.Transform(world)
 			if w <= 0 || z < 0 || z > w || z/w+bias > best {
 				return
@@ -542,6 +548,12 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 		}
 		set := func(kind Primitive, index, datum int, p nt3dmath.Vec3, bias float32) {
 			world := inst.world().Point(p)
+			// What the node's clip planes cut away is not drawn, and so not
+			// picked: a line where it is hit, a point by its center.
+			// Gaussian splats are not cut.
+			if len(inst.Clip) > 0 && !(kind == PointPrimitive && g.PointStyle.Shape == GaussianPoint) && inst.clipped(world) {
+				return
+			}
 			_, _, z, w := f.Matrix.Transform(world)
 			if w <= 0 || z < 0 || z > w || z/w+bias > best {
 				return

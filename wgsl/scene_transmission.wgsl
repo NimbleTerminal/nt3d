@@ -90,7 +90,9 @@ fn oitPack(rgb:vec3<f32>,rawAlpha:f32,z:f32)->OITOut {
  let gx=dpdx(o.uv);let gy=dpdy(o.uv);
  var alpha=sampleMap(o.uv,gx,gy,o.flags.y).a*o.cut;
  if nt3dHasMaterial {alpha=evalMaterialHook(o,vec3<f32>(0.0),vec3<f32>(1.0),alpha,gx,gy).a;}
- return oitPack(finish(o,o.color.rgb),alpha,o.clip.z);
+ let c=finish(o,o.color.rgb);
+ if clipped(o) {discard;}
+ return oitPack(c,alpha,o.clip.z);
 }
 
 @group(2) @binding(8) var lightMapTexture: texture_2d<f32>;

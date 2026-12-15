@@ -154,8 +154,8 @@ func buildShadowFace(f *Frame, drawn []bool, view shadowView) *shadowMap {
 				if len(uv) > 0 {
 					c.uv = materialUV(material, uv[i])
 				}
+				c.world = wp
 				if shaderCut {
-					c.world = wp
 					if dir := normals.Direction(vertices[i].Normal); dir.Dot(dir) != 0 {
 						c.normal = dir.Normalize()
 					}
@@ -169,6 +169,10 @@ func buildShadowFace(f *Frame, drawn []bool, view shadowView) *shadowMap {
 			}
 			var storage [4]clipCorner
 			polygon := clipNear(corners, &storage)
+			if clip := f.Draws[gi].Clip; len(clip) > 0 {
+				// What the node's planes cut away casts no shadow.
+				polygon = clipCorners(polygon, clip)
+			}
 			for k := 1; k+1 < len(polygon); k++ {
 				rasterShadowTriangle(f, m, [3]clipCorner{polygon[0], polygon[k], polygon[k+1]}, material)
 			}

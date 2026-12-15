@@ -2,7 +2,8 @@
 // Sprite atlas cells sample level zero and clamp to texel centers, so bilinear
 // filtering cannot leak neighboring frames into a sprite.
 fn spriteOutput(vi:u32,packed:u32)->Out {
- var o=pointOutput(vi,packed);o.rect=items[packed & 0xFFFFFFu].a;
+ // A sprite's rectangle takes rect: its clip set moves to flags.w.
+ var o=pointOutput(vi,packed);o.flags.w=o.rect.w;o.rect=items[packed & 0xFFFFFFu].a;
  o.uv=vec2<f32>((o.uv.x+1.0)*0.5,(1.0-o.uv.y)*0.5);return o;
 }
 @vertex fn vs_sprite(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return spriteOutput(vi,ii);}
@@ -14,13 +15,16 @@ fn spriteSample(o:Out)->vec4<f32> {
 }
 @fragment fn fs_sprite(o:Out)->@location(0) vec4<f32> {
  let t=spriteSample(o);if t.a<0.5 {discard;}
+ if clipCuts(u32(o.flags.w),o.world) {discard;}
  return vec4<f32>(finish(o,mapColor(t.rgb)*o.color.rgb),1.0);
 }
 @fragment fn fs_sprite_alpha(o:Out)->@location(0) vec4<f32> {
- let t=spriteSample(o);return vec4<f32>(finish(o,mapColor(t.rgb)*o.color.rgb),t.a*(o.cut*softIntersection(o)));
+ let t=spriteSample(o);if clipCuts(u32(o.flags.w),o.world) {discard;}
+ return vec4<f32>(finish(o,mapColor(t.rgb)*o.color.rgb),t.a*(o.cut*softIntersection(o)));
 }
 @fragment fn fs_sprite_add(o:Out)->@location(0) vec4<f32> {
- let t=spriteSample(o);return vec4<f32>(mapColor(t.rgb)*o.color.rgb,t.a*(o.cut*softIntersection(o))*(1.0-fogAmount(o.world)));
+ let t=spriteSample(o);if clipCuts(u32(o.flags.w),o.world) {discard;}
+ return vec4<f32>(mapColor(t.rgb)*o.color.rgb,t.a*(o.cut*softIntersection(o))*(1.0-fogAmount(o.world)));
 }
 
 // Covariance axes share the sprite auxiliary buffer, or for compact records

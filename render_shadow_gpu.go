@@ -146,6 +146,12 @@ func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face
 	for _, d := range g.draws {
 		fd := &f.Draws[d.index]
 		geom := &fd.Geometry
+		if g.shadowClipped(d, geom) {
+			// Cut by clip planes: drawn in the second pass, which has the
+			// fragment stage that cuts it.
+			hasCutout = true
+			continue
+		}
 		if !fd.transparent() && !fd.transmitting() {
 			double := geom.Material.doubleSided()
 			if mapped(*geom) {
@@ -194,6 +200,10 @@ func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face
 	for _, d := range g.draws {
 		fd := &f.Draws[d.index]
 		geom := &fd.Geometry
+		if g.shadowClipped(d, geom) {
+			g.drawClippedShadow(pass, f, d, fd, face)
+			continue
+		}
 		if !fd.transparent() && !fd.transmitting() && mapped(*geom) && d.geom.batches[slotTextured].count > 0 && geom.Material != nil && geom.Material.cutout() {
 			fallback, hookSlot := 3, 1
 			if geom.Material.doubleSided() {
@@ -205,4 +215,56 @@ func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face
 		}
 	}
 	return pass.End()
+}
+
+// shadowClipped reports whether a draw's shadow is cut by clip planes, and
+// so drawn by the pipelines that cut it. A geometry with a shader hook has
+// pipelines of its own, which do not: it casts its whole shadow.
+func (g *gpuRenderer) shadowClipped(d gpuDraw, geom *Geometry) bool {
+	if d.set == nil || !d.set.clipped {
+		return false
+	}
+	_, hooked := hookProgramKeyFor(geom)
+	return !hooked
+}
+
+// drawClippedShadow draws the shadow of a draw that clip planes cut: as
+// drawShadowFace's first pass draws the others, with a fragment stage that
+// leaves out what is cut away.
+func (g *gpuRenderer) drawClippedShadow(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw, fd *Draw, face int) {
+	geom := &fd.Geometry
+	if !fd.transparent() && !fd.transmitting() {
+		double := geom.Material.doubleSided()
+		if mapped(*geom) {
+			if d.geom.batches[slotTextured].count > 0 {
+				slot := 9
+				switch cutout := geom.Material != nil && geom.Material.cutout(); {
+				case cutout && double:
+					slot = 6
+				case cutout:
+					slot = 3
+				case double:
+					slot = 11
+				}
+				pass.SetPipeline(g.shadowScenePipeline(slot))
+				pass.SetBindGroup(1, g.noShadow.bind, nil)
+				g.drawTexturedOffset(pass, f, d, uint32(face)<<28)
+			}
+		} else if b := d.geom.batches[slotMesh]; b.count > 0 {
+			slot := 7
+			if double {
+				slot = 10
+			}
+			pass.SetPipeline(g.shadowScenePipeline(slot))
+			pass.SetBindGroup(1, g.noShadow.bind, nil)
+			pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
+			pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: uint32(face) << 28})
+		}
+	}
+	if b := d.geom.batches[slotBox]; b.count > 0 {
+		pass.SetPipeline(g.shadowScenePipeline(8))
+		pass.SetBindGroup(1, g.noShadow.bind, nil)
+		pass.SetBindGroup(0, d.set.binds[slotBox], nil)
+		pass.Draw(gputypes.DrawArgs{VertexCount: 36, InstanceCount: b.count, FirstVertex: uint32(face) << 28})
+	}
 }

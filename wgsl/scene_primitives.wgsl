@@ -117,7 +117,8 @@ fn strokeOutput(vi:u32,a:vec4<f32>,b:vec4<f32>,ca:vec4<f32>,cb:vec4<f32>,width:f
 }
 fn lineOutput(vi:u32,ii:u32,bias:f32)->Out {
  let a=items[ii*2u];let b=items[ii*2u+1u];
- return strokeOutput(vi,clipPosition(a.a.xyz,a.color.w),clipPosition(b.a.xyz,b.color.w),a.color,b.color,a.a.w,0.0,bias,worldPosition(a.a.xyz,a.color.w),worldPosition(b.a.xyz,b.color.w));
+ var o=strokeOutput(vi,clipPosition(a.a.xyz,a.color.w),clipPosition(b.a.xyz,b.color.w),a.color,b.color,a.a.w,0.0,bias,worldPosition(a.a.xyz,a.color.w),worldPosition(b.a.xyz,b.color.w));
+ o.rect.w=f32(clipSet(instances[u32(a.color.w)].normal[3].z));return o;
 }
 @vertex fn vs_line(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out { return lineOutput(vi,ii,-0.00001); }
 @vertex fn vs_dynamic(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out { return lineOutput(vi,ii,0.00002); }
@@ -146,6 +147,7 @@ fn creaseOutput(vi:u32,ii:u32)->Out {
  }
  let ink=vec4<f32>(inst.outline.rgb,1.0);
  var o=strokeOutput(corner,ca,cb,ink,ink,width,0.0,-0.00001,worldPosition(pa,index),worldPosition(pb,index));
+ o.rect.w=f32(clipSet(inst.normal[3].z));
  if s.visible!=0u {
   let atEnd=corner==2u || corner==4u || corner==5u;
   let param=select(s.t0,s.t1,atEnd);
@@ -159,7 +161,8 @@ fn creaseOutput(vi:u32,ii:u32)->Out {
 }
 @vertex fn vs_crease(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return creaseOutput(vi,ii);}
 @vertex fn vs_arrow(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {
- let a=items[ii];return strokeOutput(vi,clipPosition(a.a.xyz,a.color.w),clipPosition(a.b.xyz,a.color.w),a.color,a.color,a.a.w,a.b.w,0.0,worldPosition(a.a.xyz,a.color.w),worldPosition(a.b.xyz,a.color.w));
+ let a=items[ii];var o=strokeOutput(vi,clipPosition(a.a.xyz,a.color.w),clipPosition(a.b.xyz,a.color.w),a.color,a.color,a.a.w,a.b.w,0.0,worldPosition(a.a.xyz,a.color.w),worldPosition(a.b.xyz,a.color.w));
+ o.rect.w=f32(clipSet(instances[u32(a.color.w)].normal[3].z));return o;
 }
 @vertex fn vs_ui(@builtin(vertex_index) vi:u32)->Out {let p=items[vi];var o:Out;let x=p.a.x/u.viewport.x*2.0-1.0;let y=1.0-p.a.y/u.viewport.y*2.0;o.clip=vec4<f32>(x,y,0.0,1.0);o.color=vec4<f32>(decode(p.color.rgb),p.color.a);o.uv=vec2<f32>(0.0);o.flags=vec4<f32>(0.0);return o;}
 fn boxOutput(vi:u32,ii:u32)->Out {
@@ -175,8 +178,8 @@ let p=items[ii];var o=output(p.a.xyz+corners[vi]*p.b.xyz,normals[vi/6u],p.color)
 // distance from the center over the radius. Alpha points fog as surfaces
 // do; additive ones fade out with fog instead, adding less.
 fn softness(o:Out)->f32 {let s=max(0.0,1.0-dot(o.uv,o.uv));return s*s;}
-@fragment fn fs_point_alpha(o:Out)->@location(0) vec4<f32> {if dot(o.uv,o.uv)>1.0 {discard;} return vec4<f32>(finish(o,o.color.rgb),(o.cut*softIntersection(o)));}
-@fragment fn fs_point_alpha_soft(o:Out)->@location(0) vec4<f32> {if dot(o.uv,o.uv)>1.0 {discard;} return vec4<f32>(finish(o,o.color.rgb),(o.cut*softIntersection(o))*softness(o));}
-@fragment fn fs_point_add(o:Out)->@location(0) vec4<f32> {if dot(o.uv,o.uv)>1.0 {discard;} return vec4<f32>(o.color.rgb,(o.cut*softIntersection(o))*(1.0-fogAmount(o.world)));}
-@fragment fn fs_point_add_soft(o:Out)->@location(0) vec4<f32> {if dot(o.uv,o.uv)>1.0 {discard;} return vec4<f32>(o.color.rgb,(o.cut*softIntersection(o))*softness(o)*(1.0-fogAmount(o.world)));}
+@fragment fn fs_point_alpha(o:Out)->@location(0) vec4<f32> {if dot(o.uv,o.uv)>1.0 {discard;} if clipped(o) {discard;} return vec4<f32>(finish(o,o.color.rgb),(o.cut*softIntersection(o)));}
+@fragment fn fs_point_alpha_soft(o:Out)->@location(0) vec4<f32> {if dot(o.uv,o.uv)>1.0 {discard;} if clipped(o) {discard;} return vec4<f32>(finish(o,o.color.rgb),(o.cut*softIntersection(o))*softness(o));}
+@fragment fn fs_point_add(o:Out)->@location(0) vec4<f32> {if dot(o.uv,o.uv)>1.0 {discard;} if clipped(o) {discard;} return vec4<f32>(o.color.rgb,(o.cut*softIntersection(o))*(1.0-fogAmount(o.world)));}
+@fragment fn fs_point_add_soft(o:Out)->@location(0) vec4<f32> {if dot(o.uv,o.uv)>1.0 {discard;} if clipped(o) {discard;} return vec4<f32>(o.color.rgb,(o.cut*softIntersection(o))*softness(o)*(1.0-fogAmount(o.world)));}
 

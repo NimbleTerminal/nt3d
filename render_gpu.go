@@ -158,7 +158,7 @@ type gpuShared struct {
 	pointLayout            *wgpu.PipelineLayout
 	msaaSets               [2]scenePipelineSet
 	zeros, zeroRun         *wgpu.Buffer
-	shadowPipelines        [7]*wgpu.RenderPipeline
+	shadowPipelines        [12]*wgpu.RenderPipeline
 	materialBindLayout     *wgpu.BindGroupLayout
 	spriteBindLayout       *wgpu.BindGroupLayout
 	textureLayout          *wgpu.PipelineLayout
@@ -701,7 +701,7 @@ type gpuRenderer struct {
 	shadowLayout           *wgpu.BindGroupLayout
 	noShadow, shadowTarget shadowTarget
 	shadowActive           bool
-	shadowPipelines        [7]*wgpu.RenderPipeline
+	shadowPipelines        [12]*wgpu.RenderPipeline
 	materialBindLayout     *wgpu.BindGroupLayout
 	spriteBindLayout       *wgpu.BindGroupLayout
 	textureLayout          *wgpu.PipelineLayout
@@ -2052,7 +2052,7 @@ func (g *gpuRenderer) releaseResources() {
 	g.pointBindLayout = nil
 	g.layout = nil
 	g.bindLayout = nil
-	g.shadowPipelines = [7]*wgpu.RenderPipeline{}
+	g.shadowPipelines = [12]*wgpu.RenderPipeline{}
 	g.shadowLayout = nil
 	g.shader = nil
 	g.shared.release()

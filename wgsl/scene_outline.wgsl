@@ -32,12 +32,16 @@ fn outlineOutput(input:Out,vi:u32,ii:u32,code:u32)->Out {
  var a=sampleMap(o.uv,vec2<f32>(0.0),vec2<f32>(0.0),o.flags.y).a;
  if nt3dHasMaterial {a=evalMaterialHook(o,vec3<f32>(0.0),vec3<f32>(1.0),a,vec2<f32>(0.0),vec2<f32>(0.0)).a;}
  if a<o.cut {discard;}
- return vec4<f32>(finish(o,o.color.rgb),1.0);
+ let c=finish(o,o.color.rgb);
+ if clipped(o) {discard;}
+ return vec4<f32>(c,1.0);
 }
 @fragment fn fs_outline_blend(o:Out)->@location(0) vec4<f32> {
  let gx=dpdx(o.uv);let gy=dpdy(o.uv);
  var alpha=sampleMap(o.uv,gx,gy,o.flags.y).a*o.cut;
  if nt3dHasMaterial {alpha=evalMaterialHook(o,vec3<f32>(0.0),vec3<f32>(1.0),alpha,gx,gy).a;}
- return vec4<f32>(finish(o,o.color.rgb),alpha);
+ let c=finish(o,o.color.rgb);
+ if clipped(o) {discard;}
+ return vec4<f32>(c,alpha);
 }
 

@@ -1,10 +1,11 @@
 @vertex fn vs_box(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return boxOutput(vi,ii);}
-struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>, @location(1) cut:f32, @location(2) @interpolate(flat) repeat:f32, @location(3) world:vec3<f32>, @location(4) normal:vec3<f32>, @location(5) color:vec3<f32> };
+struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>, @location(1) cut:f32, @location(2) @interpolate(flat) repeat:f32, @location(3) world:vec3<f32>, @location(4) normal:vec3<f32>, @location(5) color:vec3<f32>, @location(6) @interpolate(flat) cutSet:f32 };
 @vertex fn vs_shadow_mesh(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->ShadowOut {
- var o:ShadowOut;o.clip=u.pointShadows[vi>>28u]*instances[ii].world*vec4<f32>(items[vi&0x0fffffffu].a.xyz,1.0);return o;
+ let world=instances[ii].world*vec4<f32>(items[vi&0x0fffffffu].a.xyz,1.0);
+ var o:ShadowOut;o.clip=u.pointShadows[vi>>28u]*world;o.world=world.xyz;o.cutSet=f32(clipSet(instances[ii].normal[3].z));return o;
 }
 @vertex fn vs_shadow_box(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->ShadowOut {
- let b=boxOutput(vi&0x0fffffffu,ii);var o:ShadowOut;o.clip=u.pointShadows[vi>>28u]*vec4<f32>(b.world,1.0);return o;
+ let b=boxOutput(vi&0x0fffffffu,ii);var o:ShadowOut;o.clip=u.pointShadows[vi>>28u]*vec4<f32>(b.world,1.0);o.world=b.world;o.cutSet=b.rect.w;return o;
 }
 @vertex fn vs_shadow_texture(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->ShadowOut {
  let p=items[vi&0x0fffffffu];let inst=instances[ii];let rawUV=vec2<f32>(p.a.w,p.b.w);
@@ -15,7 +16,7 @@ struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>,
  }
  let world=(inst.world*vec4<f32>(pos,1.0)).xyz;
  var o:ShadowOut;o.clip=u.pointShadows[vi>>28u]*vec4<f32>(world,1.0);
- o.uv=instanceUV(rawUV,ii);o.cut=p.color.x;o.world=world;
+ o.uv=instanceUV(rawUV,ii);o.cut=p.color.x;o.world=world;o.cutSet=f32(clipSet(inst.normal[3].z));
  let flags=u32(p.color.y);
  o.repeat=select(0.0,1.0,(flags&1u)!=0u && procedural(inst.normal[3].z));
  if nt3dHasMaterial {
@@ -40,6 +41,13 @@ struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>,
   a=nt3d_material(o.world,n,viewAt(o.world),o.uv,vec2<f32>(0.0),vec2<f32>(0.0),vec4<f32>(t.rgb*o.color,t.a)).a;
  }
  if a<o.cut {discard;}
+ if clipCuts(u32(o.cutSet),o.world) {discard;}
+ return vec4<f32>(0.0);
+}
+// What a node's clip planes cut away casts no shadow. A caster that is
+// cut is drawn in the cutouts' pass, by this, which writes the same scratch.
+@fragment fn fs_shadow_clip(o:ShadowOut)->@location(0) vec4<f32> {
+ if clipCuts(u32(o.cutSet),o.world) {discard;}
  return vec4<f32>(0.0);
 }
 

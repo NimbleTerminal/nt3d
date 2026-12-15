@@ -254,3 +254,109 @@ func TestClipPlanesAreValidated(t *testing.T) {
 		t.Error("a plane was taken through a transform that cannot be inverted")
 	}
 }
+
+// A node's clip planes cut everything the node draws, each as it is drawn:
+// boxes across like triangles, lines and arrows where the plane crosses
+// them, and points whole by their centers. A pick goes through each where
+// it is cut.
+func TestNodeClipCutsEveryPrimitive(t *testing.T) {
+	s := NewScene()
+	s.SetLook(Look{Lighting: even, Background: color.RGBA{A: 255}})
+	group, err := s.Add(Root, "group")
+	check(t, err)
+	white := color.RGBA{255, 255, 255, 255}
+	// Rows of the picture, top to bottom: a box, a line, an arrow, a row of
+	// points, and a strip of mesh; each spans x from -3 to 3.
+	ring := quad(.45, 0, color.RGBA{255, 0, 0, 255}, nil, false)
+	for i := range ring.Vertices {
+		ring.Vertices[i].Position.X *= 6.4
+		ring.Vertices[i].Position.Y -= 3
+	}
+	things := Geometry{
+		Boxes:     []Box{{Min: nt3dmath.Vec3{X: -3, Y: 2.6, Z: -.2}, Size: nt3dmath.Vec3{X: 6, Y: .8, Z: .4}, Color: white}},
+		Lines:     []Vertex{{Position: nt3dmath.Vec3{X: -3, Y: 1.5}, Color: white}, {Position: nt3dmath.Vec3{X: 3, Y: 1.5}, Color: white}},
+		LineWidth: 4,
+		Arrows:    []Arrow{{Start: nt3dmath.Vec3{X: -3}, End: nt3dmath.Vec3{X: 3}, Width: 4, HeadSize: 10, Color: white}},
+	}
+	dots := Geometry{PointStyle: PointStyle{Units: PixelUnits}}
+	for x := float32(-2.75); x < 3; x += .5 {
+		dots.Points = append(dots.Points, Point{Position: nt3dmath.Vec3{X: x, Y: -1.5}, Radius: 3, Color: white})
+	}
+	for name, g := range map[string]Geometry{"things": things, "dots": dots, "ring": ring} {
+		id, err := s.SetGeometry(name, g)
+		check(t, err)
+		check(t, s.Reparent(id, group))
+	}
+	camera := lookAlong(nt3dmath.Vec3{Z: 20}, nt3dmath.Vec3{Z: -1}, nt3dmath.Vec3{Y: 1}, 4, 100)
+	// 16 pixels to a unit: x = 0.5 is pixel 72; rows at y = 3, 1.5, 0, -1.5, -3.
+	rows := map[string]int{"the box": 16, "the line": 40, "the arrow": 64, "the points": 88, "the strip": 112}
+	lit := func(c color.RGBA) bool { return c.R > 100 || c.G > 100 }
+	whole := clipPicture(t, s, camera)
+	for name, y := range rows {
+		x := 44 // Left of the plane: on a point's center, for the points.
+		if !lit(at(whole, x, y)) || !lit(at(whole, 100, y)) {
+			t.Fatalf("%s is not drawn across the picture before it is cut: %v and %v", name, at(whole, x, y), at(whole, 100, y))
+		}
+	}
+	check(t, s.SetNodeClip(group, []ClipPlane{{Normal: nt3dmath.Vec3{X: 1}, Offset: .5}}))
+	cut := clipPicture(t, s, camera)
+	for name, y := range rows {
+		if got := at(cut, 44, y); lit(got) {
+			t.Errorf("%s is still drawn where the plane cuts it: %v", name, got)
+		}
+		if got := at(cut, 100, y); !lit(got) {
+			t.Errorf("%s is not drawn where the plane leaves it: %v", name, got)
+		}
+		// Right up to the plane, and not past it.
+		if name != "the points" {
+			if l, r := at(cut, 69, y), at(cut, 75, y); lit(l) || !lit(r) {
+				t.Errorf("%s is cut at the wrong place: %v at pixel 69 and %v at 75", name, l, r)
+			}
+		}
+	}
+	f, err := s.StillFrame(camera, 128, 128)
+	check(t, err)
+	for name, y := range rows {
+		if hit := s.Pick(camera, f, 44.5, float32(y)+.5, 2); hit != nil {
+			t.Errorf("a pick of %s where it is cut found %+v", name, hit.Name)
+		}
+		if hit := s.Pick(camera, f, 100.5, float32(y)+.5, 2); hit == nil {
+			t.Errorf("a pick of %s where it is left found nothing", name)
+		}
+	}
+}
+
+// What a node's clip planes cut away casts no shadow.
+func TestNodeClipCutsShadows(t *testing.T) {
+	s := NewScene()
+	s.SetLook(Look{Background: color.RGBA{A: 255}, Lighting: Lighting{
+		Ambient: Ambient{Sky: color.RGBA{255, 255, 255, 255}, Ground: color.RGBA{255, 255, 255, 255}, Intensity: .2},
+		Lights:  []Light{{Direction: nt3dmath.Vec3{Z: 1}, Intensity: 1, Shadows: true}},
+	}})
+	_, err := s.SetGeometry("floor", quad(6, 0, color.RGBA{255, 255, 255, 255}, nil, false))
+	check(t, err)
+	// A slab high above the floor, lit from straight above: its shadow is
+	// its own shape, x from -2 to 2.
+	roof, err := s.SetGeometry("roof", Geometry{Boxes: []Box{{Min: nt3dmath.Vec3{X: -2, Y: -1, Z: 3}, Size: nt3dmath.Vec3{X: 4, Y: 2, Z: .2}, Color: color.RGBA{200, 60, 60, 255}}}})
+	check(t, err)
+	// From below the roof and to one side, so that the shadow shows clear of it.
+	camera := Camera{Projection: Perspective, FOV: 50, Near: .1, Far: 100}.LookAt(nt3dmath.Vec3{Y: -9, Z: 2.2}, nt3dmath.Vec3{Z: .3})
+	shade := func() (left, right uint8) {
+		f, err := s.StillFrame(camera, 160, 120)
+		check(t, err)
+		img, err := NewSoftwareRenderer().Render(f)
+		check(t, err)
+		lx, ly, _, _ := f.Project(nt3dmath.Vec3{X: -1.2})
+		rx, ry, _, _ := f.Project(nt3dmath.Vec3{X: 1.2})
+		return at(img, int(lx), int(ly)).R, at(img, int(rx), int(ry)).R
+	}
+	left, right := shade()
+	if left > 150 || right > 150 {
+		t.Fatalf("the floor under the roof is %d and %d: not in shadow", left, right)
+	}
+	check(t, s.SetNodeClip(roof, []ClipPlane{{Normal: nt3dmath.Vec3{X: 1}}}))
+	left, right = shade()
+	if left < 200 || right > 150 {
+		t.Errorf("with the roof's left half cut away, the floor is %d under it and %d under the rest; want lit, and shadowed", left, right)
+	}
+}

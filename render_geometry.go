@@ -327,6 +327,7 @@ type instanceSet struct {
 	// creaseBinds pair the transforms with the geometry's crease edges.
 	creaseBinds map[*gpuCrease]*wgpu.BindGroup
 	last        []transformState // What the buffer holds.
+	clipped     bool             // Some instance of it is cut by clip planes.
 	// The order and run table binds[0] holds: the sort's, of the
 	// generation it was made in, or the stand-ins.
 	order, runs *wgpu.Buffer
@@ -2052,6 +2053,7 @@ func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame,
 		g.transformScratch = make([]transformState, len(members))
 	}
 	states := g.transformScratch[:len(members)]
+	clipped := false
 	for k, i := range members {
 		d := &f.Draws[i]
 		m := d.Geometry.Material
@@ -2085,8 +2087,10 @@ func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame,
 		if set, ok := g.clipSets.index(d.Clip); ok {
 			st.clipSet = uint32(set)
 		}
+		clipped = clipped || st.clipSet != 0
 		states[k] = st
 	}
+	s.clipped = clipped
 	if slices.Equal(states, s.last) {
 		return nil
 	}

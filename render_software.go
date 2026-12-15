@@ -220,9 +220,21 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 	// cluster's splats grow to keep its coverage): a disc of its radius on screen, covering the
 	// pixels whose centers it holds, as the GPU's quad does. One whose center
 	// is off screen may still hang into view; only depth clips it.
+	// pointClip is the clip planes of the draw whose points are being
+	// drawn: a point is cut, whole, where its center is. Gaussian splats
+	// are not cut.
+	var pointClip []ClipPlane
 	drawPoint := func(g *Geometry, world nt3dmath.Mat4, m *nt3dmath.Mat4, i, step int, shFromWorld nt3dmath.Mat4, scale float32) {
 		style := g.PointStyle
 		p := g.Points[i]
+		if len(pointClip) > 0 && style.Shape != GaussianPoint {
+			center := world.Point(p.Position)
+			for k := range pointClip {
+				if pointClip[k].cuts(center) {
+					return
+				}
+			}
+		}
 		cx, cy, cz, cw := m.Transform(p.Position)
 		if cw <= 0 || cz < 0 || cz > cw {
 			return
@@ -370,7 +382,9 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		local.Matrix = f.Matrix.Mul(world)
 		inverse, _ := world.InverseAffine()
 		normals := inverse.Transpose()
+		clip := f.Draws[gi].Clip
 		if !blendedPoints(&f.Draws[gi].Geometry) {
+			pointClip = clip
 			drawPointsUnsorted(&f.Draws[gi].Geometry, world, &local.Matrix)
 		}
 		if !transparent(&f.Draws[gi].Geometry) && !transmitting(&f.Draws[gi].Geometry) {
@@ -382,6 +396,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			mesh.clip = f.Draws[gi].Clip
 			mesh.drawMesh(&local.Matrix, &world, &normals, &g, verts, g.Material, faceSide)
 		}
+		mesh.clip = clip
 		for _, b := range g.Boxes {
 			v := boxVertices(b)
 			for j := 0; j < len(v); j += 3 {
@@ -390,12 +405,24 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		}
 		lineStep := 2 * sampled(len(g.Lines)/2, 20000)
 		for i := 0; i+1 < len(g.Lines); i += lineStep {
-			rasterStroke(local, g.Lines[i], g.Lines[i+1], lineWidth(g.LineWidth)*px, 0, lineBias, dst.put, strokeFog(world.Point(g.Lines[i].Position), world.Point(g.Lines[i+1].Position)))
+			a, b, ok := clipStroke(clip, &world, g.Lines[i], g.Lines[i+1])
+			if !ok {
+				continue
+			}
+			rasterStroke(local, a, b, lineWidth(g.LineWidth)*px, 0, lineBias, dst.put, strokeFog(world.Point(a.Position), world.Point(b.Position)))
 		}
 		arrowStep := sampled(len(g.Arrows), 10000)
 		for i := 0; i < len(g.Arrows); i += arrowStep {
 			a := g.Arrows[i]
-			rasterStroke(local, Vertex{Position: a.Start, Color: a.Color}, Vertex{Position: a.End, Color: a.Color}, lineWidth(a.Width)*px, a.HeadSize*px, 0, dst.put, strokeFog(world.Point(a.Start), world.Point(a.End)))
+			start, end, ok := clipStroke(clip, &world, Vertex{Position: a.Start, Color: a.Color}, Vertex{Position: a.End, Color: a.Color})
+			if !ok {
+				continue
+			}
+			head := a.HeadSize * px
+			if end.Position != a.End {
+				head = 0 // Its head is cut away.
+			}
+			rasterStroke(local, start, end, lineWidth(a.Width)*px, head, 0, dst.put, strokeFog(world.Point(start.Position), world.Point(end.Position)))
 		}
 	}
 
@@ -433,7 +460,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			}
 		}
 
-		mesh.clip = nil // An outline is not cut.
+		mesh.clip = f.Draws[gi].Clip
 		mesh.drawMesh(&m, &world, &normals, g, verts, &material, side)
 	}
 	for pos := range f.Draws {
@@ -478,7 +505,10 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			}
 			wa, wb := world.Point(a.pos), world.Point(b.pos)
 			if !isTrans && !isCutout {
-				rasterStroke(local, Vertex{Position: a.pos, Color: ink}, Vertex{Position: b.pos, Color: ink}, width, 0, lineBias, dst.put, strokeFog(wa, wb))
+				from, to, ok := clipStroke(f.Draws[gi].Clip, &world, Vertex{Position: a.pos, Color: ink}, Vertex{Position: b.pos, Color: ink})
+				if ok {
+					rasterStroke(local, from, to, width, 0, lineBias, dst.put, strokeFog(world.Point(from.Position), world.Point(to.Position)))
+				}
 				continue
 			}
 			rasterCreaseStroke(local, a.pos, b.pos, width, lineBias, func(x, y int, z, wt float32) {
@@ -672,6 +702,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		m           nt3dmath.Mat4
 		shFromWorld nt3dmath.Mat4
 		step        int
+		clip        []ClipPlane
 	}
 	slots := make([]slotDraw, len(plan.slots))
 	// owners is each key's own slot: a shared slot's keys do not say which
@@ -681,7 +712,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		g, world := &f.Draws[gi].Geometry, f.Draws[gi].world()
 		m := f.Matrix.Mul(world)
 		inverse, _ := world.InverseAffine()
-		slots[slot] = slotDraw{g, world, m, gaussianSHMatrix(g).Mul(inverse), pointStep(g)}
+		slots[slot] = slotDraw{g, world, m, gaussianSHMatrix(g).Mul(inverse), pointStep(g), f.Draws[gi].Clip}
 		key := func(i uint32, f8 uint8) {
 			_, _, z, w := m.Transform(g.Points[i].Position)
 			if w <= 0 || z < 0 || z > w {
@@ -726,6 +757,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 				}
 			}
 			if blendedPoints(g) && g.PointStyle.Blend == AdditiveBlend {
+				pointClip = f.Draws[gi].Clip
 				drawPointsUnsorted(g, world, &m)
 			}
 		}
@@ -737,6 +769,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		for ; next < len(order) && int(keys[order[next]]>>22) == slice; next++ {
 			s := &slots[owners[order[next]]]
 			i, scale := unpackLOD(indices[order[next]])
+			pointClip = s.clip
 			drawPoint(s.g, s.world, &s.m, int(i), s.step, s.shFromWorld, scale)
 		}
 	}
