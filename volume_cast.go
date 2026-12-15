@@ -49,6 +49,11 @@ type volumeCaster struct {
 	lut         [volumeLUTSize][4]float32
 	opacity     [volumeLUTSize]float32
 	stepLengths float32 // A whole step, in opacity lengths.
+	// bricked says the samples are read through the volume's bricks: those
+	// of a VolumeSource, or, when absent is set, a volume drawn as a GPU
+	// renderer that holds only some of its bricks draws it, for comparison.
+	bricked bool
+	absent  []bool
 }
 
 // newVolumeCaster prepares a frame's volume draw for casting at a target of
@@ -60,6 +65,8 @@ func newVolumeCaster(f *Frame, d *Draw, width, height int) (c volumeCaster, ok b
 	}
 	style := &d.Geometry.VolumeStyle
 	c.vol = v
+	c.absent = volumeAbsentBricks(v)
+	c.bricked = v.source != nil || c.absent != nil
 	if c.inverse, ok = f.Matrix.Inverse(); !ok {
 		return c, false
 	}
@@ -122,6 +129,13 @@ func (c *volumeCaster) unproject(nx, ny, z float32) (nt3dmath.Vec3, bool) {
 // as a color premultiplied by its coverage: depth is the depth buffer's
 // value there, 1 or more where nothing opaque is.
 func (c *volumeCaster) cast(px, py, depth float32) (out [4]float32) {
+	var m brickMemo
+	return c.castWith(&m, px, py, depth)
+}
+
+// castWith is cast for a caller that casts many rays: m remembers the brick
+// the last one read, and holds the error of a read that failed.
+func (c *volumeCaster) castWith(m *brickMemo, px, py, depth float32) (out [4]float32) {
 	nx, ny := 2*px/c.width-1, 1-2*py/c.height
 	near, ok := c.unproject(nx, ny, 0)
 	if !ok {
@@ -194,18 +208,22 @@ func (c *volumeCaster) cast(px, py, depth float32) (out [4]float32) {
 	n := int(count)
 	switch c.vol.format {
 	case VolumeUint8:
-		out = castSamples(c, c.vol.u8, start, along, n, stride, weight, rest)
+		out = castSamples(c, m, c.vol.u8, start, along, n, stride, weight, rest)
 	case VolumeInt16:
-		out = castSamples(c, c.vol.i16, start, along, n, stride, weight, rest)
+		out = castSamples(c, m, c.vol.i16, start, along, n, stride, weight, rest)
 	case VolumeUint16:
-		out = castSamples(c, c.vol.u16, start, along, n, stride, weight, rest)
+		out = castSamples(c, m, c.vol.u16, start, along, n, stride, weight, rest)
 	default:
-		out = castSamples(c, c.vol.f32, start, along, n, stride, weight, rest)
+		out = castSamples(c, m, c.vol.f32, start, along, n, stride, weight, rest)
 	}
 	// A fixed plane may face away from the camera after orbiting.
 	if sectionDir != 0 && sectionT >= t0 && sectionT <= t1 {
 		p := og.Add(dg.Scale(sectionT))
-		gray := min(max((c.vol.sample(p.X, p.Y, p.Z)-c.lo)*c.scale, 0), 1)
+		s, ok := c.sample(m, p)
+		if !ok {
+			return out
+		}
+		gray := min(max((s-c.lo)*c.scale, 0), 1)
 		a := c.sectionOpacity
 		for k := range 3 {
 			if sectionDir > 0 {
@@ -222,9 +240,9 @@ func (c *volumeCaster) cast(px, py, depth float32) (out [4]float32) {
 // castSamples walks a ray's stretch inside the field: n steps of stride
 // local units from start, each absorbing as weight whole steps do, then one
 // of rest.
-func castSamples[T volumeSample](c *volumeCaster, data []T, start, along nt3dmath.Vec3, n int, stride, weight, rest float32) (out [4]float32) {
+func castSamples[T volumeSample](c *volumeCaster, m *brickMemo, data []T, start, along nt3dmath.Vec3, n int, stride, weight, rest float32) (out [4]float32) {
 	size := c.vol.size
-	most := float32(-math.MaxFloat32)
+	most, seen := float32(-math.MaxFloat32), false
 	through := float32(1) // How much of what is behind still shows.
 	last := n
 	if rest > 1e-4*c.step {
@@ -236,9 +254,18 @@ func castSamples[T volumeSample](c *volumeCaster, data []T, start, along nt3dmat
 			at, w = float32(n)*stride+rest/2, rest/c.step
 		}
 		p := start.Add(along.Scale(at))
-		s := trilinear(data, size, p.X, p.Y, p.Z)
+		var s float32
+		if c.bricked {
+			// A brick that is not held adds nothing to the ray.
+			var ok bool
+			if s, ok = c.vol.brickSample(m, c.absent, p.X, p.Y, p.Z); !ok {
+				continue
+			}
+		} else {
+			s = trilinear(data, size, p.X, p.Y, p.Z)
+		}
 		if c.mode == VolumeMIP {
-			most = max(most, s)
+			most, seen = max(most, s), true
 			continue
 		}
 		i, f := c.mapped(s)
@@ -255,7 +282,7 @@ func castSamples[T volumeSample](c *volumeCaster, data []T, start, along nt3dmat
 		}
 	}
 	if c.mode == VolumeMIP {
-		if last == 0 {
+		if !seen {
 			return out
 		}
 		rgba := c.transfer(c.mapped(most))
@@ -263,6 +290,15 @@ func castSamples[T volumeSample](c *volumeCaster, data []T, start, along nt3dmat
 	}
 	out[3] = 1 - through
 	return out
+}
+
+// sample reads the field at grid coordinates, and reports whether there is
+// a sample there to read.
+func (c *volumeCaster) sample(m *brickMemo, p nt3dmath.Vec3) (float32, bool) {
+	if c.bricked {
+		return c.vol.brickSample(m, c.absent, p.X, p.Y, p.Z)
+	}
+	return c.vol.sample(p.X, p.Y, p.Z), true
 }
 
 // mapped is where a sample falls in the transfer function's table, through

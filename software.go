@@ -33,7 +33,11 @@ func RenderSoftware(f Frame) (SoftwareResult, error) {
 	if err := validateFrame(f); err != nil {
 		return SoftwareResult{}, err
 	}
+	retryVolumeSources(&f)
 	img, depth := softwareRenderDepth(f)
+	if err := volumeSourceError(&f); err != nil {
+		return SoftwareResult{}, err
+	}
 	for i, d := range depth {
 		if d == noDepth {
 			depth[i] = float32(math.Inf(1))

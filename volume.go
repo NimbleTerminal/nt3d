@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"sync"
 
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
@@ -92,12 +93,25 @@ type VolumeGrid struct {
 	// MaxVolumeDimension, holding at most MaxVolumeBytes together.
 	Size [3]int
 	// Exactly one of Uint8, Int16, Uint16 and Float32 holds the samples,
-	// Size[0]·Size[1]·Size[2] of them. NewVolume keeps the slice without
-	// copying it. Float32 samples must be finite.
+	// Size[0]·Size[1]·Size[2] of them, unless Source supplies them.
+	// NewVolume keeps the slice without copying it. Float32 samples must be
+	// finite.
 	Uint8   []uint8
 	Int16   []int16
 	Uint16  []uint16
 	Float32 []float32
+	// Source supplies the samples instead, a box at a time as they are
+	// needed, in Format: for a volume too large to hold whole, or too slow
+	// to read at once. Each axis may then have up to
+	// MaxVolumeSourceDimension samples, and MaxVolumeBytes does not apply.
+	// Range must then say what the samples span, since nothing has read
+	// them: the scalar range a VolumeStyle maps when it names none.
+	// CacheBytes is the most memory the volume keeps of what it has read;
+	// zero means DefaultVolumeCacheBytes.
+	Source     VolumeSource
+	Format     VolumeFormat
+	Range      [2]float32
+	CacheBytes int64
 	// Origin is the local position of sample (0, 0, 0): of its center.
 	Origin nt3dmath.Vec3
 	// Axes are the unit directions in which i, j and k grow, in local
@@ -130,20 +144,33 @@ type Volume struct {
 	bounds                   nt3dmath.AABB
 	lo, hi                   float32
 	id                       uint64
+	// The lattice of bricks the volume is drawn in when it is not drawn
+	// whole (volume_brick.go): brick is a brick's edge, in cells.
+	brick      int
+	lattice    [3]int
+	source     VolumeSource
+	cache      *brickCache
+	rangesOnce sync.Once
+	ranges     []float32
 }
 
 // NewVolume checks a grid and makes a volume of it. It keeps the grid's
 // sample slice rather than copying it, as a volume may be large: do not
 // alter the samples afterward. An invalid grid is ErrVolume.
 func NewVolume(grid VolumeGrid) (*Volume, error) {
-	v := &Volume{size: grid.Size}
+	v := &Volume{size: grid.Size, brick: volumeBrickEdge, source: grid.Source}
+	most := MaxVolumeDimension
+	if grid.Source != nil {
+		most = MaxVolumeSourceDimension
+	}
 	count := int64(1)
 	for k, n := range grid.Size {
-		if n < 1 || n > MaxVolumeDimension {
-			return nil, fmt.Errorf("%w: size %d along axis %d, outside 1..%d", ErrVolume, n, k, MaxVolumeDimension)
+		if n < 1 || n > most {
+			return nil, fmt.Errorf("%w: size %d along axis %d, outside 1..%d", ErrVolume, n, k, most)
 		}
-		count *= int64(n) // At most 2048³ = 2³³: no overflow.
+		count *= int64(n) // At most 4096³ = 2³⁶: no overflow.
 	}
+	v.lattice = brickLattice(v.size, v.brick)
 	set := 0
 	var have int
 	if grid.Uint8 != nil {
@@ -158,14 +185,33 @@ func NewVolume(grid VolumeGrid) (*Volume, error) {
 	if grid.Float32 != nil {
 		set, have, v.format, v.f32 = set+1, len(grid.Float32), VolumeFloat32, grid.Float32
 	}
-	if set != 1 {
-		return nil, fmt.Errorf("%w: exactly one of Uint8, Int16, Uint16 and Float32 holds the samples", ErrVolume)
-	}
-	if count*int64(v.format.Bytes()) > MaxVolumeBytes {
-		return nil, fmt.Errorf("%w: %d×%d×%d %s samples exceed MaxVolumeBytes (%d)", ErrVolume, grid.Size[0], grid.Size[1], grid.Size[2], v.format, MaxVolumeBytes)
-	}
-	if int64(have) != count {
-		return nil, fmt.Errorf("%w: %d samples for a %d×%d×%d grid, which holds %d", ErrVolume, have, grid.Size[0], grid.Size[1], grid.Size[2], count)
+	if grid.Source != nil {
+		if set != 0 {
+			return nil, fmt.Errorf("%w: a grid with a Source holds no samples of its own", ErrVolume)
+		}
+		if grid.Format > VolumeFloat32 {
+			return nil, fmt.Errorf("%w: unknown format %d", ErrVolume, grid.Format)
+		}
+		if !validFloat(grid.Range[0], grid.Range[1]) || !(grid.Range[0] < grid.Range[1]) {
+			return nil, fmt.Errorf("%w: a grid with a Source names the Range of its samples, smallest first", ErrVolume)
+		}
+		if grid.CacheBytes < 0 {
+			return nil, fmt.Errorf("%w: negative CacheBytes", ErrVolume)
+		}
+		v.format = grid.Format
+	} else {
+		if set != 1 {
+			return nil, fmt.Errorf("%w: exactly one of Uint8, Int16, Uint16 and Float32 holds the samples", ErrVolume)
+		}
+		if grid.Format != 0 || grid.Range != ([2]float32{}) || grid.CacheBytes != 0 {
+			return nil, fmt.Errorf("%w: Format, Range and CacheBytes go with a Source", ErrVolume)
+		}
+		if count*int64(v.format.Bytes()) > MaxVolumeBytes {
+			return nil, fmt.Errorf("%w: %d×%d×%d %s samples exceed MaxVolumeBytes (%d)", ErrVolume, grid.Size[0], grid.Size[1], grid.Size[2], v.format, MaxVolumeBytes)
+		}
+		if int64(have) != count {
+			return nil, fmt.Errorf("%w: %d samples for a %d×%d×%d grid, which holds %d", ErrVolume, have, grid.Size[0], grid.Size[1], grid.Size[2], count)
+		}
 	}
 
 	spacing := grid.Spacing
@@ -208,12 +254,19 @@ func NewVolume(grid VolumeGrid) (*Volume, error) {
 		}
 		v.bounds.Include(p)
 	}
-	switch v.format {
-	case VolumeUint8:
+	switch {
+	case v.source != nil:
+		v.lo, v.hi = grid.Range[0], grid.Range[1]
+		budget := grid.CacheBytes
+		if budget == 0 {
+			budget = DefaultVolumeCacheBytes
+		}
+		v.cache = newBrickCache(v, budget)
+	case v.format == VolumeUint8:
 		v.lo, v.hi = sampleRange(v.u8)
-	case VolumeInt16:
+	case v.format == VolumeInt16:
 		v.lo, v.hi = sampleRange(v.i16)
-	case VolumeUint16:
+	case v.format == VolumeUint16:
 		v.lo, v.hi = sampleRange(v.u16)
 	default:
 		v.lo, v.hi = sampleRange(v.f32)
@@ -265,16 +318,27 @@ func (v *Volume) Size() [3]int { return v.size }
 // Format is how the samples are stored.
 func (v *Volume) Format() VolumeFormat { return v.format }
 
-// Bytes is the size of the samples: what the volume holds in memory, and
-// what a GPU renderer uploads of it, once.
-func (v *Volume) Bytes() int { return v.size[0] * v.size[1] * v.size[2] * v.format.Bytes() }
+// Bytes is the size of the samples: what a volume that holds them has in
+// memory, and what a GPU renderer uploads of one it draws whole, once. See
+// ByteSize for a volume a VolumeSource supplies.
+func (v *Volume) Bytes() int { return int(min(v.ByteSize(), math.MaxInt)) }
+
+// ByteSize is the size of all the samples, which for a volume a
+// VolumeSource supplies may be more than memory holds.
+func (v *Volume) ByteSize() int64 {
+	return int64(v.size[0]) * int64(v.size[1]) * int64(v.size[2]) * int64(v.format.Bytes())
+}
+
+// Sourced reports whether a VolumeSource supplies the samples.
+func (v *Volume) Sourced() bool { return v.source != nil }
 
 // Spacing is the distance between neighboring sample centers along i, j and
 // k, in local units.
 func (v *Volume) Spacing() nt3dmath.Vec3 { return v.spacing }
 
-// Range is the smallest and largest sample: the scalar range a VolumeStyle
-// maps when it names none.
+// Range is the smallest and largest sample, or what the grid said a
+// VolumeSource's are: the scalar range a VolumeStyle maps when it names
+// none.
 func (v *Volume) Range() (lo, hi float32) { return v.lo, v.hi }
 
 // GridToLocal takes grid coordinates, which count samples, to the geometry's
@@ -289,10 +353,16 @@ func (v *Volume) LocalToGrid() nt3dmath.Mat4 { return v.localToGrid }
 // included: the Bounds of a Geometry that shows the volume.
 func (v *Volume) Bounds() nt3dmath.AABB { return v.bounds }
 
-// At is sample (i, j, k), as it is stored, and whether there is one.
+// At is sample (i, j, k), as it is stored, and whether there is one. A
+// volume with a VolumeSource reads the sample's brick if it does not hold
+// it, and has no sample where the source fails.
 func (v *Volume) At(i, j, k int) (float32, bool) {
 	if v == nil || i < 0 || j < 0 || k < 0 || i >= v.size[0] || j >= v.size[1] || k >= v.size[2] {
 		return 0, false
+	}
+	if v.source != nil {
+		var m brickMemo
+		return v.brickSample(&m, nil, float32(i), float32(j), float32(k))
 	}
 	at := i + v.size[0]*(j+v.size[1]*k)
 	switch v.format {
@@ -311,7 +381,7 @@ func (v *Volume) At(i, j, k int) (float32, bool) {
 // interpolation). Within half a voxel of the field's edge, beyond the
 // outermost sample centers, the outermost samples continue unchanged.
 // Outside the field (below -0.5 or above Size-0.5 on any axis) there is no
-// value, and Sample reports false. A slice through the volume samples the
+// value, and Sample reports false, as it does where a VolumeSource fails. A slice through the volume samples the
 // points of its plane, taken through LocalToGrid.
 func (v *Volume) Sample(grid nt3dmath.Vec3) (float32, bool) {
 	if v == nil {
@@ -320,6 +390,10 @@ func (v *Volume) Sample(grid nt3dmath.Vec3) (float32, bool) {
 	hi := v.corner(7)
 	if !(grid.X >= -.5 && grid.Y >= -.5 && grid.Z >= -.5 && grid.X <= hi.X && grid.Y <= hi.Y && grid.Z <= hi.Z) {
 		return 0, false
+	}
+	if v.source != nil {
+		var m brickMemo
+		return v.brickSample(&m, nil, grid.X, grid.Y, grid.Z)
 	}
 	return v.sample(grid.X, grid.Y, grid.Z), true
 }

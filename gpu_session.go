@@ -415,6 +415,34 @@ func (s *GPUSession) ResetUploadStats() {
 	sh.resetUploadStats()
 }
 
+// SetVolumeBudget sets what the session's device spends on volumes: the
+// texture memory one volume may take, and how much of a volume's bricks a
+// frame uploads. It holds for every view of the device, from the next
+// frame that draws a volume; a volume the device already holds otherwise
+// than the new budget would is then uploaded again. See VolumeBudget.
+func (s *GPUSession) SetVolumeBudget(b VolumeBudget) {
+	if s == nil {
+		return
+	}
+	s.g.mu.Lock()
+	s.g.setVolumeBudget(b)
+	s.g.mu.Unlock()
+}
+
+// VolumeResidency reports what the session's device holds of a volume, as of
+// the last frame that drew it, and whether it holds anything of it. A frame
+// draws a volume from the bricks it has, so a picture may be incomplete
+// while bricks are still arriving: draw again until Complete, or stage them
+// all first with Upload.
+func (s *GPUSession) VolumeResidency(v *Volume) (VolumeResidency, bool) {
+	if s == nil {
+		return VolumeResidency{}, false
+	}
+	s.g.mu.Lock()
+	defer s.g.mu.Unlock()
+	return s.g.volumeResidency(v)
+}
+
 // UploadRemaining reports the estimated GPU bytes and item count in f that have
 // not yet been uploaded to s (or views sharing s via NewView), without
 // uploading, evicting, or mutating any GPU state.
@@ -631,6 +659,9 @@ func (s *GPUSession) RenderToImage(f Frame) (*image.NRGBA, error) {
 			return nil, err
 		}
 	}
+	// A picture that is returned has every brick its volumes want.
+	s.g.volumeWait = true
+	defer func() { s.g.volumeWait = false }()
 	img, _, err := s.g.r.Render(context.Background(), func(frame *gpuimage.Frame) error {
 		return s.g.encode(frame.Device, frame.Encoder, f, GPUTarget{
 			Color:  frame.Color,
@@ -666,6 +697,8 @@ func (s *GPUSession) RenderToImageInto(f Frame, dst *image.NRGBA) error {
 			return err
 		}
 	}
+	s.g.volumeWait = true
+	defer func() { s.g.volumeWait = false }()
 	if _, err := s.g.r.RenderToTexture(context.Background(), func(frame *gpuimage.Frame) error {
 		return s.g.encode(frame.Device, frame.Encoder, f, GPUTarget{
 			Color:  frame.Color,

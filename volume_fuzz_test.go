@@ -3,6 +3,7 @@
 package nt3d
 
 import (
+	"context"
 	"errors"
 	"math"
 	"testing"
@@ -83,6 +84,111 @@ func (r *fuzzStream) volumeStyle() VolumeStyle {
 		s.Clip = append(s.Clip, VolumeClip{Normal: r.vec(), Offset: r.f32()})
 	}
 	return s
+}
+
+// fuzzSource is a source that fills what it is asked for from the fuzzer's
+// bytes, or fails, or leaves it as it was.
+type fuzzSource struct {
+	data []byte
+	mode uint8
+}
+
+func (s fuzzSource) ReadVolume(ctx context.Context, start, size [3]int, dst VolumeSamples) error {
+	if s.mode%5 == 4 {
+		return errors.New("fuzz: no samples")
+	}
+	at := func(i int) byte {
+		if len(s.data) == 0 {
+			return 0
+		}
+		return s.data[(i+start[0]+7*start[1]+31*start[2])%len(s.data)]
+	}
+	for i := range dst.Uint8 {
+		dst.Uint8[i] = at(i)
+	}
+	for i := range dst.Int16 {
+		dst.Int16[i] = int16(uint16(at(i))<<8 | uint16(at(i+1)))
+	}
+	for i := range dst.Uint16 {
+		dst.Uint16[i] = uint16(at(i))<<8 | uint16(at(i+1))
+	}
+	for i := range dst.Float32 {
+		// Sometimes not a number, which the volume refuses.
+		dst.Float32[i] = math.Float32frombits(uint32(at(i))<<24 | uint32(at(i+1))<<16 | uint32(at(i+2))<<8)
+	}
+	return nil
+}
+
+// A volume with a source, of any size a grid may claim, is checked, read
+// and drawn without panicking and without holding more than its cache
+// allows, whatever the source fills its bricks with or fails to; the
+// samples it reads are the source's.
+func FuzzVolumeSource(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte{40, 33, 70, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
+	f.Add([]byte{200, 2, 2, 3, 4, 250, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 255, 128})
+	renderer := NewSoftwareRenderer()
+	f.Cleanup(func() { renderer.Close() })
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 512 {
+			return
+		}
+		r := &fuzzStream{data}
+		size := func() int {
+			n := int(r.u8())
+			switch {
+			case n >= 250:
+				return fuzzSizes[n%len(fuzzSizes)]
+			case n >= 240:
+				return MaxVolumeSourceDimension - 250 + n
+			}
+			return n % 100
+		}
+		g := VolumeGrid{Size: [3]int{size(), size(), size()}, Format: VolumeFormat(r.u8() % 5), CacheBytes: int64(r.u8()) * 20000}
+		src := fuzzSource{mode: r.u8()}
+		g.Source = src
+		g.Range = [2]float32{r.f32(), r.f32()}
+		if r.bit() {
+			g.Range = [2]float32{0, 255}
+		}
+		if r.bit() {
+			g.Spacing = r.vec()
+		}
+		style := r.volumeStyle()
+		src.data = r.data
+		g.Source = src
+		v, err := NewVolume(g)
+		if err != nil {
+			if !errors.Is(err, ErrVolume) {
+				t.Fatalf("NewVolume: %v, not ErrVolume", err)
+			}
+			return
+		}
+		last := v.Size()
+		if value, ok := v.At(last[0]-1, last[1]-1, last[2]-1); ok && v.Format() == VolumeUint8 && (value < 0 || value > 255) {
+			t.Fatalf("a byte sample reads as %v", value)
+		}
+		v.Sample(nt3dmath.Vec3{X: r.f32(), Y: r.f32(), Z: r.f32()})
+		s := NewScene()
+		if _, err := s.SetGeometry("v", Geometry{Volume: v, VolumeStyle: style}); err != nil {
+			if !errors.Is(err, ErrVolume) {
+				t.Fatalf("SetGeometry: %v, not ErrVolume", err)
+			}
+			return
+		}
+		camera := DefaultCamera().Fit(v.Bounds(), 1)
+		if r.bit() {
+			camera.Projection = Perspective
+		}
+		frame, err := s.StillFrame(camera, 12, 12)
+		if err != nil {
+			return
+		}
+		_, _ = renderer.Render(frame) // A failing source is an error, not a panic.
+		if c := v.cache; c.bytes > max(c.budget, int64(v.brickBytes())) {
+			t.Fatalf("the cache holds %d bytes, over its budget of %d", c.bytes, c.budget)
+		}
+	})
 }
 
 // NewVolume checks any grid without panicking or allocating for sizes it

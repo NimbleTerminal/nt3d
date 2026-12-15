@@ -5,7 +5,6 @@
 package nt3d
 
 import (
-	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -296,9 +295,10 @@ func TestGPUVolumeIsReleasedWhenNothingShowsIt(t *testing.T) {
 	}
 }
 
-// A volume larger than the device's 3D textures is ErrVolume when the
-// frame is encoded: a clear error, and the software renderer still draws it.
-func TestGPUVolumeBeyondTheDeviceLimitIsAnError(t *testing.T) {
+// A volume larger than the device's 3D textures is drawn in bricks, which
+// need no texture as large (TestGPUVolumeInBricks…), and a later volume
+// that fits is still held whole.
+func TestGPUVolumeBeyondTheDeviceLimitIsDrawnInBricks(t *testing.T) {
 	_, _, dev := newTestHostDevice(t)
 	if limit := volumeTextureLimit(dev); limit < 256 {
 		t.Errorf("the device holds 3D textures of only %d a side", limit)
@@ -309,26 +309,29 @@ func TestGPUVolumeBeyondTheDeviceLimitIsAnError(t *testing.T) {
 	sess, err := NewGPUSession(dev)
 	check(t, err)
 	defer sess.Close()
-	v := testPhantom(t, VolumeUint8, [3]int{24, 8, 8}, nt3dmath.Vec3{})
+	v := testPhantom(t, VolumeUint8, [3]int{24, 8, 8}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1})
 	s, _ := phantomScene(t, v, VolumeStyle{})
 	f, err := s.Frame(DefaultCamera().Fit(v.Bounds(), 1), 64, 64)
 	check(t, err)
-	if _, err := sess.RenderToImage(f); !errors.Is(err, ErrVolume) {
-		t.Fatalf("RenderToImage = %v; want ErrVolume", err)
+	got, err := sess.RenderToImage(f)
+	check(t, err)
+	if res, ok := sess.VolumeResidency(v); !ok || res.Whole || !res.Complete() || res.Bricks != 1 {
+		t.Fatalf("residency %+v; want the volume's one brick", res)
 	}
-	if _, _, err := sess.Upload(f, 0); !errors.Is(err, ErrVolume) {
-		t.Errorf("Upload = %v; want ErrVolume", err)
+	want, err := RenderSoftware(f)
+	check(t, err)
+	if mean, far := volumeDiff(want.Image, got); mean > .25 || far > .005 {
+		t.Errorf("differs from software by a mean of %.3f, %.2f%% far", mean, far*100)
 	}
-	if _, err := RenderSoftware(f); err != nil {
-		t.Errorf("software: %v", err)
-	}
-	// The session draws later frames that fit.
-	small := testPhantom(t, VolumeUint8, [3]int{16, 8, 8}, nt3dmath.Vec3{})
+	small := testPhantom(t, VolumeUint8, [3]int{16, 8, 8}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1})
 	s2, _ := phantomScene(t, small, VolumeStyle{})
 	f2, err := s2.Frame(DefaultCamera().Fit(small.Bounds(), 1), 64, 64)
 	check(t, err)
 	if _, err := sess.RenderToImage(f2); err != nil {
-		t.Errorf("a volume within the limit, after one beyond it: %v", err)
+		t.Fatal(err)
+	}
+	if res, _ := sess.VolumeResidency(small); !res.Whole {
+		t.Errorf("a volume within the limit is held as %+v, not whole", res)
 	}
 }
 

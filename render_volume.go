@@ -29,34 +29,52 @@ var volumeShaderFile string
 // numbers only to 2048. r16uint is exact, as small as the samples, and core
 // WebGPU. A float32 volume is an r32float texture, read and mixed the same
 // way, as a texture that is not filtered: also core WebGPU.
+//
+// A volume drawn in bricks (render_volume_bricks.go) has three more: the
+// same three formats as an atlas of bricks, found through a page table and
+// always read eight samples at a time.
 const (
 	volumeFiltered = iota
 	volumeLoaded
 	volumeLoadedFloat
-	volumeVariants
+	volumeBricked  // The first of the three kinds of atlas, in the same order.
+	volumeVariants = 2 * volumeBricked
 )
 
 // volumeVariant is the kind of texture a volume's samples make.
-func volumeVariant(v *Volume) int {
+func volumeVariant(v *Volume, bricked bool) int {
+	variant := volumeLoaded
 	switch v.format {
 	case VolumeUint8:
-		return volumeFiltered
+		variant = volumeFiltered
 	case VolumeFloat32:
-		return volumeLoadedFloat
+		variant = volumeLoadedFloat
 	}
-	return volumeLoaded
+	if bricked {
+		variant += volumeBricked
+	}
+	return variant
 }
 
 // volumeUniformSize is the bytes of the volume shader's VolumeUniforms,
 // which volumeCaster.uniform writes; a layout test compares them.
-const volumeUniformSize = 3*64 + 6*16 + MaxVolumeClips*16 + volumeLUTSize*16 + volumeLUTSize/4*16
+const volumeUniformSize = 3*64 + 7*16 + MaxVolumeClips*16 + volumeLUTSize*16 + volumeLUTSize/4*16
+
+// volumeShaderSections are the parts of the volume shader that only some
+// kinds of texture use.
+var volumeShaderSections = []string{"FILTERED", "UNORM", "UINT", "FLOAT", "LOADED", "BRICKED"}
 
 // volumeShaderSource is the volume shader for one kind of texture: the
 // file with the other kind's section cut out and its constants filled in.
 func volumeShaderSource(variant int) string {
-	keep := map[string]bool{"FILTERED": variant == volumeFiltered, "LOADED": variant != volumeFiltered, "UINT": variant == volumeLoaded, "FLOAT": variant == volumeLoadedFloat}
+	bricked, kind := variant >= volumeBricked, variant%volumeBricked
+	keep := map[string]bool{
+		"FILTERED": kind == volumeFiltered && !bricked, "UNORM": kind == volumeFiltered && bricked,
+		"UINT": kind == volumeLoaded, "FLOAT": kind == volumeLoadedFloat,
+		"LOADED": kind != volumeFiltered && !bricked, "BRICKED": bricked,
+	}
 	src := volumeShaderFile
-	for _, section := range []string{"FILTERED", "LOADED", "UINT", "FLOAT"} {
+	for _, section := range volumeShaderSections {
 		if keep[section] {
 			continue
 		}
@@ -91,6 +109,7 @@ func (c *volumeCaster) uniform(dst []byte) []byte {
 	dst = appendFloats(dst, c.forward.X, c.forward.Y, c.forward.Z, flag(c.vol.format == VolumeInt16))
 	dst = appendFloats(dst, float32(c.vol.size[0]), float32(c.vol.size[1]), float32(c.vol.size[2]), c.step)
 	dst = appendFloats(dst, c.lo, c.scale, c.stepLengths, c.sectionOpacity)
+	dst = appendFloats(dst, float32(c.vol.brick), 0, 0, 0)
 	for i := range c.clips {
 		dst = appendFloats(dst, c.clips[i][:]...)
 	}
@@ -112,6 +131,8 @@ type gpuVolumeShared struct {
 	pipelines [volumeVariants][2]*wgpu.RenderPipeline // By the scene pass's sample count.
 	sampler   *wgpu.Sampler
 	textures  map[uint64]*sharedVolume
+	budget    VolumeBudget
+	clock     uint32 // Counts the frames that prepared volumes.
 }
 
 // sharedVolume is a volume's samples on a device, counted by the views that
@@ -121,6 +142,51 @@ type sharedVolume struct {
 	view  *wgpu.TextureView
 	bytes int64
 	refs  int
+	// bricks is set, and tex is not, for a volume drawn in bricks; plan is
+	// what decided which, and how many bricks' room there is.
+	bricks *gpuBricks
+	plan   volumePlan
+}
+
+func (sv *sharedVolume) release() {
+	if sv.bricks != nil {
+		sv.bricks.release()
+	}
+	if sv.view != nil {
+		sv.view.Release()
+	}
+	if sv.tex != nil {
+		sv.tex.Release()
+	}
+}
+
+// samples is the texture view a draw's bind group reads the samples from.
+func (sv *sharedVolume) samples() *wgpu.TextureView {
+	if sv.bricks != nil {
+		return sv.bricks.atlasView
+	}
+	return sv.view
+}
+
+// volumePlan is how a device holds a volume: whole, or as an atlas of so
+// many slots.
+type volumePlan struct {
+	bricked bool
+	grid    [3]int
+}
+
+// planVolume decides how a device holds a volume. It is held whole where it
+// can be: when it has its samples, a 3D texture can be as large, and the
+// budget allows as much.
+func planVolume(dev *wgpu.Device, v *Volume, budget VolumeBudget) volumePlan {
+	limit := volumeTextureLimit(dev)
+	if limit == 0 {
+		limit = MaxVolumeDimension
+	}
+	if v.source == nil && uint32(max(v.size[0], v.size[1], v.size[2])) <= limit && v.ByteSize() <= budget.Bytes {
+		return volumePlan{}
+	}
+	return volumePlan{bricked: true, grid: brickSlots(v, budget.Bytes, limit)}
 }
 
 func (s *gpuVolumeShared) release() {
@@ -144,8 +210,7 @@ func (s *gpuVolumeShared) release() {
 		s.sampler.Release()
 	}
 	for _, t := range s.textures {
-		t.view.Release()
-		t.tex.Release()
+		t.release()
 	}
 	*s = gpuVolumeShared{}
 }
@@ -168,6 +233,7 @@ type gpuVolumeDraw struct {
 	uniform        *wgpu.Buffer
 	bind           *wgpu.BindGroup
 	samples, depth *wgpu.TextureView // What bind holds.
+	pages          *wgpu.TextureView // A bricked volume's page table.
 }
 
 func (d *gpuVolumeDraw) release() {
@@ -194,26 +260,20 @@ type gpuVolumes struct {
 // carries: whole slices, so that a large volume is not one large write.
 const volumeUploadSlab = 4 << 20
 
+// volumeAbsentBricks says which of a volume's bricks a software caster
+// leaves out, if any; tests stand in for it, to draw in software the
+// picture a device draws that holds only some.
+var volumeAbsentBricks = func(*Volume) []bool { return nil }
+
 // volumeTextureLimit is the most samples along one side of a 3D texture a
 // device holds; tests stand in for it.
 var volumeTextureLimit = func(dev *wgpu.Device) uint32 { return dev.Limits().MaxTextureDimension3D }
 
-// uploadVolume makes a volume's texture on a device and writes its samples,
-// as they are stored. A volume larger than the device's 3D textures is
-// ErrVolume.
+// uploadVolume makes a whole volume's texture on a device and writes its
+// samples, as they are stored.
 func uploadVolume(dev *wgpu.Device, v *Volume) (*sharedVolume, error) {
-	limit := volumeTextureLimit(dev)
 	nx, ny, nz := v.size[0], v.size[1], v.size[2]
-	if limit > 0 && uint32(max(nx, ny, nz)) > limit {
-		return nil, fmt.Errorf("%w: a %d×%d×%d volume needs a 3D texture larger than this device's limit of %d a side", ErrVolume, nx, ny, nz, limit)
-	}
-	format, bpp := gputypes.TextureFormatR8Unorm, v.format.Bytes()
-	switch v.format {
-	case VolumeInt16, VolumeUint16:
-		format = gputypes.TextureFormatR16Uint
-	case VolumeFloat32:
-		format = gputypes.TextureFormatR32Float
-	}
+	format, bpp := volumeTextureFormat(v.format), v.format.Bytes()
 	tex, err := dev.CreateTexture(&wgpu.TextureDescriptor{
 		Label: "nt3d volume", Size: wgpu.Extent3D{Width: uint32(nx), Height: uint32(ny), DepthOrArrayLayers: uint32(nz)},
 		MipLevelCount: 1, SampleCount: 1, Dimension: gputypes.TextureDimension3D, Format: format,
@@ -270,11 +330,30 @@ func uploadVolume(dev *wgpu.Device, v *Volume) (*sharedVolume, error) {
 }
 
 // holdVolume is the view's hold on a volume's texture, uploading it if no
-// view of the device has, and the bytes that took.
+// view of the device has, and the bytes that took. A volume drawn in bricks
+// gets its atlas here, empty: loadBricks fills it. A hold made under
+// another budget, one that would now hold the volume otherwise, is made
+// again.
 func (g *gpuRenderer) holdVolume(dev *wgpu.Device, v *Volume) (*gpuVolume, int64, error) {
 	vs := &g.volumes
+	g.shared.mu.Lock()
+	if g.volumeBudgetSet {
+		g.shared.volume.budget, g.volumeBudgetSet = g.volumeBudget, false
+	}
+	budget := g.shared.volume.budget.filled()
+	g.shared.mu.Unlock()
+	plan := planVolume(dev, v, budget)
 	if h := vs.held[v]; h != nil {
-		return h, 0, nil
+		if h.shared.plan == plan {
+			return h, 0, nil
+		}
+		owner := h.owner
+		g.dropVolume(v, h)
+		h, uploaded, err := g.holdVolume(dev, v)
+		if h != nil {
+			h.owner = owner
+		}
+		return h, uploaded, err
 	}
 	g.shared.mu.Lock()
 	defer g.shared.mu.Unlock()
@@ -283,14 +362,29 @@ func (g *gpuRenderer) holdVolume(dev *wgpu.Device, v *Volume) (*gpuVolume, int64
 	}
 	uploaded := int64(0)
 	sv := g.shared.volume.textures[v.id]
+	if sv != nil && sv.plan != plan {
+		// Another view holds it as an earlier budget had it, until it next
+		// draws; this one starts over.
+		sv = nil
+	}
 	if sv == nil {
 		var err error
-		if sv, err = uploadVolume(dev, v); err != nil {
-			return nil, 0, err
+		if plan.bricked {
+			var b *gpuBricks
+			if b, err = newBricks(dev, v, plan.grid); err != nil {
+				return nil, 0, err
+			}
+			b.stats.BudgetBytes = budget.Bytes
+			sv = &sharedVolume{bricks: b, bytes: b.stats.Bytes}
+		} else {
+			if sv, err = uploadVolume(dev, v); err != nil {
+				return nil, 0, err
+			}
+			uploaded = sv.bytes
+			g.shared.recordTextureUpload(g.stagingUpload, sv.bytes, false)
 		}
+		sv.plan = plan
 		g.shared.volume.textures[v.id] = sv
-		uploaded = sv.bytes
-		g.shared.recordTextureUpload(g.stagingUpload, sv.bytes, false)
 	}
 	sv.refs++
 	if vs.held == nil {
@@ -301,15 +395,33 @@ func (g *gpuRenderer) holdVolume(dev *wgpu.Device, v *Volume) (*gpuVolume, int64
 	return h, uploaded, nil
 }
 
-// volumeUploaded reports whether some view of the device has uploaded a
-// volume's texture.
-func (g *gpuRenderer) volumeUploaded(v *Volume) bool {
-	if g.shared == nil {
-		return false
+// volumeRemaining is about how much of a volume is still to upload: all of
+// it, if no view of the device holds it, or as much as its budget lets a
+// device hold; and of one held in bricks, those the last frame wanted and
+// did not have.
+func (g *gpuRenderer) volumeRemaining(v *Volume) (bytes int64, items int) {
+	budget := VolumeBudget{}
+	if g.shared != nil {
+		g.shared.mu.Lock()
+		defer g.shared.mu.Unlock()
+		budget = g.shared.volume.budget
+		if sv := g.shared.volume.textures[v.id]; sv != nil {
+			if sv.bricks == nil || sv.bricks.stats.Pending == 0 {
+				return 0, 0
+			}
+			return int64(sv.bricks.stats.Pending) * int64(v.brickBytes()), 1
+		}
 	}
-	g.shared.mu.Lock()
-	defer g.shared.mu.Unlock()
-	return g.shared.volume.textures[v.id] != nil
+	if g.volumeBudgetSet {
+		budget = g.volumeBudget
+	}
+	return min(v.ByteSize(), budget.filled().Bytes), 1
+}
+
+// setVolumeBudget sets what the device spends on volumes, from when a frame
+// next draws one.
+func (g *gpuRenderer) setVolumeBudget(b VolumeBudget) {
+	g.volumeBudget, g.volumeBudgetSet = b, true
 }
 
 // dropVolume ends the view's hold on a volume's texture, which is released
@@ -319,22 +431,58 @@ func (g *gpuRenderer) dropVolume(v *Volume, h *gpuVolume) {
 	vs := &g.volumes
 	delete(vs.held, v)
 	for _, d := range vs.draws {
-		if d.samples == h.shared.view && d.bind != nil {
+		if d.samples == h.shared.samples() && d.bind != nil {
 			d.bind.Release()
-			d.bind, d.samples, d.depth = nil, nil, nil
+			d.bind, d.samples, d.depth, d.pages = nil, nil, nil, nil
 		}
 	}
 	g.shared.mu.Lock()
 	h.shared.refs--
-	dead := h.shared.refs <= 0 && g.shared.volume.textures[h.id] == h.shared
-	if dead {
+	dead := h.shared.refs <= 0
+	if dead && g.shared.volume.textures[h.id] == h.shared {
 		delete(g.shared.volume.textures, h.id)
 	}
 	g.shared.mu.Unlock()
 	if dead {
-		h.shared.view.Release()
-		h.shared.tex.Release()
+		h.shared.release()
 	}
+}
+
+// loadBricks readies the bricks of a held volume that a draw wants, where
+// the volume is drawn in bricks, and returns the bytes uploaded. c is the
+// draw's caster, if it has one.
+func (g *gpuRenderer) loadBricks(dev *wgpu.Device, v *Volume, h *gpuVolume, c *volumeCaster, ok bool, f *Frame, d *Draw, wait bool, allowance *int64) (int64, error) {
+	b := h.shared.bricks
+	if b == nil {
+		return 0, nil
+	}
+	g.shared.mu.Lock()
+	defer g.shared.mu.Unlock()
+	b.clock = g.shared.volume.clock
+	before := *allowance
+	b.want(v, c, ok, f, d)
+	err := b.load(g, dev, v, wait, allowance)
+	if v.source != nil && b.clock > 2 {
+		v.cache.cancelUnwanted(b.clock - 2)
+	}
+	return before - *allowance, err
+}
+
+// volumeResidency is what the device holds of a volume.
+func (g *gpuRenderer) volumeResidency(v *Volume) (VolumeResidency, bool) {
+	if g.shared == nil || v == nil {
+		return VolumeResidency{}, false
+	}
+	g.shared.mu.Lock()
+	defer g.shared.mu.Unlock()
+	sv := g.shared.volume.textures[v.id]
+	if sv == nil {
+		return VolumeResidency{}, false
+	}
+	if sv.bricks == nil {
+		return VolumeResidency{Whole: true, Bytes: sv.bytes, BudgetBytes: g.shared.volume.budget.filled().Bytes}, true
+	}
+	return sv.bricks.stats, true
 }
 
 // evictVolumes drops the volumes a scene no longer shows, when its frame
@@ -385,6 +533,21 @@ func (g *gpuRenderer) evictVolumes(live *sceneLiveSet, used map[*Volume]bool) {
 func (g *gpuRenderer) prepareVolumes(dev *wgpu.Device, f Frame) error {
 	vs := &g.volumes
 	vs.count = 0
+	g.shared.mu.Lock()
+	g.shared.volume.clock++
+	budget := g.shared.volume.budget
+	if g.volumeBudgetSet {
+		budget = g.volumeBudget
+	}
+	g.shared.mu.Unlock()
+	// A frame uploads so much of its bricks; a picture that is returned, or
+	// staged ahead of time, has all of them.
+	wait := !g.session || g.stagingUpload || g.volumeWait
+	allowance := budget.filled().FrameBytes
+	if wait {
+		allowance = math.MaxInt64
+		retryVolumeSources(&f)
+	}
 	var used map[*Volume]bool
 	if f.sceneLive != nil {
 		g.evictVolumes(f.sceneLive, nil)
@@ -409,6 +572,14 @@ func (g *gpuRenderer) prepareVolumes(dev *wgpu.Device, f Frame) error {
 		h, _, err := g.holdVolume(dev, caster.vol)
 		if err != nil {
 			failed = err
+			continue
+		}
+		if _, err = g.loadBricks(dev, caster.vol, h, &caster, true, &f, d, wait, &allowance); err != nil {
+			failed = err
+			continue
+		}
+		if r := h.shared.bricks; wait && r != nil && r.stats.Err != nil {
+			failed = fmt.Errorf("nt3d: reading a volume's source: %w", r.stats.Err)
 			continue
 		}
 		if f.sceneLive != nil {
@@ -438,11 +609,14 @@ func (g *gpuRenderer) prepareVolumes(dev *wgpu.Device, f Frame) error {
 			failed = err
 			continue
 		}
-		if draw.samples != h.shared.view && draw.bind != nil {
+		if draw.samples != h.shared.samples() && draw.bind != nil {
 			draw.bind.Release()
 			draw.bind = nil
 		}
-		draw.index, draw.variant, draw.samples = i, volumeVariant(caster.vol), h.shared.view
+		draw.index, draw.variant, draw.samples, draw.pages = i, volumeVariant(caster.vol, h.shared.bricks != nil), h.shared.samples(), nil
+		if h.shared.bricks != nil {
+			draw.pages = h.shared.bricks.pagesView
+		}
 		vs.count++
 	}
 	g.activeDraws = kept
@@ -474,11 +648,18 @@ func (s *gpuVolumeShared) ensureVariant(dev *wgpu.Device, variant int) (err erro
 				gputypes.BindGroupLayoutEntry{Binding: 3, Visibility: wgpu.ShaderStageFragment, Sampler: &gputypes.SamplerBindingLayout{Type: gputypes.SamplerBindingTypeFiltering}})
 		} else {
 			kind := gputypes.TextureSampleTypeUint
-			if variant == volumeLoadedFloat {
+			switch variant % volumeBricked {
+			case volumeFiltered:
+				kind = gputypes.TextureSampleTypeFloat // An atlas of 8-bit samples, read and not filtered.
+			case volumeLoadedFloat:
 				kind = gputypes.TextureSampleTypeUnfilterableFloat
 			}
 			entries = append(entries,
 				gputypes.BindGroupLayoutEntry{Binding: 2, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: kind, ViewDimension: gputypes.TextureViewDimension3D}})
+			if variant >= volumeBricked {
+				entries = append(entries,
+					gputypes.BindGroupLayoutEntry{Binding: 3, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: gputypes.TextureSampleTypeUint, ViewDimension: gputypes.TextureViewDimension3D}})
+			}
 		}
 		if s.groups[variant], err = dev.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{Label: "nt3d volume", Entries: entries}); err != nil {
 			return err
@@ -548,6 +729,8 @@ func (g *gpuRenderer) bindVolumes(dev *wgpu.Device) error {
 		}
 		if d.variant == volumeFiltered {
 			entries = append(entries, wgpu.BindGroupEntry{Binding: 3, Sampler: s.sampler})
+		} else if d.pages != nil {
+			entries = append(entries, wgpu.BindGroupEntry{Binding: 3, TextureView: d.pages})
 		}
 		bind, err := dev.CreateBindGroup(&wgpu.BindGroupDescriptor{Label: "nt3d volume", Layout: s.groups[d.variant], Entries: entries})
 		if err != nil {

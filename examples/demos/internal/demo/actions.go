@@ -91,7 +91,7 @@ func (d *demo) sceneKeys() (string, keys) {
 	case d.mipmaps != nil:
 		return "mipmaps", keys{[]key.Binding{bind("m", "m", "filtering"), bind("t", "t", "texture"), bind("x", "x", "AA")}}
 	case d.volume != nil:
-		return "volume", keys{[]key.Binding{bind("m", "m", "mode"), bind("t", "t", "transfer"), bind("[", "[", "range -"), bind("]", "]", "range +"), bind("x", "x", "cut"), bind("f", "f", "field"), bind("a", "a", "turn")}}
+		return "volume", keys{[]key.Binding{bind("m", "m", "mode"), bind("t", "t", "transfer"), bind("[", "[", "range -"), bind("]", "]", "range +"), bind("x", "x", "cut"), bind("f", "f", "field"), bind("b", "b", "bricks"), bind("a", "a", "turn")}}
 	case d.toon != nil:
 		return "toon", keys{[]key.Binding{bind("t", "t", "toon"), bind("n", "n", "bands"), bind("b", "b", "outlines"), bind("s", "s", "shadows"), bind("a", "a", "breeze")}}
 	case d.camPath != nil:

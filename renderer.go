@@ -116,7 +116,12 @@ func (r *softwareRenderer) Render(f Frame) (image.Image, error) {
 		r.depth = r.depth[:n]
 		depth = r.depth
 	}
-	return softwareRenderScratch(f, depth), nil
+	retryVolumeSources(&f)
+	img := softwareRenderScratch(f, depth)
+	if err := volumeSourceError(&f); err != nil {
+		return nil, err
+	}
+	return img, nil
 }
 
 // Close releases the renderer's depth scratch and rejects future Render calls.

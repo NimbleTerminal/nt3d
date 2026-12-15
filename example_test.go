@@ -3,6 +3,7 @@
 package nt3d_test
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -1032,6 +1033,48 @@ func ExampleVolume_Sample() {
 	// at height 5 the field is 200 true
 	// at height 6 the field is 200 true
 	// at height 6.5 the field is 0 false
+}
+
+// ballSource supplies a field from a formula, a box at a time: a ball of
+// 1000 in a field of zeros.
+type ballSource struct{ size [3]int }
+
+func (b ballSource) ReadVolume(ctx context.Context, start, size [3]int, dst nt3d.VolumeSamples) error {
+	at := 0
+	for k := range size[2] {
+		for j := range size[1] {
+			for i := range size[0] {
+				x, y, z := start[0]+i-b.size[0]/2, start[1]+j-b.size[1]/2, start[2]+k-b.size[2]/2
+				if x*x+y*y+z*z < 100*100 {
+					dst.Uint16[at] = 1000
+				}
+				at++
+			}
+		}
+	}
+	return ctx.Err()
+}
+
+// A volume too large to hold, or too slow to read at once, names a source
+// for its samples instead of holding them. Renderers draw it in bricks,
+// reading only the ones a picture needs.
+func ExampleVolumeSource() {
+	size := [3]int{3000, 3000, 1500}
+	volume, err := nt3d.NewVolume(nt3d.VolumeGrid{
+		Size:   size,
+		Source: ballSource{size}, Format: nt3d.VolumeUint16,
+		Range: [2]float32{0, 1000}, // Nothing has read the samples yet.
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("%.0f GB of samples, none held\n", float64(volume.ByteSize())/1e9)
+	center, _ := volume.At(1500, 1500, 750)
+	corner, _ := volume.At(0, 0, 0)
+	fmt.Println(center, corner)
+	// Output:
+	// 27 GB of samples, none held
+	// 1000 0
 }
 
 // A section at z = 3.5 shows the interpolated field between two sample

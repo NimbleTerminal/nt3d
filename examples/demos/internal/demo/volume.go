@@ -3,6 +3,7 @@
 package demo
 
 import (
+	"context"
 	"fmt"
 	"image/color"
 	"math"
@@ -154,9 +155,12 @@ var volumeWindows = [][2]float32{{0, 1}, {.35, 1}, {.03, .3}}
 const volumeScale = 1.0 / 60
 
 // volumeScene is the volume demo's state. Each field's volume is made when
-// first shown and kept: switching back uploads nothing.
+// first shown and kept: switching back uploads nothing. sourced are the
+// same fields supplied a brick at a time, which a renderer draws in bricks.
 type volumeScene struct {
 	volumes        []*nt3d.Volume
+	sourced        []*nt3d.Volume
+	bricks         bool
 	node, bar      nt3d.NodeID
 	field          int
 	mode           nt3d.VolumeMode
@@ -172,7 +176,7 @@ func volumeCamera(c *nt3d.Camera) {
 }
 
 func (d *demo) setupVolume() error {
-	d.volume = &volumeScene{mode: nt3d.VolumeComposite, look: 1, volumes: make([]*nt3d.Volume, len(volumeFields))}
+	d.volume = &volumeScene{mode: nt3d.VolumeComposite, look: 1, volumes: make([]*nt3d.Volume, len(volumeFields)), sourced: make([]*nt3d.Volume, len(volumeFields))}
 	d.scene.SetLook(nt3d.Look{
 		Background: color.RGBA{10, 12, 20, 255},
 		Lighting: nt3d.Lighting{
@@ -236,6 +240,16 @@ func (d *demo) showVolume() error {
 		s.volumes[s.field] = v
 	}
 	v := s.volumes[s.field]
+	if s.bricks {
+		if s.sourced[s.field] == nil {
+			b, err := bricksOf(v)
+			if err != nil {
+				return err
+			}
+			s.sourced[s.field] = b
+		}
+		v = s.sourced[s.field]
+	}
 	size := v.Size()
 	s.bytes, s.samples = v.Bytes(), size[0]*size[1]*size[2]
 	if err := d.scene.SetNodeGeometry(s.node, nt3d.Geometry{Volume: v, VolumeStyle: d.volumeStyle(v)}); err != nil {
@@ -277,6 +291,55 @@ func (d *demo) cycleVolumeField() error {
 	return d.showVolume()
 }
 
+// toggleVolumeBricks shows the field from a source that supplies it a brick
+// at a time, or whole again. The picture is the same: only where the
+// samples come from, and how a GPU holds them, is not.
+func (d *demo) toggleVolumeBricks() error {
+	d.volume.bricks = !d.volume.bricks
+	return d.showVolume()
+}
+
+// heldField is a VolumeSource that reads boxes out of a volume that holds
+// its samples: a stand-in for a file read a piece at a time, or a
+// simulation evaluated where it is looked at.
+type heldField struct{ v *nt3d.Volume }
+
+func (h heldField) ReadVolume(ctx context.Context, start, size [3]int, dst nt3d.VolumeSamples) error {
+	at := 0
+	for k := range size[2] {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		for j := range size[1] {
+			for i := range size[0] {
+				s, _ := h.v.At(start[0]+i, start[1]+j, start[2]+k)
+				switch {
+				case dst.Uint8 != nil:
+					dst.Uint8[at] = uint8(s)
+				case dst.Int16 != nil:
+					dst.Int16[at] = int16(s)
+				case dst.Uint16 != nil:
+					dst.Uint16[at] = uint16(s)
+				default:
+					dst.Float32[at] = s
+				}
+				at++
+			}
+		}
+	}
+	return nil
+}
+
+// bricksOf is a volume of the same field as v, its samples supplied by a
+// source rather than held.
+func bricksOf(v *nt3d.Volume) (*nt3d.Volume, error) {
+	lo, hi := v.Range()
+	return nt3d.NewVolume(nt3d.VolumeGrid{
+		Size: v.Size(), Source: heldField{v}, Format: v.Format(), Range: [2]float32{lo, hi},
+		Origin: v.GridToLocal().Point(nt3dmath.Vec3{}), Spacing: v.Spacing(),
+	})
+}
+
 func (d *demo) toggleVolumeCut() error {
 	d.volume.cut = !d.volume.cut
 	return d.showVolume()
@@ -293,12 +356,15 @@ func (d *demo) volumeView(content string) string {
 	if s.cut {
 		cut = "cut"
 	}
+	if s.bricks {
+		cut += " · in bricks"
+	}
 	turning := "still"
 	if d.animate {
 		turning = "turning"
 	}
 	w := volumeWindows[s.window]
-	return fmt.Sprintf("nt3d volume · m mode · t transfer · [ ] range · x cut · f field · a turn · c fit · 1/2/3 backend · q quit\n%s\n%s · %s %d×%d×%d at %g×%g×%g, %.1f MB · %s · %s · range %.0f–%.0f%% · %s · %s · %s",
+	return fmt.Sprintf("nt3d volume · m mode · t transfer · [ ] range · x cut · f field · b bricks · a turn · c fit · 1/2/3 backend · q quit\n%s\n%s · %s %d×%d×%d at %g×%g×%g, %.1f MB · %s · %s · range %.0f–%.0f%% · %s · %s · %s",
 		content, d.rendering(), f.name, f.size[0], f.size[1], f.size[2], f.spacing.X, f.spacing.Y, f.spacing.Z, float64(s.bytes)/(1<<20),
 		mode, volumeLooks[s.look].name, w[0]*100, w[1]*100, cut, turning, d.status)
 }

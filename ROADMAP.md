@@ -24,7 +24,7 @@ move to Done with their commit; git history has the details.
   sorted index from a 2.5× larger buffer, which only compacting the
   selection into a dense per-frame buffer would address.
 
-- [ ] **Volume follow-ups** (`Volume`, drawn whole and dense today):
+- [ ] **Volume follow-ups** (`Volume`, drawn whole or in bricks of one level of detail):
   grids larger than a 3D texture, bricked and streamed; skipping empty space (a
   coarse occupancy grid would cut most of a sparse scan's samples);
   gradient lighting and isosurfaces; slice planes and reformatted stacks

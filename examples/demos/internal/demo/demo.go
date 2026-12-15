@@ -488,6 +488,8 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if d.volume != nil {
 				if v.String() == "x" {
 					err = d.toggleVolumeCut()
+				} else {
+					err = d.toggleVolumeBricks()
 				}
 				break
 			}

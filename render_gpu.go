@@ -789,6 +789,9 @@ type gpuRenderer struct {
 	post                gpuPost
 	oit                 gpuOITTarget
 	volumes             gpuVolumes
+	volumeBudget        VolumeBudget // Set by setVolumeBudget, for the device when it next draws.
+	volumeBudgetSet     bool
+	volumeWait          bool // True while a picture is drawn that is returned: it waits for its volumes' bricks.
 	depthPick           gpuDepthPicker
 	// deviceLimit is the most bytes one storage binding on the device holds,
 	// the smaller of its binding and buffer limits, read at setup; a geometry

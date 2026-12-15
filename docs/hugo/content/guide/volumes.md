@@ -105,9 +105,57 @@ A volume is one 3D texture, uploaded when a frame first shows it (or ahead of ti
 
 All three are core WebGPU and keep every value. The 16-bit formats a sampler could filter are not to be had everywhere: `r16unorm` and `r16snorm` need a device feature, `r32float` is filterable only with another and doubles the memory, and `r16float` keeps whole numbers only to 2048.
 
-A device holds 3D textures up to its `maxTextureDimension3D` a side, 2048 where WebGPU's default limits apply. A volume past the device's limit is `ErrVolume` when the frame is encoded or uploaded; the software renderer draws it all the same, so an application can fall back.
+A device holds 3D textures up to its `maxTextureDimension3D` a side, 2048 where WebGPU's default limits apply. A volume past the device's limit, or past the session's budget, is drawn in bricks instead.
 
 The shader is a module of its own (`wgsl/volume.wgsl`), compiled when a frame first draws a volume, once for each kind of texture it meets. Each ray reads the scene's depth from the snapshot the scene pass takes after its opaque work, which costs a frame with a volume two short extra passes.
+
+## In bricks
+
+A volume is drawn whole where it can be. It is drawn in bricks when a side is longer than the device's 3D textures, when its samples are more than the session's volume budget, and always when a `VolumeSource` supplies its samples. The picture is the same: one draw marches every ray through all the bricks, so a maximum is the maximum across them and compositing runs front to back across their boundaries as it does within one. Nothing is composited by the application.
+
+A brick spans 32 cells a side and holds 33 samples, the last of them its neighbors' first, so a position in a brick is mixed from that brick alone and neighbors agree exactly where they meet. The device holds an atlas, a 3D texture of brick-sized slots in the volume's own format, and a page table, a small texture with a texel for each brick saying which slot holds it. A brick the atlas does not hold adds nothing to a ray.
+
+```go
+session.SetVolumeBudget(nt3d.VolumeBudget{
+	Bytes:      256 << 20, // The texture memory one volume may take.
+	FrameBytes: 8 << 20,   // How much of its bricks one frame uploads.
+})
+```
+
+Each frame works out which bricks it can show: those inside the view and the clip planes whose samples the style does not leave transparent throughout, and those a section cuts. It uploads the ones it lacks nearest the eye first, as far as `FrameBytes` goes, and draws with what it has, so a large volume arrives over several frames and none of them stalls. Bricks stay when the camera, the clip planes or the style change. When the atlas is full, a brick no frame wants any longer gives up its slot, the one wanted longest ago first. When every slot holds a brick the frame wants, the nearest keep theirs and the rest are missing: a budget smaller than what a view shows leaves the far part of the picture empty. There are no coarser levels to fall back on.
+
+`GPUSession.VolumeResidency` says where a volume stands, for a HUD and to know whether a picture is complete:
+
+```go
+if r, ok := session.VolumeResidency(volume); ok && !r.Complete() {
+	// r.Wanted bricks in view, r.Resident of them drawn, r.Pending still
+	// to load, r.Missing without room; r.Bytes of r.BudgetBytes used.
+	requestAnotherFrame()
+}
+```
+
+`GPUSession.Upload` and `Warm`, `RenderToImage`, and the renderers that return pictures load everything the frame wants before they return.
+
+### Samples from a source
+
+A `VolumeSource` supplies samples a box at a time, for a volume too large to hold or too slow to read at once:
+
+```go
+type VolumeSource interface {
+	ReadVolume(ctx context.Context, start, size [3]int, dst VolumeSamples) error
+}
+
+volume, err := nt3d.NewVolume(nt3d.VolumeGrid{
+	Size:   [3]int{2048, 2048, 1200},
+	Source: file, Format: nt3d.VolumeUint16,
+	Range:  [2]float32{0, 4095}, // Nothing has read the samples: say what they span.
+	Spacing: nt3dmath.Vec3{X: .5, Y: .5, Z: 1},
+})
+```
+
+Each side may be up to `MaxVolumeSourceDimension`, 4096, and `MaxVolumeBytes` does not apply. Reads are whole bricks: a box from a multiple of 32, 33 samples a side or fewer at the grid's far edges. Up to four run at once, on goroutines of their own, so a session's frames never wait on the source. A read's context ends when the frames have stopped wanting the brick, as when the camera has moved on, and a read that fails is counted in `VolumeResidency.Failed`, kept in `Err`, tried again by the next call that waits, and returned by it.
+
+The volume keeps what it has read, most recently used first, up to `VolumeGrid.CacheBytes` (256 MiB unless named). The software renderer, `Volume.At` and `Volume.Sample` read through the same cache and wait for what they need, so CPU sampling works whatever the GPU holds.
 
 ## Slices
 
@@ -122,4 +170,4 @@ A slice on any plane, or a reformatted stack, is the plane's points read this wa
 
 ## What is not here
 
-Volumes are whole, dense grids. There is no bricking or streaming of grids larger than a texture, no skipping of empty space, no gradient lighting or isosurfaces, no sample-by-sample mixing of overlapping volumes or of transparent meshes inside one, and no picking of what a ray meets inside. `ROADMAP.md` lists them.
+Bricks have one level of detail: there are no coarser levels to show while the fine ones load or where the budget runs out. Rays step through empty bricks rather than leaping them. There is no gradient lighting or isosurfaces, no sample-by-sample mixing of overlapping volumes or of transparent meshes inside one, and no picking of what a ray meets inside. `ROADMAP.md` lists them.

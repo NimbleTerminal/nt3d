@@ -36,7 +36,8 @@ var controls = map[string][]string{
 	// The volume demo opens on 16-bit samples, which the shader reads and
 	// mixes itself. Its second field's are bytes, which the sampler
 	// filters, and its third's floats: a compilation of the shader each.
-	"volume": {"f", "f"},
+	// Then each again from a source, drawn in bricks: three more.
+	"volume": {"f", "f", "b", "f", "f"},
 }
 
 // Each variant is drawn for a few frames, so that what a demo first draws a
@@ -61,7 +62,8 @@ func walk(demos []string) []step {
 		for v := range variants {
 			n := drawFrames
 			if v == len(variants)-1 {
-				n += settleFrames
+				// Each of the demo's controls is drawn in turn first.
+				n = drawFrames*max(1, len(controls[demos[d]])) + settleFrames
 			}
 			for f := 0; f < n; f++ {
 				steps = append(steps, step{demo: d, variant: v, begins: v == 0 && f == 0})

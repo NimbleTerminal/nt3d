@@ -902,21 +902,29 @@ func testPhantom(t testing.TB, format VolumeFormat, size [3]int, spacing nt3dmat
 
 // The volume shader's uniform is laid out by hand in Go (volumeCaster.uniform)
 // and in WGSL (VolumeUniforms): both kinds of the shader declare the bytes
-// Go writes, and each kind holds its own texture's code and not the other's.
+// Go writes, and each kind, whole or in bricks, holds its own texture's code
+// and not the others'.
 func TestVolumeUniformMatchesTheShader(t *testing.T) {
-	for variant, own := range []string{"textureSampleLevel(samples", "texture_3d<u32>", "textureLoad(samples, c, 0).r;}"} {
+	marks := []string{"textureSampleLevel(samples", "let bits =", "textureLoad(samples, c, 0).r;}", "textureLoad(samples, c, 0).r * 255.0;}"}
+	for variant := range volumeVariants {
+		bricked := variant >= volumeBricked
+		own := marks[variant%volumeBricked]
+		if bricked && variant%volumeBricked == volumeFiltered {
+			own = marks[3] // An atlas of 8-bit samples is read, not filtered.
+		}
 		src := volumeShaderSource(variant)
 		size, _, err := parseWGSLLayout(src).sizeAlign("VolumeUniforms")
 		if err != nil || size != volumeUniformSize {
 			t.Errorf("variant %d: the shader's VolumeUniforms is %d bytes (%v), but Go writes volumeUniformSize, %d", variant, size, err, volumeUniformSize)
 		}
 		others := 0
-		for _, mark := range []string{"textureSampleLevel(samples", "texture_3d<u32>", "textureLoad(samples, c, 0).r;}"} {
+		for _, mark := range marks {
 			if mark != own && strings.Contains(src, mark) {
 				others++
 			}
 		}
-		if !strings.Contains(src, own) || others != 0 || strings.Count(src, "fn field(") != 1 || strings.Count(src, "var samples:") != 1 {
+		if !strings.Contains(src, own) || others != 0 || strings.Count(src, "fn field(") != 1 || strings.Count(src, "var samples:") != 1 ||
+			strings.Contains(src, "var pages:") != bricked {
 			t.Errorf("variant %d does not hold exactly its own kind of texture", variant)
 		}
 		for _, placeholder := range []string{"MAX_STEPS", "LUT_SIZE", "LUT_QUARTER", "MAX_CLIPS", "OPAQUE"} {

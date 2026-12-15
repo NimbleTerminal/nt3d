@@ -70,8 +70,14 @@ func TestControlsAreOfGalleryDemosAndPressed(t *testing.T) {
 		}
 	}
 	for demo, keys := range controls {
-		if (len(keys)-1)*drawFrames >= drawFrames+settleFrames {
-			t.Errorf("%s has %d controls, more than its last variant's frames draw", demo, len(keys))
+		last := 0
+		for _, s := range walk([]string{demo}) {
+			if s.variant == len(variants)-1 {
+				last++
+			}
+		}
+		if last < len(keys)*drawFrames+settleFrames {
+			t.Errorf("%s has %d controls, but its last variant is drawn for %d frames: too few to draw each and settle", demo, len(keys), last)
 		}
 	}
 	pressed := false

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 	"unsafe"
@@ -1077,6 +1078,12 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 		g.evictRetiredGeometries(f.sceneLive, nil)
 		newestLive = g.sceneLiveSeen[sceneID]
 	}
+	if g.shared != nil {
+		g.shared.mu.Lock()
+		g.shared.volume.clock++
+		g.shared.mu.Unlock()
+		retryVolumeSources(&f)
+	}
 	staleSnapshot := newestLive != nil && f.sceneLive != nil && newestLive.seq > f.sceneLive.seq
 	geomStillLive := func(key geometryKey) bool {
 		if !staleSnapshot {
@@ -1326,6 +1333,26 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 			uploadedBytes += added
 			if err != nil {
 				return uploadedBytes, remaining, err
+			}
+			if b := h.shared.bricks; b != nil {
+				// The bricks the frame's camera can show, if it has one, and
+				// every brick otherwise, as far as the budget of bytes goes.
+				allowance := int64(math.MaxInt64)
+				if budgetBytes > 0 {
+					allowance = max(0, budgetBytes-uploadedBytes)
+				}
+				c, ok := newVolumeCaster(&f, d, f.Width, f.Height)
+				added, err = g.loadBricks(dev, v, h, &c, ok, &f, d, true, &allowance)
+				uploadedBytes += added
+				if err == nil && b.stats.Err != nil {
+					err = fmt.Errorf("nt3d: reading a volume's source: %w", b.stats.Err)
+				}
+				if err != nil {
+					return uploadedBytes, remaining, err
+				}
+				if b.stats.Pending > 0 {
+					remaining++
+				}
 			}
 			if sceneID != 0 {
 				h.owner.addScene(sceneID)
@@ -1690,13 +1717,14 @@ func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingI
 			continue
 		}
 		if v := d.Geometry.Volume; v != nil {
-			if v.id != 0 && g.volumes.held[v] == nil && !g.volumeUploaded(v) && !countedVolumes[v] {
+			if v.id != 0 && !countedVolumes[v] {
 				if countedVolumes == nil {
 					countedVolumes = make(map[*Volume]bool)
 				}
 				countedVolumes[v] = true
-				remainingBytes += int64(v.Bytes())
-				remainingItems++
+				bytes, items := g.volumeRemaining(v)
+				remainingBytes += bytes
+				remainingItems += items
 			}
 			continue
 		}

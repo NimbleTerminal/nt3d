@@ -5,12 +5,18 @@
 // change both, and TestGPUVolume… compares them.
 //
 // The module is compiled once for each kind of sample texture. Between
-// FILTERED markers is what an 8-bit volume uses: an r8unorm texture the
-// sampler filters. Between LOADED markers is what the others use: samples
-// read eight at a time and mixed here, since no 16-bit or float format
-// that keeps every value is filterable on every device. They read an
-// r16uint texture holding 16-bit samples' bits (UINT) or an r32float
-// texture (FLOAT).
+// FILTERED markers is what an 8-bit volume held whole uses: an r8unorm
+// texture the sampler filters. Between LOADED markers is what the others
+// held whole use: samples read eight at a time and mixed here, since no
+// 16-bit or float format that keeps every value is filterable on every
+// device. They read an r16uint texture holding 16-bit samples' bits (UINT)
+// or an r32float texture (FLOAT). Between BRICKED markers is what a volume
+// drawn in bricks uses, whatever its format (UNORM for 8 bits): an atlas of
+// bricks, each a brick's edge and one more samples a side, and a page table
+// with a texel for each brick of the volume, holding the brick's slot in
+// the atlas and whether the atlas has it. field is the sample at a grid
+// position, and whether there is one: a brick the atlas does not have adds
+// nothing to a ray.
 const maxSteps: f32 = MAX_STEPS;
 const lutSize: u32 = LUT_SIZE;
 const lutQuarter: u32 = LUT_QUARTER;
@@ -22,8 +28,8 @@ const farAway: f32 = 1e30;
 // perspective frame; right.w the mode, 0 MIP or 1 composite; up.w how many
 // clip planes; forward.w 1 when the samples are signed; size.w the step, in
 // local units. map is the range's low end, one over its width, a step in
-// opacity lengths and section opacity. opacity packs the table's straight
-// opacities four to a vector.
+// opacity lengths and section opacity. brick.x is a brick's edge, in cells.
+// opacity packs the table's straight opacities four to a vector.
 struct VolumeUniforms {
  inverse: mat4x4<f32>,
  toLocal: mat4x4<f32>,
@@ -34,6 +40,7 @@ struct VolumeUniforms {
  forward: vec4<f32>,
  size: vec4<f32>,
  map: vec4<f32>,
+ brick: vec4<f32>,
  clips: array<vec4<f32>, maxClips>,
  lut: array<vec4<f32>, lutSize>,
  opacity: array<vec4<f32>, lutQuarter>,
@@ -44,11 +51,15 @@ struct VolumeUniforms {
 @group(0) @binding(2) var samples: texture_3d<f32>;
 @group(0) @binding(3) var sampleFilter: sampler;
 // The sampler holds coordinates to the outermost sample centers.
-fn field(g: vec3<f32>) -> f32 {
+fn field(g: vec3<f32>) -> vec2<f32> {
  let p = clamp(g, vec3<f32>(0.0), v.size.xyz - 1.0);
- return textureSampleLevel(samples, sampleFilter, (p + 0.5) / v.size.xyz, 0.0).r * 255.0;
+ return vec2<f32>(textureSampleLevel(samples, sampleFilter, (p + 0.5) / v.size.xyz, 0.0).r * 255.0, 1.0);
 }
 // END_FILTERED
+// BEGIN_UNORM
+@group(0) @binding(2) var samples: texture_3d<f32>;
+fn stored(c: vec3<i32>) -> f32 {return textureLoad(samples, c, 0).r * 255.0;}
+// END_UNORM
 // BEGIN_UINT
 @group(0) @binding(2) var samples: texture_3d<u32>;
 fn stored(c: vec3<i32>) -> f32 {
@@ -62,7 +73,7 @@ fn stored(c: vec3<i32>) -> f32 {
 fn stored(c: vec3<i32>) -> f32 {return textureLoad(samples, c, 0).r;}
 // END_FLOAT
 // BEGIN_LOADED
-fn field(g: vec3<f32>) -> f32 {
+fn field(g: vec3<f32>) -> vec2<f32> {
  let last = v.size.xyz - 1.0;
  let p = clamp(g, vec3<f32>(0.0), last);
  let below = floor(p);
@@ -73,9 +84,32 @@ fn field(g: vec3<f32>) -> f32 {
  let x10 = mix(stored(vec3<i32>(a.x, b.y, a.z)), stored(vec3<i32>(b.x, b.y, a.z)), f.x);
  let x01 = mix(stored(vec3<i32>(a.x, a.y, b.z)), stored(vec3<i32>(b.x, a.y, b.z)), f.x);
  let x11 = mix(stored(vec3<i32>(a.x, b.y, b.z)), stored(vec3<i32>(b.x, b.y, b.z)), f.x);
- return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
+ return vec2<f32>(mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z), 1.0);
 }
 // END_LOADED
+// BEGIN_BRICKED
+@group(0) @binding(3) var pages: texture_3d<u32>;
+fn field(g: vec3<f32>) -> vec2<f32> {
+ let last = v.size.xyz - 1.0;
+ let p = clamp(g, vec3<f32>(0.0), last);
+ let below = floor(p);
+ let cell = vec3<i32>(below);
+ let edge = i32(v.brick.x);
+ // The brick that holds the cell: the last one also holds the grid's last
+ // samples, which begin no cell.
+ let brick = min(cell / edge, vec3<i32>(textureDimensions(pages)) - 1);
+ let page = textureLoad(pages, brick, 0);
+ if page.a == 0u {return vec2<f32>(0.0);}
+ let a = vec3<i32>(page.rgb) * (edge + 1) + cell - brick * edge;
+ let b = a + min(cell + 1, vec3<i32>(last)) - cell;
+ let f = p - below;
+ let x00 = mix(stored(vec3<i32>(a.x, a.y, a.z)), stored(vec3<i32>(b.x, a.y, a.z)), f.x);
+ let x10 = mix(stored(vec3<i32>(a.x, b.y, a.z)), stored(vec3<i32>(b.x, b.y, a.z)), f.x);
+ let x01 = mix(stored(vec3<i32>(a.x, a.y, b.z)), stored(vec3<i32>(b.x, a.y, b.z)), f.x);
+ let x11 = mix(stored(vec3<i32>(a.x, b.y, b.z)), stored(vec3<i32>(b.x, b.y, b.z)), f.x);
+ return vec2<f32>(mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z), 1.0);
+}
+// END_BRICKED
 @vertex fn vs_volume(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
  let x = f32((i << 1u) & 2u);
  let y = f32(i & 2u);
@@ -193,6 +227,7 @@ fn stepOpacity(a: f32, lengths: f32) -> f32 {
  if rest > 1e-4 * pace {last = n + 1;}
  let composite = v.right.w > 0.5;
  var most = -3.0e38;
+ var seen = false;
  var through = 1.0;
  var color = vec3<f32>(0.0);
  for (var i = 0; i < last; i++) {
@@ -202,9 +237,12 @@ fn stepOpacity(a: f32, lengths: f32) -> f32 {
    at = f32(n) * stride + rest / 2.0;
    w = rest / pace;
   }
-  let s = field(start + along * at);
+  let read = field(start + along * at);
+  if read.y == 0.0 {continue;}
+  let s = read.x;
   if !composite {
    most = max(most, s);
+   seen = true;
    continue;
   }
   let m = mapped(s);
@@ -217,16 +255,19 @@ fn stepOpacity(a: f32, lengths: f32) -> f32 {
   if through < OPAQUE {break;}
  }
  if !composite {
-  if last == 0 {return none;}
+  if !seen {return none;}
   let rgba = transfer(mapped(most));
   color = rgba.rgb * rgba.a;
   through = 1.0 - rgba.a;
  }
  if sectionDir != 0.0 && sectionT >= t0 && sectionT <= t1 {
-  let face = vec3<f32>(clamp((field(og + dg * sectionT) - v.map.x) * v.map.y, 0.0, 1.0));
-  if sectionDir > 0.0 {color = mix(color, face, v.map.w);}
-  else {color += face * v.map.w * through;}
-  through *= 1.0 - v.map.w;
+  let cut = field(og + dg * sectionT);
+  if cut.y != 0.0 {
+   let face = vec3<f32>(clamp((cut.x - v.map.x) * v.map.y, 0.0, 1.0));
+   if sectionDir > 0.0 {color = mix(color, face, v.map.w);}
+   else {color += face * v.map.w * through;}
+   through *= 1.0 - v.map.w;
+  }
  }
  return vec4<f32>(color, 1.0 - through);
 }
