@@ -181,6 +181,8 @@ Multi-material props whose coarser tiers drop detail primitives (such as glass o
 
 `EncodeSTL`, `EncodeOBJ`, `Encode3MF`, and `EncodePLY` write triangles; OBJ writes lines too. Nothing is normalized on the way out. `nt3dsog.Encode` writes a Gaussian cloud whose bands above DC are a palette (see [Preprocessing splats](#preprocessing-splats)) as a SOG bundle.
 
+Use `nt3dmesh.ClosedSurface(g)` before encoding a solid. It welds exact positions, keeps the first vertex at each position and returns triangles only. It rejects open edges, inconsistent winding, collapsed triangles and pinched vertices. Check outward orientation, self-intersections and wall thickness separately.
+
 ## Preprocessing splats
 
 Loading a big PLY or SPZ with `SHPaletteBuild` pays the k-means every time, about 2.5 s for a million degree-3 splats. `nt3d-palette`, built to `bin/` by `task build`, does it once and writes a file that loads paletted:

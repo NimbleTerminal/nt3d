@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `nt3dmesh.ClosedSurface` to weld coincident vertices and check triangle topology before export.
+
 Nothing that compiled against v0.15.0 stops compiling. The guide has a new page for [Volumes](https://nimbleterminal.github.io/nt3d/docs/guide/volumes/).
 
 ### Clip planes

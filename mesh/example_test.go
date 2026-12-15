@@ -59,3 +59,11 @@ func ExampleModel_DrawnTriangles() {
 	fmt.Println("authored:", m.Triangles(), "drawn sides:", m.DrawnTriangles())
 	// Output: authored: 4 drawn sides: 6
 }
+
+// Check the topology of a tetrahedron before writing its triangles.
+func ExampleClosedSurface() {
+	g := nt3d.Geometry{Vertices: []nt3d.Vertex{{}, {Position: nt3dmath.Vec3{X: 1}}, {Position: nt3dmath.Vec3{Y: 1}}, {Position: nt3dmath.Vec3{Z: 1}}}, Indices: []uint32{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}}
+	surface, err := nt3dmesh.ClosedSurface(g)
+	fmt.Println(len(surface.Indices)/3, err)
+	// Output: 4 <nil>
+}
