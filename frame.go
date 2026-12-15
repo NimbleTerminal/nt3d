@@ -43,6 +43,9 @@ type Draw struct {
 	// Scene.SetNodeClip. A frame draws with at most MaxClipSets different
 	// sets of planes.
 	Clip []ClipPlane
+	// ClipCap closes the cuts Clip makes through the draw's mesh: see
+	// ClipCap. Scene.Frame supplies a node's, from Scene.SetNodeClipCap.
+	ClipCap ClipCap
 	// OnTop draws the draw's lines, arrows and points over everything else
 	// in the frame, whatever is in front of them: Scene.Frame supplies a
 	// node's, from Scene.SetNodeOnTop.
@@ -407,8 +410,9 @@ func (s *Scene) appendNodeDraw(out []Draw, f *Frame, relCam *Camera, frameOrigin
 	st.certifiedWorld = world
 	st.hasCertifiedWorld = true
 	var clip []ClipPlane
+	var clipCap ClipCap
 	if s.clipped > 0 {
-		clip = s.clipOf(id, frameOrigin)
+		clip, clipCap = s.clipOf(id, frameOrigin)
 	}
 	return append(out, Draw{
 		Geometry: geom.Geometry,
@@ -420,6 +424,7 @@ func (s *Scene) appendNodeDraw(out []Draw, f *Frame, relCam *Camera, frameOrigin
 		Revision: rev,
 		Shared:   sharedID,
 		Clip:     clip,
+		ClipCap:  clipCap,
 		OnTop:    n.onTop,
 		state:    st,
 	})

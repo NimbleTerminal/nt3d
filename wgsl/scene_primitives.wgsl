@@ -185,6 +185,36 @@ let p=items[ii];var o=output(p.a.xyz+corners[vi]*p.b.xyz,normals[vi/6u],p.color)
 @fragment fn fs_overlay(o:Out)->@location(0) vec4<f32> {return o.color;}
 @fragment fn fs_main(o:Out)->@location(0) vec4<f32> {if o.flags.x>0.0 && dot(o.uv,o.uv)>1.0 {discard;} let c=finish(o,o.color.rgb);if clipped(o) {discard;} return vec4<f32>(c,o.color.a);}
 @fragment fn fs_mesh_double(@builtin(front_facing) front:bool,oIn:Out)->@location(0) vec4<f32> {var o=oIn;if !front {o.normal=-o.normal;}let c=finish(o,o.color.rgb);if clipped(o) {discard;} return vec4<f32>(c,o.color.a);}
+// A cap closes a cut through a mesh (ClipCap): the mesh's back faces are
+// drawn again, and where one shows, through a cut, it is drawn in the
+// cap's color and lit as a flat surface facing out through the plane the
+// eye's ray came in by: the last plane it crossed before the face.
+@fragment fn fs_cap(oIn:Out)->@location(0) vec4<f32> {
+ var o=oIn;
+ let which=u32(o.rect.w);
+ var cap=vec4<f32>(0.0);
+ if which>0u {cap=u.caps[which-1u];}
+ var dir=u.forward.xyz;
+ if u.eye.w>0.5 {dir=normalize(o.world-u.eye.xyz);}
+ var best=0.0;var normal=vec3<f32>(0.0);
+ if which>0u {
+  let first=(which-1u)*clipPlanes;
+  for (var i=0u;i<clipPlanes;i++) {
+   let p=u.clips[first+i];
+   let denom=dot(p.xyz,dir);
+   if denom>0.0 {
+    let t=(p.w-dot(p.xyz,o.world))/denom;
+    if dot(normal,normal)==0.0 || t>best {best=t;normal=p.xyz;}
+   }
+  }
+ }
+ let found=dot(normal,normal)>0.0;
+ if found {o.normal=-normalize(normal);}
+ o.spec=vec2<f32>(0.0);o.optics=vec4<f32>(0.0);o.flags=vec4<f32>(0.0);o.absorption=vec4<f32>(0.0);
+ let c=finish(o,decode(cap.rgb));
+ if !found || cap.a==0.0 || clipped(o) {discard;}
+ return vec4<f32>(c,1.0);
+}
 // Blended points: alpha (cut) times, for soft points, (1-r²)², r the
 // distance from the center over the radius. Alpha points fog as surfaces
 // do; additive ones fade out with fog instead, adding less.

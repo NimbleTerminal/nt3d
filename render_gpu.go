@@ -63,7 +63,7 @@ var pickShader string
 // clamps points in world units. The GPU pick's entry points (pick.wgsl)
 // follow it, in the same module, as they call its vertex code.
 func sceneShaderSource() string {
-	return fmt.Sprintf("const maxLights: u32 = %du;\nconst maxPointPixels: f32 = %d.0;\nconst maxReflectionProbes: u32 = %du;\nconst clipPlanes: u32 = %du;\nconst clipSlots: u32 = %du;\n", MaxLights, MaxPointPixels, MaxReflectionProbes, MaxClipPlanes, MaxClipSets*MaxClipPlanes) + nt3dsh.WGSL() + defaultHookPreamble + sceneShader + pickShader
+	return fmt.Sprintf("const maxLights: u32 = %du;\nconst maxPointPixels: f32 = %d.0;\nconst maxReflectionProbes: u32 = %du;\nconst clipPlanes: u32 = %du;\nconst clipSlots: u32 = %du;\nconst clipSetCount: u32 = %du;\n", MaxLights, MaxPointPixels, MaxReflectionProbes, MaxClipPlanes, MaxClipSets*MaxClipPlanes, MaxClipSets) + nt3dsh.WGSL() + defaultHookPreamble + sceneShader + pickShader
 }
 
 // uniformSize is the scene uniform's bytes: matrix, viewport, sky ambient
@@ -75,9 +75,9 @@ func sceneShaderSource() string {
 // and the GPU pick's pixels (pickParamsOffset).
 const uniformSize = 160 + 16 + MaxLights*48 + 80 + 192 + 6*64 + 64 + MaxReflectionProbes*48 + clipTableBytes + pickParamsBytes
 
-// clipTableBytes is the scene uniform's clip planes: MaxClipSets sets of
-// MaxClipPlanes, a vec4 each.
-const clipTableBytes = MaxClipSets * MaxClipPlanes * 16
+// clipTableBytes is the scene uniform's clip planes, MaxClipSets sets of
+// MaxClipPlanes, a vec4 each, and a vec4 for each set's cap.
+const clipTableBytes = MaxClipSets*MaxClipPlanes*16 + MaxClipSets*16
 
 type gpuBatch struct {
 	buffer *wgpu.Buffer
@@ -94,7 +94,7 @@ type scenePipelineSet struct {
 	blendPipelines          [2]*wgpu.RenderPipeline
 	pointBlends             [2][4]*wgpu.RenderPipeline // by blend, then shape; [0][resolvedSplats] draws the shared slot's resolved splats
 	dropPipeline            *wgpu.RenderPipeline
-	outlinePipelines        [9]*wgpu.RenderPipeline
+	outlinePipelines        [11]*wgpu.RenderPipeline
 	texturePipeline         *wgpu.RenderPipeline
 	textureDoublePipeline   *wgpu.RenderPipeline
 	cutoutPipeline          *wgpu.RenderPipeline
@@ -696,7 +696,7 @@ type gpuRenderer struct {
 	plan                   blendPlan // The frame's blended work, as the sort and the draws see it.
 	lod                    lodPlan   // The splats of plan's slots the sort keys: its points are their total.
 	dropPipeline           *wgpu.RenderPipeline
-	outlinePipelines       [9]*wgpu.RenderPipeline
+	outlinePipelines       [11]*wgpu.RenderPipeline
 	creaseFrame            uint64 // Counts frames, to tell which crease edges are in use.
 	shadowLayout           *wgpu.BindGroupLayout
 	noShadow, shadowTarget shadowTarget
@@ -1142,7 +1142,7 @@ func (g *gpuRenderer) encodeWithDrawn(dev *wgpu.Device, encoder *wgpu.CommandEnc
 	}
 	g.clipSets = clipSets{}
 	for _, i := range g.activeDraws {
-		g.clipSets.index(f.Draws[i].Clip)
+		g.clipSets.index(f.Draws[i].Clip, f.Draws[i].ClipCap)
 	}
 	// Volumes are drawn by a shader of their own, from a texture apiece.
 	if err = g.prepareVolumes(dev, f); err != nil {
@@ -1288,6 +1288,11 @@ func (g *gpuRenderer) encodeWithDrawn(dev *wgpu.Device, encoder *wgpu.CommandEnc
 			}
 			ub = appendFloats(ub, plane[:]...)
 		}
+	}
+	// And each set's cap: its color as encoded, and its opacity, 0 for none.
+	for set := range MaxClipSets {
+		c := g.clipSets.caps[set].Color
+		ub = appendFloats(ub, float32(c.R)/255, float32(c.G)/255, float32(c.B)/255, float32(c.A)/255)
 	}
 	var zeroPick [pickParamsBytes]byte
 	ub = append(ub, zeroPick[:]...)
@@ -1490,6 +1495,7 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 					if !fd.transparent() && !fd.holdout() {
 						g.drawOutline(pass, f, d)
 					}
+					g.drawCap(pass, f, d)
 				}
 				for _, d := range g.draws {
 					fd := &f.Draws[d.index]

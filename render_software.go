@@ -406,6 +406,11 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			}
 			mesh.clip = f.Draws[gi].Clip
 			mesh.drawMesh(&local.Matrix, &world, &normals, &g, verts, g.Material, faceSide)
+			if f.Draws[gi].capped() {
+				// The backs of its faces, where a cut shows them, as its cap.
+				mesh.cap = f.Draws[gi].ClipCap.Color
+				mesh.drawMesh(&local.Matrix, &world, &normals, &g, verts, nil, capFaces)
+			}
 		}
 		mesh.clip = clip
 		for _, b := range g.Boxes {

@@ -2085,7 +2085,7 @@ func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame,
 		if d.isExtended() {
 			st.extension = uint32(d.indexCount())
 		}
-		if set, ok := g.clipSets.index(d.Clip); ok {
+		if set, ok := g.clipSets.index(d.Clip, d.ClipCap); ok {
 			st.clipSet = uint32(set)
 		}
 		st.onTop = d.OnTop

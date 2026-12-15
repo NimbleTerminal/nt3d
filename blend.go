@@ -17,6 +17,7 @@ const (
 	backFaces
 	frontFaces
 	bothFaces // Both sides, opaque, negating normals and tangent handedness on back faces.
+	capFaces  // Back faces, opaque, drawn as the cap of a cut: see ClipCap.
 )
 
 // blendOrder lists the drawn geometries with transparent triangles,

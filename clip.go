@@ -5,6 +5,7 @@ package nt3d
 import (
 	"errors"
 	"fmt"
+	"image/color"
 	"slices"
 
 	nt3dmath "nimbleterminal.dev/nt3d/math"
@@ -142,6 +143,83 @@ func (s *Scene) SetNodeClip(id NodeID, planes []ClipPlane) error {
 	return nil
 }
 
+// ClipCap closes the cuts a node's clip planes make through its meshes:
+// where a cut shows a mesh's inside, the inside is drawn as a flat surface
+// of Color, lit as one facing out of the cut, so that a closed mesh looks
+// solid where it is cut and not hollow. A zero alpha is no cap.
+//
+// The renderers draw it themselves, every frame, with nothing made or
+// uploaded when a plane moves: wherever the back of a surface shows
+// through a cut, the cap is drawn there. For a closed mesh whose faces
+// point outward that is exactly the cut's cross-section, cavities left
+// open. The cap is drawn at the depth of the surface behind it, not of the
+// plane, so something that lies inside the mesh, between the plane and its
+// far wall, is hidden by the cap; SectionCap makes a cap that is a surface
+// in its own right, on the plane. Double-sided, transparent and
+// hook-shaded meshes are not capped, and a cap is not picked.
+type ClipCap struct {
+	Color color.RGBA
+}
+
+// SetNodeClipCap caps the cuts of the clip planes set on id by
+// SetNodeClip, for id and every node under it that those planes cut. The
+// zero ClipCap takes the cap away.
+func (s *Scene) SetNodeClipCap(id NodeID, cap ClipCap) error {
+	n, ok := s.nodes[id]
+	if !ok {
+		return fmt.Errorf("nt3d: invalid node %d", id)
+	}
+	if n.clipCap != cap {
+		n.clipCap = cap
+		s.changed(false, false)
+	}
+	return nil
+}
+
+// NodeClipCap returns the cap SetNodeClipCap set on id itself.
+func (s *Scene) NodeClipCap(id NodeID) (ClipCap, error) {
+	n, ok := s.nodes[id]
+	if !ok {
+		return ClipCap{}, fmt.Errorf("nt3d: invalid node %d", id)
+	}
+	return n.clipCap, nil
+}
+
+// capNormal is the way a cap faces where the back of a cut surface shows
+// at a point of the frame's space: out through the plane the eye's ray
+// came in by, the last of the planes it crossed before the point. It
+// reports false when the ray crossed none, and the back is seen some other
+// way.
+func capNormal(f *Frame, planes []ClipPlane, world nt3dmath.Vec3) (nt3dmath.Vec3, bool) {
+	dir := f.Forward
+	if f.Perspective {
+		dir = world.Sub(f.Eye).Normalize()
+	}
+	best, found := float32(0), -1
+	for i := range planes {
+		denom := planes[i].Normal.Dot(dir)
+		if !(denom > 0) {
+			continue
+		}
+		// Where along the ray the plane is, from the point: behind it.
+		if t := (planes[i].Offset - planes[i].Normal.Dot(world)) / denom; found < 0 || t > best {
+			best, found = t, i
+		}
+	}
+	if found < 0 {
+		return nt3dmath.Vec3{}, false
+	}
+	return planes[found].Normal.Normalize().Scale(-1), true
+}
+
+// capped reports whether a draw's cuts are capped: it has planes and a cap,
+// and a mesh of the kind that is capped.
+func (d *Draw) capped() bool {
+	g := &d.Geometry
+	return d.ClipCap.Color.A != 0 && len(d.Clip) > 0 && d.indexCount() > 0 && !d.transparent() && !d.transmitting() && !d.holdout() &&
+		!g.Material.doubleSided() && !hasShaderHook(*g)
+}
+
 // SetNodeOnTop draws a node's lines, arrows and points over everything
 // else in the picture, whatever is in front of them, surfaces and volumes
 // alike: a mark that must stay in sight, such as a crosshair or the
@@ -184,16 +262,16 @@ func (s *Scene) NodeClip(id NodeID) ([]ClipPlane, error) {
 // clipOf is the planes that cut id, in the frame's space: its own, or its
 // nearest ancestor's that has any. The slice is not written to again: a
 // frame keeps it.
-func (s *Scene) clipOf(id NodeID, frameOrigin [3]float64) []ClipPlane {
+func (s *Scene) clipOf(id NodeID, frameOrigin [3]float64) ([]ClipPlane, ClipCap) {
 	for {
 		n := s.nodes[id]
 		if n == nil {
-			return nil
+			return nil, ClipCap{}
 		}
 		if len(n.clip) > 0 {
 			world := s.worldRelative(id, frameOrigin)
 			if n.clipWorld != nil && n.clipAt == world {
-				return n.clipWorld
+				return n.clipWorld, n.clipCap
 			}
 			planes := make([]ClipPlane, 0, len(n.clip))
 			for _, p := range n.clip {
@@ -202,10 +280,10 @@ func (s *Scene) clipOf(id NodeID, frameOrigin [3]float64) []ClipPlane {
 				}
 			}
 			n.clipWorld, n.clipAt = planes, world
-			return planes
+			return planes, n.clipCap
 		}
 		if id == Root {
-			return nil
+			return nil, ClipCap{}
 		}
 		id = n.Parent
 	}
@@ -215,25 +293,26 @@ func (s *Scene) clipOf(id NodeID, frameOrigin [3]float64) []ClipPlane {
 // by its first plane's address or, for sets held apart, their values.
 type clipSets struct {
 	sets  [MaxClipSets][]ClipPlane
+	caps  [MaxClipSets]ClipCap
 	count int
 }
 
 // index is a set's place among the frame's sets, from 1, or 0 for no
 // planes: the same planes are the same set. It reports false when the
 // frame has more sets than MaxClipSets.
-func (c *clipSets) index(planes []ClipPlane) (int, bool) {
+func (c *clipSets) index(planes []ClipPlane, cap ClipCap) (int, bool) {
 	if len(planes) == 0 {
 		return 0, true
 	}
 	for i := range c.count {
-		if s := c.sets[i]; len(s) == len(planes) && (&s[0] == &planes[0] || slices.Equal(s, planes)) {
+		if s := c.sets[i]; c.caps[i] == cap && len(s) == len(planes) && (&s[0] == &planes[0] || slices.Equal(s, planes)) {
 			return i + 1, true
 		}
 	}
 	if c.count == len(c.sets) {
 		return 0, false
 	}
-	c.sets[c.count] = planes
+	c.sets[c.count], c.caps[c.count] = planes, cap
 	c.count++
 	return c.count, true
 }
@@ -250,7 +329,7 @@ func validateFrameClip(f *Frame) error {
 		if err := validateClip(d.Clip); err != nil {
 			return err
 		}
-		if _, ok := sets.index(d.Clip); !ok {
+		if _, ok := sets.index(d.Clip, d.ClipCap); !ok {
 			return fmt.Errorf("%w: more than MaxClipSets (%d) different sets of planes in one frame", ErrClip, MaxClipSets)
 		}
 	}

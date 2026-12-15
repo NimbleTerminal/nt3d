@@ -350,3 +350,68 @@ func TestGPUNodeOnTopMatchesSoftware(t *testing.T) {
 		t.Errorf("%d of %d points on top were picked on the GPU", found, len(dots.Points))
 	}
 }
+
+// The GPU caps the cuts through a clipped node's meshes as the software
+// renderer does: a lit ball, a textured box and two instances of a shared
+// cube, cut by two planes at once, each showing its cap where its inside
+// would show; and a plane that moves uploads nothing for its cap.
+func TestGPUClipCapMatchesSoftware(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	session, err := NewGPUSession(dev)
+	check(t, err)
+	defer session.Close()
+	s, group, _ := clippedScene(t)
+	checker := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	for i := range 16 {
+		checker.SetRGBA(i%4, i/4, color.RGBA{uint8(60 * (i % 4)), 200, uint8(255 - 60*(i/4)), 255})
+	}
+	tex, err := NewTexture(checker)
+	check(t, err)
+	crate, err := BuildCuboid(Cuboid{Size: nt3dmath.Vec3{X: .9, Y: .9, Z: .9}, Color: color.RGBA{255, 255, 255, 255}})
+	check(t, err)
+	crate.Material = &Material{Texture: tex}
+	crate.UV = make([]UV, len(crate.Vertices))
+	for i := range crate.UV {
+		crate.UV[i] = UV{float32(i % 2), float32(i / 2 % 2)}
+	}
+	id, err := s.SetGeometry("crate", crate)
+	check(t, err)
+	check(t, s.Reparent(id, group))
+	check(t, s.SetTransform(id, nt3dmath.Translation(nt3dmath.Vec3{X: .2, Y: 1.1, Z: .1}).Mul(nt3dmath.RotationZ(.5))))
+	camera := Camera{Projection: Perspective, Elevation: 40, Azimuth: 30}.Fit(s.Bounds(), .8)
+	planes := func(offset float32) []ClipPlane {
+		return []ClipPlane{{Normal: nt3dmath.Vec3{X: -1, Y: -.5, Z: -.6}, Offset: offset}, {Normal: nt3dmath.Vec3{Z: -1}, Offset: -.35}}
+	}
+	check(t, s.SetNodeClip(group, planes(-.1)))
+	frame := func() Frame {
+		f, err := s.Frame(camera, 200, 160)
+		check(t, err)
+		return f
+	}
+	open, err := session.RenderToImage(frame())
+	check(t, err)
+	check(t, s.SetNodeClipCap(group, ClipCap{Color: color.RGBA{255, 235, 200, 255}}))
+	f := frame()
+	got, err := session.RenderToImage(f)
+	check(t, err)
+	want, err := NewSoftwareRenderer().Render(f)
+	check(t, err)
+	mean, far := volumeDiff(want, got)
+	t.Logf("mean %.3f, %.2f%% far", mean, far*100)
+	if mean > .6 || far > .012 {
+		t.Errorf("the capped scene differs from software by a mean of %.3f, %.2f%% far", mean, far*100)
+	}
+	if changed, _ := volumeDiff(open, got); changed < 1 {
+		t.Errorf("the caps changed the picture by only %.3f", changed)
+	}
+	session.ResetUploadStats()
+	for i := range 6 {
+		check(t, s.SetNodeClip(group, planes(-.5+float32(i)*.15)))
+		if _, err := session.RenderToImage(frame()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stats := session.UploadStats(); stats.EncodeGeometries != 0 || stats.EncodeTextures != 0 {
+		t.Errorf("moving a capped plane uploaded %d geometries and %d textures", stats.EncodeGeometries, stats.EncodeTextures)
+	}
+}

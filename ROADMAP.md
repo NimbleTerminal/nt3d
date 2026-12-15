@@ -33,7 +33,7 @@ move to Done with their commit; git history has the details.
   meshes inside one, sample by sample instead of whole; 16-bit labels, and
   labels in bricks; a gradient texture where on-demand gradients are too
   slow; clip planes for Gaussian splats and for the shadows of geometry with
-  shader hooks, and caps drawn by the GPU instead of made on the CPU; jittered ray starts
+  shader hooks, and caps drawn at the plane's own depth; jittered ray starts
   against the banding a coarse slice spacing shows; filtered `r16unorm`
   where a device offers it, in place of eight reads a sample; releasing
   the CPU samples after upload (`SetReleaseCPU`); controls for the demo

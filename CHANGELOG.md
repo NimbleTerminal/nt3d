@@ -8,6 +8,8 @@ Nothing that compiled against v0.15.0 stops compiling. The guide has a new page 
 
 - `Scene.SetNodeClip` (`NodeClip`, `ClipPlane`, `Draw.Clip`, `MaxClipPlanes`, `MaxClipSets`, `ErrClip`) cuts a node and everything under it by up to six planes in the node's local coordinates. Triangles are cut across pixel by pixel, in the software renderer and in the GPU's fragment shaders alike, so the surface along a cut is exactly the whole surface's and nothing is rebuilt or uploaded when a plane moves; `Scene.Pick` and GPU picks go through what is cut. A volume under the node is cut by the same planes, so a volume and its surfaces are cut together. Boxes are cut as triangles are, lines and arrows where a plane crosses them, points whole by their centers, and outlines with their surfaces; what is cut away casts no shadow. Gaussian splats are not cut, and a geometry with a shader hook casts its whole shadow. `VolumeClip` is now another name for `ClipPlane`, and `ClipPlane.Transformed` takes a plane through a transform.
 
+- `Scene.SetNodeClipCap` (`ClipCap`, `NodeClipCap`, `Draw.ClipCap`) closes the cuts through a clipped node's meshes in a color: the renderers draw the cap themselves wherever a cut shows the back of a surface, lit as a flat surface facing out of the cut, in software and on the GPU, with nothing made or uploaded when a plane moves.
+
 - `SectionContour` and `SectionCap` give the lines in which a plane cuts a mesh's triangles and a flat cap over the loops they close, holes left open, for showing a cut through a closed surface as solid.
 
 ### On top

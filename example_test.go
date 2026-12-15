@@ -1053,7 +1053,12 @@ func ExampleScene_SetNodeClip() {
 	if err := scene.SetNodeClip(group, []nt3d.ClipPlane{plane}); err != nil {
 		panic(err)
 	}
-	// The cap goes on a node the plane does not cut: it lies on the plane.
+	// Close the cut: the renderers draw the cap, whatever the plane does.
+	if err := scene.SetNodeClipCap(group, nt3d.ClipCap{Color: color.RGBA{255, 240, 220, 255}}); err != nil {
+		panic(err)
+	}
+	// Or make the cap as a surface of its own, for a node the plane does
+	// not cut: it lies on the plane.
 	top, err := nt3d.SectionCap(ball, plane, color.RGBA{255, 240, 220, 255})
 	if err != nil {
 		panic(err)

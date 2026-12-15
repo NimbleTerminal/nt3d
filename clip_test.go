@@ -360,3 +360,60 @@ func TestNodeClipCutsShadows(t *testing.T) {
 		t.Errorf("with the roof's left half cut away, the floor is %d under it and %d under the rest; want lit, and shadowed", left, right)
 	}
 }
+
+// A cap closes a cut through a closed mesh: where the cut shows the mesh's
+// inside, the inside is drawn in the cap's color, lit as a flat surface
+// facing out of the cut, where without a cap the cut shows through to what
+// is behind. The cap covers the cut's cross-section and nothing beside it,
+// moves with the plane, and is not picked.
+func TestClipCapClosesACut(t *testing.T) {
+	s := NewScene()
+	s.SetLook(Look{Lighting: even, Background: color.RGBA{A: 255}})
+	_, err := s.SetGeometry("floor", quad(6, -3, color.RGBA{0, 0, 255, 255}, nil, false))
+	check(t, err)
+	shell, err := BuildSphere(Sphere{Radius: 2, Color: color.RGBA{255, 0, 0, 255}, Segments: 64, Rings: 32})
+	check(t, err)
+	id, err := s.SetGeometry("ball", shell)
+	check(t, err)
+	// From straight above, 16 pixels to a unit: the ball's silhouette is 32
+	// pixels in radius about (64, 64).
+	camera := lookAlong(nt3dmath.Vec3{Z: 20}, nt3dmath.Vec3{Z: -1}, nt3dmath.Vec3{Y: 1}, 4, 100)
+	// Keep what is below z = 1.2: the cut is a disc of radius 1.6, 25.6 pixels.
+	check(t, s.SetNodeClip(id, []ClipPlane{{Normal: nt3dmath.Vec3{Z: -1}, Offset: -1.2}}))
+	open := clipPicture(t, s, camera)
+	if got := at(open, 64, 64); got.B < 200 || got.R > 50 {
+		t.Fatalf("through the cut of an uncapped ball the middle is %v; want the floor behind", got)
+	}
+	green := color.RGBA{0, 255, 0, 255}
+	check(t, s.SetNodeClipCap(id, ClipCap{Color: green}))
+	capped := clipPicture(t, s, camera)
+	for _, p := range [][2]int{{64, 64}, {80, 64}, {64, 44}, {50, 76}} {
+		if got := at(capped, p[0], p[1]); got.G < 200 || got.R > 50 || got.B > 50 {
+			t.Errorf("inside the cut, pixel %v is %v; want the cap's green", p, got)
+		}
+	}
+	// Beyond the cut's edge is the ball's own surface, and beyond the ball the floor.
+	if got := at(capped, 64+29, 64); got.R < 100 || got.G > 100 {
+		t.Errorf("between the cut and the silhouette the pixel is %v; want the ball's red", got)
+	}
+	if got := at(capped, 64+40, 64); got.B < 200 {
+		t.Errorf("beside the ball the pixel is %v; want the floor", got)
+	}
+	// Moved down, the cut widens to the ball's whole silhouette.
+	check(t, s.SetNodeClip(id, []ClipPlane{{Normal: nt3dmath.Vec3{Z: -1}, Offset: 0}}))
+	if got := at(clipPicture(t, s, camera), 64+29, 64); got.G < 200 {
+		t.Errorf("with the plane through the middle, the pixel is %v; want the cap", got)
+	}
+	f, err := s.StillFrame(camera, 128, 128)
+	check(t, err)
+	if hit := s.Pick(camera, f, 64.5, 64.5, 0); hit == nil || hit.Name != "floor" {
+		t.Errorf("a pick through the cap found %+v; want the floor", hit)
+	}
+	if got, err := s.NodeClipCap(id); err != nil || got.Color != green {
+		t.Errorf("NodeClipCap = %v, %v", got, err)
+	}
+	check(t, s.SetNodeClipCap(id, ClipCap{}))
+	if got := at(clipPicture(t, s, camera), 64, 64); got.B < 200 {
+		t.Errorf("with the cap taken away the middle is %v", got)
+	}
+}

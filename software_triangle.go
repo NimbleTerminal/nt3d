@@ -24,6 +24,8 @@ type softwareMeshPass struct {
 	opaqueDepth  []float32
 	// clip is the planes that cut the draw being drawn, in the frame's space.
 	clip []ClipPlane
+	// cap is the color of the cap a capFaces pass draws.
+	cap color.RGBA
 }
 
 func (pass *softwareMeshPass) fogRGB(rgb *[3]float32, d float32) {
@@ -51,7 +53,7 @@ func (pass *softwareMeshPass) drawMesh(m, world, normals *nt3dmath.Mat4, g *Geom
 // transparent geometry's back or front faces.
 func (pass *softwareMeshPass) drawTriangle(m, world, normals *nt3dmath.Mat4, vertices []Vertex, index [3]uint32, uv, normalUV, lightMapUV []UV, tangents []Tangent, material *Material, side int, outline OutlineStyle, isMapped bool) {
 	hull := side < 0
-	back := side == backFaces || hull
+	back := side == backFaces || hull || side == capFaces
 	blended := side == backFaces || side == frontFaces || side == outlineTransparent
 	var corners [3]clipCorner
 	for k, i := range index {
@@ -137,6 +139,12 @@ func (pass *softwareMeshPass) drawTriangle(m, world, normals *nt3dmath.Mat4, ver
 		if hull {
 			c = outline.Color
 		}
+		if side == capFaces {
+			// A cap's own color, and a normal to be lit by: each pixel
+			// finds its own (capNormal).
+			c = pass.cap
+			corners[k].normal = nt3dmath.Vec3{Z: 1}
+		}
 		// The surface's own color, in the working space; it is lit
 		// per pixel.
 		if pass.frame.Linear {
@@ -173,6 +181,7 @@ type softwareTriangle struct {
 	hull, holdout, blended, textured, cutout, fullSize, directTexture    bool
 	perspective, mappedColor, located, needsNormal, normalMapped, framed bool
 	lit, toon, pbr, reflective, specular, emissive, hasHook              bool
+	cap                                                                  bool // The cap of a cut: see ClipCap.
 
 	tangent, bitangent nt3dmath.Vec3
 	emissiveMul        [3]float32
@@ -191,7 +200,7 @@ func (pass *softwareMeshPass) raster(a, b, c *clipCorner, material *Material, si
 			a, b, c = &ca, &cb, &cc
 		}
 	} else {
-		back := side == backFaces || side < 0
+		back := side == backFaces || side < 0 || side == capFaces
 		if back && screen.area <= .000001 || !back && screen.area >= -.000001 {
 			return
 		}
@@ -222,6 +231,14 @@ func (pass *softwareMeshPass) raster(a, b, c *clipCorner, material *Material, si
 			}
 			if !tri.surface(w, &s) {
 				continue
+			}
+			if tri.cap {
+				// Facing out through the plane the eye's ray came in by.
+				n, ok := capNormal(pass.frame, pass.clip, s.world)
+				if !ok {
+					continue
+				}
+				s.normal, s.geometric, s.hasNormal = n, n, true
 			}
 			if !pass.prepass {
 				if tri.lit && s.hasNormal {
@@ -294,6 +311,9 @@ func (tri *softwareTriangle) prepare(side int, mapped bool) {
 	lightNeedsPosition := tri.pbr || tri.specular || tri.reflective || m != nil && m.Transmission.Amount > 0 ||
 		tri.pass.rig.points || tri.pass.rig.shadow != nil || tri.toon && m.Toon.Rim > 0
 	tri.located = f.Fog.on() || tri.hasHook || tri.lit && lightNeedsPosition
+	if tri.cap = side == capFaces; tri.cap {
+		tri.located = true
+	}
 	tri.mappedColor = mapped && !tri.textured
 	tri.perspective = tri.blended || tri.textured || tri.lit || f.Fog.on() || mapped || tri.hasHook
 }

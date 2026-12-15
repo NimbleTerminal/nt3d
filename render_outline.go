@@ -15,6 +15,9 @@ const (
 	creaseCutoutPipeline   = 6
 	creaseBlendPipeline    = 7
 	creaseBlendMapPipeline = 8
+	// The caps of cut meshes (ClipCap): their back faces, plain and mapped.
+	capPipeline    = 9
+	capMapPipeline = 10
 )
 
 func creasePipelineKindDraw(d *Draw) int {
@@ -49,6 +52,15 @@ func (g *gpuRenderer) prepareOutlines(dev *wgpu.Device, f Frame, activeDraws []i
 	for _, i := range activeDraws {
 		d := &f.Draws[i]
 		geom := &d.Geometry
+		if d.capped() {
+			kind := capPipeline
+			if mapped(*geom) {
+				kind = capMapPipeline
+			}
+			if err := g.prepareOutline(dev, geom, kind); err != nil {
+				return err
+			}
+		}
 		if geom.Outline.Width == 0 || d.indexCount() == 0 {
 			continue
 		}
@@ -71,7 +83,7 @@ func (g *gpuRenderer) prepareOutline(dev *wgpu.Device, geom *Geometry, kind int)
 	if g.outlinePipelines[kind] != nil {
 		return nil
 	}
-	needsTexLayout := kind == 2 || kind == 3 || kind == 4 || kind == creaseCutoutPipeline || kind == creaseBlendMapPipeline
+	needsTexLayout := kind == 2 || kind == 3 || kind == 4 || kind == creaseCutoutPipeline || kind == creaseBlendMapPipeline || kind == capMapPipeline
 	if needsTexLayout && g.textureLayout == nil {
 		if err := g.ensureTexturePipelines(dev); err != nil {
 			return err
@@ -103,6 +115,10 @@ func (g *gpuRenderer) prepareOutline(dev *wgpu.Device, geom *Geometry, kind int)
 		vertex, cull, blendSide = "vs_crease", gputypes.CullModeNone, 2
 	case creaseBlendMapPipeline:
 		layout, vertex, fragment, cull, blendSide = g.textureLayout, "vs_crease", "fs_outline_blend", gputypes.CullModeNone, 2
+	case capPipeline:
+		vertex, fragment = "vs_mesh_back", "fs_cap"
+	case capMapPipeline:
+		layout, vertex, fragment = g.textureLayout, "vs_texture_back", "fs_cap"
 	}
 	isBlended := kind == 1 || kind == 4 || kind == creaseBlendPipeline || kind == creaseBlendMapPipeline
 	ms := g.multisample()
@@ -113,6 +129,9 @@ func (g *gpuRenderer) prepareOutline(dev *wgpu.Device, geom *Geometry, kind int)
 		label := "outline hull"
 		if kind >= creasePipeline {
 			label = "crease lines"
+		}
+		if kind >= capPipeline {
+			label = "clip cap"
 		}
 		g.outlinePipelines[kind], err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 			Label: label, Layout: layout, Vertex: wgpu.VertexState{Module: g.shader, EntryPoint: vertex},
@@ -425,6 +444,29 @@ func outlinePipelineKindDraw(d *Draw) int {
 		return 1
 	}
 	return 0
+}
+
+// drawCap draws the cap of a mesh that clip planes cut: its back faces
+// again, with the surface's own buffers.
+func (g *gpuRenderer) drawCap(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) {
+	fd := &f.Draws[d.index]
+	if !fd.capped() {
+		return
+	}
+	if mapped(fd.Geometry) {
+		if d.geom.batches[slotTextured].count == 0 || g.outlinePipelines[capMapPipeline] == nil {
+			return
+		}
+		g.setScenePipeline(pass, g.outlinePipelines[capMapPipeline])
+		g.drawTextured(pass, f, d)
+		return
+	}
+	if d.geom.batches[slotMesh].count == 0 || g.outlinePipelines[capPipeline] == nil {
+		return
+	}
+	g.setScenePipeline(pass, g.outlinePipelines[capPipeline])
+	pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
+	pass.Draw(gputypes.DrawArgs{VertexCount: d.geom.batches[slotMesh].count, InstanceCount: d.count})
 }
 
 func (g *gpuRenderer) drawOutline(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) {
