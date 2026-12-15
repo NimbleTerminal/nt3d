@@ -61,7 +61,10 @@ A geometry with a `Volume` holds nothing else. Put the mesh that goes with it on
 | `OpacityLength` | The length of ray, in local units, over which a sample of opacity *a* absorbs *a* | The smallest spacing: opacity per voxel |
 | `Step` | The distance between a ray's samples, in local units | Half the smallest spacing |
 | `Clip` | Up to `MaxVolumeClips` planes, in local coordinates; only where `Normal·p ≥ Offset` is the volume drawn | No planes |
+| `Opacity` | Opacity across the range, apart from color: stops of a value and an opacity. `Transfer` then gives the color alone | `Transfer`'s own alpha |
+| `Lighting` | Shading by the field's gradient; see [Lighting](#lighting) | Unlit |
 | `Sections` | Up to `MaxVolumeSections` planes the field itself is drawn on; see [Sections](#sections) | No sections |
+| `SectionTransfer` | The transfer function of sections whose `Transfer` is set, apart from the volume's | `Transfer` |
 | `Box` | An outline of the field's box | No outline |
 | `SectionOpacity` | Short for one more section: on the first clip plane, in gray across `Range`, of this opacity | No section |
 
@@ -70,6 +73,43 @@ A geometry with a `Volume` holds nothing else. Put the mesh that goes with it on
 **Compositing** accumulates front to back: each sample, mapped through `Range` and `Transfer`, adds its color in proportion to its opacity and hides that share of everything behind it. A ray stops early once less than 1/512 of what is behind could still show.
 
 The style is display state alone. Changing it, moving the camera and moving the node copy and upload no samples; set the node's geometry again with the same `Volume` and the new style.
+
+### Transfer functions
+
+`Transfer` and `Opacity` are plain slices of stops: keep one and give it to as many styles as should share it, edit a copy and set it, or animate its stops. A style reaches the renderers as a table of 256 colors and opacities in the draw's uniform, so editing a transfer function writes a few kilobytes and uploads no samples, on every renderer.
+
+`VolumeStyle.Evaluate(volume, sample)` gives the color and opacity a sample gets, mapped as the renderers map it, for a legend, a preview strip or a readout beside a pick:
+
+```go
+for i := range legend {
+	sample := lo + (hi-lo)*float32(i)/float32(len(legend)-1)
+	legend[i] = style.Evaluate(volume, sample) // color.NRGBA, not premultiplied
+}
+```
+
+nt3d has no presets: a named window or a color scale for some kind of data is the application's to keep.
+
+### Lighting
+
+`VolumeStyle.Lighting` shades a composited volume by the field's gradient, as if each place were a small piece of the surface the field is level along there. Where the samples change the volume takes light and shows its shape; where they are level there is no surface to light, and it is drawn as it is unlit.
+
+```go
+style.Lighting = nt3d.VolumeLighting{
+	Ambient: .3, Diffuse: .7, // The share shown whatever the light, and where it faces it.
+	Specular: .2,             // A white highlight, as sharp as Shininess (32 unless named).
+}
+```
+
+| `VolumeLighting` | Meaning | Zero means |
+| --- | --- | --- |
+| `Ambient`, `Diffuse`, `Specular`, `Shininess` | The strengths of each, and the highlight's sharpness | None, none, none, 32 |
+| `Direction` | Toward the light, in the scene's space: the light stays put as the volume turns | The light is at the camera, and turns with it |
+| `Edge` | How steep the field must be to be lit in full: the share of `Range` it changes by in a local unit. Shallower places are lit in proportion | A quarter of the range across the smallest spacing |
+| `GradientOpacity` | Thins the volume where the field is level, up to 1: at 1 a sample is as opaque as its gradient is steep, so boundaries show and what lies evenly between them does not | Opacity as the transfer function has it |
+
+Lighting is on when `Diffuse`, `Specular` or `GradientOpacity` is not zero, and the zero value costs nothing. The gradient is taken by central differences a sample to either side, one-sided at the field's edge, and carried into local units, so spacing and tilted axes are allowed for: a boundary is as steep and faces the same way however the grid samples it. A node's transform, uneven scale included, turns it with the volume. A surface is lit from either side. `VolumeMIP` and sections are not lit.
+
+Each sample that is not transparent reads six more for its gradient, on demand: lighting costs time and no memory. Transparent samples, which are most of them under a typical transfer function, read none. A gradient texture made ahead of time would cost one read a sample and four times an 8-bit volume's memory; nt3d does not keep one. For a volume that is slow to light, draw it unlit while it moves and lit when it settles: the style is a few numbers.
 
 ### Rays
 

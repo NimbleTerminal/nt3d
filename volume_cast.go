@@ -61,7 +61,18 @@ type volumeCaster struct {
 	// what a whole step absorbs is too near 0 or 1 to scale again.
 	lut         [volumeLUTSize][4]float32
 	opacity     [volumeLUTSize]float32
-	stepLengths float32 // A whole step, in opacity lengths.
+	sectionLUT  [volumeLUTSize][4]float32 // The transfer function sections take their color from.
+	stepLengths float32                   // A whole step, in opacity lengths.
+	// Lighting: lit says it is on. A gradient in grid coordinates is taken
+	// to local ones by gradLocal, where its steepness is measured, and on to
+	// the frame's space by gradWorld, where it meets the light.
+	lit                  bool
+	gradLocal, gradWorld [3]nt3dmath.Vec3
+	light                nt3dmath.Vec3 // Toward the light, a unit vector; zero when it is at the camera.
+	ambient, diffuse     float32
+	specular, shininess  float32
+	edgeScale            float32 // One over the gradient, of mapped values to a local unit, that is lit in full.
+	gradientOpacity      float32
 	// bricked says the samples are read through the volume's bricks: those
 	// of a VolumeSource, or, when absent is set, a volume drawn as a GPU
 	// renderer that holds only some of its bricks draws it, for comparison.
@@ -159,6 +170,30 @@ func newVolumeCasterAt(f *Frame, d *Draw, width, height, pixels int) (c volumeCa
 	c.frameScale = [2]float32{c.frame[0] / c.width, c.frame[1] / c.height}
 	c.outline(f, d, style, toward)
 	c.lut = style.lut(f.Linear)
+	c.sectionLUT = c.lut
+	if style.SectionTransfer != nil {
+		c.sectionLUT = transferTable(style.SectionTransfer, f.Linear)
+	}
+	if l := &style.Lighting; l.on() && c.mode == VolumeComposite {
+		c.lit = true
+		// The transposes of the grid's and the node's inverse matrices: a
+		// gradient is taken from one space to another by them.
+		world := c.toLocal
+		for k := range 3 {
+			c.gradLocal[k] = nt3dmath.Vec3{X: c.toGrid[4*k], Y: c.toGrid[4*k+1], Z: c.toGrid[4*k+2]}
+			c.gradWorld[k] = nt3dmath.Vec3{X: world[4*k], Y: world[4*k+1], Z: world[4*k+2]}
+		}
+		c.light = l.Direction.Normalize()
+		c.ambient, c.diffuse, c.specular, c.shininess = l.Ambient, l.Diffuse, l.Specular, l.Shininess
+		if c.shininess == 0 {
+			c.shininess = 32
+		}
+		edge := l.Edge
+		if edge == 0 {
+			edge = .25 / min(v.spacing.X, v.spacing.Y, v.spacing.Z)
+		}
+		c.edgeScale, c.gradientOpacity = abs(c.scale)/edge, l.GradientOpacity
+	}
 	c.stepLengths = c.step / opacityLength
 	for i := range c.lut {
 		c.opacity[i] = c.lut[i][3]
@@ -307,7 +342,7 @@ func (c *volumeCaster) march(m *brickMemo, px, py, depth float32) (out [4]float3
 	}
 	ol, dl, og, dg, t0, t1, length := span.ol, span.dl, span.og, span.dg, span.t0, span.t1, span.length
 	count, stride, weight, rest := c.steps(&span)
-	ray := volumeRay{og: og, dg: dg, start: og.Add(dg.Scale(t0)), along: dg.Scale(1 / length), length: length}
+	ray := volumeRay{og: og, dg: dg, start: og.Add(dg.Scale(t0)), along: dg.Scale(1 / length), length: length, view: span.dir.Scale(-1)}
 	// The sections the ray meets between its ends, nearest first.
 	for i := range c.sectionCount {
 		s := &c.sections[i]
@@ -375,6 +410,7 @@ type sectionHit struct {
 type volumeRay struct {
 	og, dg, start, along nt3dmath.Vec3
 	length               float32
+	view                 nt3dmath.Vec3 // Toward the eye, in the frame's space: a unit vector.
 	hits                 [MaxVolumeSections]sectionHit
 	count                int
 }
@@ -425,9 +461,10 @@ func (c *volumeCaster) sectionColor(m *brickMemo, ray *volumeRay, h *sectionHit)
 		// the sample, tinted in the light the frame works in.
 		at := x * (volumeLUTSize - 1)
 		i := min(int(at), volumeLUTSize-2)
-		rgb := c.transfer(i, at-float32(i))
+		f := at - float32(i)
+		a, b := &c.sectionLUT[i], &c.sectionLUT[i+1]
 		for k := range 3 {
-			rgba[k] = rgb[k] * c.working(s.tint[k])
+			rgba[k] = (a[k] + (b[k]-a[k])*f) * c.working(s.tint[k])
 		}
 	} else {
 		// Gray as it is displayed: a sample half way up the window is half
@@ -512,6 +549,60 @@ walk:
 		a := rgba[3]
 		if w != 1 {
 			a = stepOpacity(c.opacity[i]+(c.opacity[i+1]-c.opacity[i])*f, w*c.stepLengths)
+		}
+		if c.lit && a > 0 {
+			// The field's gradient here, by central differences a sample
+			// to either side, over what the field's edge leaves of them.
+			var g nt3dmath.Vec3
+			for k, axis := range [3]nt3dmath.Vec3{{X: 1}, {Y: 1}, {Z: 1}} {
+				at := [3]float32{p.X, p.Y, p.Z}[k]
+				last := float32(size[k] - 1)
+				lo, hi := min(max(at-1, 0), last), min(max(at+1, 0), last)
+				if !(hi > lo) {
+					continue
+				}
+				below, above := s, s
+				if c.bricked {
+					if x, ok := c.vol.brickSample(m, c.absent, p.X+axis.X*(lo-at), p.Y+axis.Y*(lo-at), p.Z+axis.Z*(lo-at)); ok {
+						below = x
+					}
+					if x, ok := c.vol.brickSample(m, c.absent, p.X+axis.X*(hi-at), p.Y+axis.Y*(hi-at), p.Z+axis.Z*(hi-at)); ok {
+						above = x
+					}
+				} else {
+					below = trilinear(data, size, p.X+axis.X*(lo-at), p.Y+axis.Y*(lo-at), p.Z+axis.Z*(lo-at))
+					above = trilinear(data, size, p.X+axis.X*(hi-at), p.Y+axis.Y*(hi-at), p.Z+axis.Z*(hi-at))
+				}
+				d := (above - below) / (hi - lo)
+				switch k {
+				case 0:
+					g.X = d
+				case 1:
+					g.Y = d
+				default:
+					g.Z = d
+				}
+			}
+			local := nt3dmath.Vec3{X: c.gradLocal[0].Dot(g), Y: c.gradLocal[1].Dot(g), Z: c.gradLocal[2].Dot(g)}
+			steep := min(float32(math.Sqrt(float64(local.Dot(local))))*c.edgeScale, 1)
+			if c.gradientOpacity > 0 {
+				a = stepOpacity((c.opacity[i]+(c.opacity[i+1]-c.opacity[i])*f)*(1-c.gradientOpacity*(1-steep)), w*c.stepLengths)
+			}
+			if steep > 0 {
+				n := nt3dmath.Vec3{X: c.gradWorld[0].Dot(local), Y: c.gradWorld[1].Dot(local), Z: c.gradWorld[2].Dot(local)}.Normalize()
+				l := c.light
+				if l == (nt3dmath.Vec3{}) {
+					l = ray.view
+				}
+				shade := c.ambient + c.diffuse*abs(n.Dot(l))
+				gloss := float32(0)
+				if c.specular > 0 {
+					gloss = c.specular * float32(math.Pow(float64(abs(n.Dot(l.Add(ray.view).Normalize()))), float64(c.shininess)))
+				}
+				for k := range 3 {
+					rgba[k] = rgba[k]*(1+(shade-1)*steep) + gloss*steep
+				}
+			}
 		}
 		a *= through
 		out[0], out[1], out[2] = out[0]+rgba[0]*a, out[1]+rgba[1]*a, out[2]+rgba[2]*a

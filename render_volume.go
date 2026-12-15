@@ -58,7 +58,7 @@ func volumeVariant(v *Volume, bricked bool) int {
 
 // volumeUniformSize is the bytes of the volume shader's VolumeUniforms,
 // which volumeCaster.uniform writes; a layout test compares them.
-const volumeUniformSize = 3*64 + 8*16 + volumeCasterClips*16 + MaxVolumeSections*64 + MaxVolumeOutlineEdges*48 + volumeLUTSize*16 + volumeLUTSize/4*16
+const volumeUniformSize = 3*64 + 11*16 + volumeCasterClips*16 + MaxVolumeSections*64 + MaxVolumeOutlineEdges*48 + 2*volumeLUTSize*16 + volumeLUTSize/4*16
 
 // volumeShaderSections are the parts of the volume shader that only some
 // kinds of texture use.
@@ -115,6 +115,9 @@ func (c *volumeCaster) uniform(dst []byte) []byte {
 	dst = appendFloats(dst, c.lo, c.scale, c.stepLengths, float32(c.sectionCount))
 	dst = appendFloats(dst, float32(c.vol.brick), flag(c.linear), 0, 0)
 	dst = appendFloats(dst, c.frame[0], c.frame[1], float32(c.edgeCount), 0)
+	dst = appendFloats(dst, c.light.X, c.light.Y, c.light.Z, flag(c.lit))
+	dst = appendFloats(dst, c.ambient, c.diffuse, c.specular, c.shininess)
+	dst = appendFloats(dst, c.edgeScale, c.gradientOpacity, 0, 0)
 	for i := range c.clips {
 		dst = appendFloats(dst, c.clips[i][:]...)
 	}
@@ -133,6 +136,9 @@ func (c *volumeCaster) uniform(dst []byte) []byte {
 	}
 	for i := range c.lut {
 		dst = appendFloats(dst, c.lut[i][:]...)
+	}
+	for i := range c.sectionLUT {
+		dst = appendFloats(dst, c.sectionLUT[i][:]...)
 	}
 	return appendFloats(dst, c.opacity[:]...)
 }

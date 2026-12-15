@@ -470,6 +470,57 @@ type VolumeStop struct {
 	Color color.RGBA
 }
 
+// VolumeOpacityStop is one point of an opacity function: at Value, 0..1
+// across the style's Range, the field is this opaque.
+type VolumeOpacityStop struct {
+	Value, Opacity float32
+}
+
+// VolumeLighting shades a composited volume by the field's gradient, as if
+// each place were a small piece of the surface the field is level along
+// there: where the samples change, the volume takes light and shows its
+// shape; where they do not, there is no surface to light and it is drawn
+// as it is unlit. The zero value is no lighting, and costs nothing; with
+// it, each sample that is not transparent reads six more to find its
+// gradient. VolumeMIP is not lit.
+//
+// The gradient is taken by central differences a sample to either side,
+// one-sided at the field's edge, in local units, so that spacing and the
+// grid's axes are allowed for: a boundary is as steep, and faces the same
+// way, however the grid samples it.
+type VolumeLighting struct {
+	// Ambient is the share of a sample's color that it shows whatever the
+	// light; Diffuse the share it shows where it faces the light, either
+	// way; Specular the brightness of a white highlight, as sharp as
+	// Shininess, of which zero means 32. Lighting is on when Diffuse,
+	// Specular or GradientOpacity is not zero.
+	Ambient, Diffuse, Specular, Shininess float32
+	// Direction points toward the light, in the scene's space, so that the
+	// light stays put as the volume turns. Zero means the light is at the
+	// camera, and turns with it.
+	Direction nt3dmath.Vec3
+	// Edge is how steep the field must be to be lit in full: the share of
+	// the style's Range it changes by in one local unit. Shallower places
+	// are lit in proportion. Zero means a quarter of the range across the
+	// volume's smallest spacing.
+	Edge float32
+	// GradientOpacity thins the volume where the field is level, up to 1:
+	// at 1 a sample is as opaque as its gradient is steep, by Edge, so that
+	// boundaries show and what lies evenly between them does not.
+	GradientOpacity float32
+}
+
+func (l *VolumeLighting) on() bool { return l.Diffuse > 0 || l.Specular > 0 || l.GradientOpacity > 0 }
+
+func (l *VolumeLighting) validate() error {
+	if !validFloat(l.Ambient, l.Diffuse, l.Specular, l.Shininess, l.Edge, l.GradientOpacity) || !finiteVec(l.Direction) ||
+		l.Ambient < 0 || l.Diffuse < 0 || l.Specular < 0 || l.Shininess < 0 || l.Edge < 0 || l.GradientOpacity < 0 || l.GradientOpacity > 1 ||
+		max(l.Ambient, l.Diffuse, l.Specular) > 16 || l.Shininess > 4096 {
+		return fmt.Errorf("%w: lighting must be finite and not negative, its strengths at most 16 and its gradient opacity at most 1", ErrVolume)
+	}
+	return nil
+}
+
 // VolumeOutline is a line the volume's own pass draws over it: where a
 // section's plane cuts the volume's box, or the box's edges. It is
 // antialiased, as wide on the screen wherever it lies, drawn whichever way
@@ -579,9 +630,20 @@ type VolumeStyle struct {
 	Step float32
 	// Clip cuts the volume by planes, at most MaxVolumeClips of them.
 	Clip []VolumeClip
+	// Opacity, when it is not nil, gives the mapped value its opacity apart
+	// from its color: stops as Transfer's are, mixed linearly, and Transfer
+	// then gives the color alone. One function can so be edited without
+	// the other.
+	Opacity []VolumeOpacityStop
+	// Lighting shades a composited volume by the field's gradient.
+	Lighting VolumeLighting
 	// Sections draws the field on planes through the volume, at most
 	// MaxVolumeSections of them.
 	Sections []VolumeSection
+	// SectionTransfer, when it is not nil, is the transfer function of the
+	// sections whose Transfer is set, in place of Transfer: a color scale
+	// for the planes apart from the volume's around them.
+	SectionTransfer []VolumeStop
 	// Box draws the edges of the volume's box.
 	Box VolumeOutline
 	// SectionOpacity is short for one more section: on the first clip
@@ -602,10 +664,23 @@ func (s *VolumeStyle) validate() error {
 	if len(s.Transfer) > MaxVolumeStops {
 		return fmt.Errorf("%w: %d transfer stops, more than MaxVolumeStops (%d)", ErrVolume, len(s.Transfer), MaxVolumeStops)
 	}
-	for i, stop := range s.Transfer {
-		if !(stop.Value >= 0 && stop.Value <= 1) || i > 0 && stop.Value < s.Transfer[i-1].Value {
-			return fmt.Errorf("%w: transfer stop values must be 0..1 and not decrease", ErrVolume)
+	if len(s.SectionTransfer) > MaxVolumeStops || len(s.Opacity) > MaxVolumeStops {
+		return fmt.Errorf("%w: more than MaxVolumeStops (%d) stops in a section transfer or opacity function", ErrVolume, MaxVolumeStops)
+	}
+	for _, stops := range [][]VolumeStop{s.Transfer, s.SectionTransfer} {
+		for i, stop := range stops {
+			if !(stop.Value >= 0 && stop.Value <= 1) || i > 0 && stop.Value < stops[i-1].Value {
+				return fmt.Errorf("%w: transfer stop values must be 0..1 and not decrease", ErrVolume)
+			}
 		}
+	}
+	for i, stop := range s.Opacity {
+		if !(stop.Value >= 0 && stop.Value <= 1) || i > 0 && stop.Value < s.Opacity[i-1].Value || !(stop.Opacity >= 0 && stop.Opacity <= 1) {
+			return fmt.Errorf("%w: opacity stops must have values and opacities of 0..1, the values not decreasing", ErrVolume)
+		}
+	}
+	if err := s.Lighting.validate(); err != nil {
+		return err
 	}
 	if !(s.SectionOpacity >= 0 && s.SectionOpacity <= 1) || s.SectionOpacity > 0 && len(s.Clip) == 0 {
 		return fmt.Errorf("%w: section opacity must be in [0,1] and requires a clip plane when enabled", ErrVolume)
@@ -652,7 +727,8 @@ func (o VolumeOutline) validate() error {
 
 // zero reports whether a style holds nothing.
 func (s *VolumeStyle) zero() bool {
-	return s.Mode == 0 && s.Range == ([2]float32{}) && s.Transfer == nil && s.OpacityLength == 0 && s.Step == 0 && s.Clip == nil && s.SectionOpacity == 0 && s.Sections == nil && s.Box == (VolumeOutline{})
+	return s.Mode == 0 && s.Range == ([2]float32{}) && s.Transfer == nil && s.OpacityLength == 0 && s.Step == 0 && s.Clip == nil && s.SectionOpacity == 0 && s.Sections == nil && s.Box == (VolumeOutline{}) &&
+		s.Opacity == nil && s.SectionTransfer == nil && s.Lighting == (VolumeLighting{})
 }
 
 // validateVolumeGeometry checks a geometry's volume and style, and that it
@@ -681,6 +757,51 @@ const volumeOpaque = 1.0 / 512
 // opacity, straight, at volumeLUTSize values across 0..1, the colors in
 // linear light when the frame works in it and as encoded otherwise.
 func (s *VolumeStyle) lut(linear bool) (out [volumeLUTSize][4]float32) {
+	out = transferTable(s.Transfer, linear)
+	if s.Opacity == nil {
+		return out
+	}
+	next := 0 // The first stop beyond x.
+	for i := range out {
+		x := float32(i) / (volumeLUTSize - 1)
+		for next < len(s.Opacity) && s.Opacity[next].Value <= x {
+			next++
+		}
+		switch {
+		case len(s.Opacity) == 0:
+			out[i][3] = 0
+		case next == 0:
+			out[i][3] = s.Opacity[0].Opacity
+		case next == len(s.Opacity):
+			out[i][3] = s.Opacity[next-1].Opacity
+		default:
+			a, b := s.Opacity[next-1], s.Opacity[next]
+			out[i][3] = a.Opacity + (b.Opacity-a.Opacity)*(x-a.Value)/(b.Value-a.Value)
+		}
+	}
+	return out
+}
+
+// Evaluate is the color and opacity the style gives a sample of a volume:
+// the sample mapped through Range, then Transfer and Opacity, as the
+// renderers map it, for a legend, a preview or a readout beside a pick.
+// The color is as the stops give it, not premultiplied.
+func (s VolumeStyle) Evaluate(v *Volume, sample float32) color.NRGBA {
+	if v == nil || s.validate() != nil {
+		return color.NRGBA{}
+	}
+	c := volumeCaster{lut: s.lut(false)}
+	c.lo, c.scale = s.scalarRange(v)
+	rgba := c.transfer(c.mapped(sample))
+	return color.NRGBA{R: unit8(rgba[0]), G: unit8(rgba[1]), B: unit8(rgba[2]), A: unit8(rgba[3])}
+}
+
+func unit8(x float32) uint8 { return uint8(min(max(x, 0), 1)*255 + .5) }
+
+// transferTable is a transfer function as the renderers read it: color and
+// opacity, straight, at volumeLUTSize values across 0..1.
+func transferTable(stops []VolumeStop, linear bool) (out [volumeLUTSize][4]float32) {
+	s := struct{ Transfer []VolumeStop }{stops}
 	stop := func(c color.RGBA) [4]float32 {
 		if linear {
 			return [4]float32{srgbDecode[c.R], srgbDecode[c.G], srgbDecode[c.B], float32(c.A) / 255}

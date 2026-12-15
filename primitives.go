@@ -69,6 +69,8 @@ func (g Geometry) Clone() Geometry {
 	g.VolumeStyle.Transfer = slices.Clone(g.VolumeStyle.Transfer)
 	g.VolumeStyle.Clip = slices.Clone(g.VolumeStyle.Clip)
 	g.VolumeStyle.Sections = slices.Clone(g.VolumeStyle.Sections)
+	g.VolumeStyle.Opacity = slices.Clone(g.VolumeStyle.Opacity)
+	g.VolumeStyle.SectionTransfer = slices.Clone(g.VolumeStyle.SectionTransfer)
 	if g.Billboard != nil {
 		b := *g.Billboard
 		g.Billboard = &b

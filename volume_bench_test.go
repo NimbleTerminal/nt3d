@@ -131,3 +131,15 @@ func BenchmarkNewVolume(b *testing.B) {
 }
 
 var benchVolumeSink *Volume
+
+// BenchmarkSoftwareVolumeLit is BenchmarkSoftwareVolumeComposite with
+// gradient lighting: each sample that is not transparent reads six more
+// around it for its gradient.
+func BenchmarkSoftwareVolumeLit(b *testing.B) {
+	for i, g := range benchVolumeGrids {
+		b.Run(g.name, func(b *testing.B) {
+			benchSoftwareVolume(b, i, VolumeStyle{Mode: VolumeComposite, Transfer: benchVolumeTransfer,
+				Lighting: VolumeLighting{Ambient: .3, Diffuse: .7, Specular: .2}})
+		})
+	}
+}

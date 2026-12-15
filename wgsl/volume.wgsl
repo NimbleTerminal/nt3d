@@ -35,6 +35,13 @@ const farAway: f32 = 1e30;
 // cells, and brick.y is 1 when the frame works in linear light. opacity
 // packs the table's straight opacities four to a vector.
 //
+// light is the direction toward the light, in the frame's space, or zero
+// when the light is at the camera, with 1 in w when the volume is lit;
+// shade its ambient, diffuse and specular strengths and its shininess; and
+// edge one over the gradient that is lit in full, and how far the
+// gradient thins the volume. sectionLut is the transfer function the
+// sections take their color from.
+//
 // A Section is a plane the field is drawn on: its plane, as a clip plane
 // is; look, its opacity, the offset of its slab's far face along the same
 // normal, how the slab reduces its samples (0 mean, 1 largest, 2 smallest)
@@ -69,10 +76,14 @@ struct VolumeUniforms {
  map: vec4<f32>,
  brick: vec4<f32>,
  view: vec4<f32>,
+ light: vec4<f32>,
+ shade: vec4<f32>,
+ edge: vec4<f32>,
  clips: array<vec4<f32>, maxClips>,
  sections: array<Section, maxSections>,
  edges: array<Edge, maxEdges>,
  lut: array<vec4<f32>, lutSize>,
+ sectionLut: array<vec4<f32>, lutSize>,
  opacity: array<vec4<f32>, lutQuarter>,
 };
 @group(0) @binding(0) var<uniform> v: VolumeUniforms;
@@ -215,7 +226,8 @@ fn sectionColor(i: u32, og: vec3<f32>, dg: vec3<f32>, scale: f32, ta: f32, tb: f
  if s.look.w > 0.5 {
   let at = x * f32(lutSize - 1u);
   let below = min(floor(at), f32(lutSize - 2u));
-  return vec4<f32>(transfer(vec2<f32>(below, at - below)).rgb * working(s.tint.rgb), s.look.x);
+  let entry = u32(below);
+  return vec4<f32>(mix(v.sectionLut[entry], v.sectionLut[entry + 1u], at - below).rgb * working(s.tint.rgb), s.look.x);
  }
  return vec4<f32>(working(x * s.tint.rgb), s.look.x);
 }
@@ -356,6 +368,10 @@ fn march(pos: vec4<f32>, dims: vec2<f32>, depth: f32) -> vec4<f32> {
  var last = n;
  if rest > 1e-4 * pace {last = n + 1;}
  let composite = v.right.w > 0.5;
+ let lit = v.light.w > 0.5;
+ let toEye = -dir;
+ let gradLocal = mat3x3<f32>(v.toGrid[0].xyz, v.toGrid[1].xyz, v.toGrid[2].xyz);
+ let gradWorld = mat3x3<f32>(v.toLocal[0].xyz, v.toLocal[1].xyz, v.toLocal[2].xyz);
  var most = -3.0e38;
  var seen = false;
  var through = 1.0;
@@ -395,9 +411,44 @@ fn march(pos: vec4<f32>, dims: vec2<f32>, depth: f32) -> vec4<f32> {
    continue;
   }
   let m = mapped(s);
-  let rgba = transfer(m);
+  var rgba = transfer(m);
   var a = rgba.a;
   if w != 1.0 {a = stepOpacity(straightOpacity(m), w * v.map.z);}
+  if lit && a > 0.0 {
+   // The field's gradient here, by central differences a sample to
+   // either side, over what the field's edge leaves of them.
+   let p = start + along * at;
+   let edgeOfField = v.size.xyz - 1.0;
+   var g = vec3<f32>(0.0);
+   for (var k = 0; k < 3; k++) {
+    var axis = vec3<f32>(0.0);
+    axis[k] = 1.0;
+    let lo = clamp(p[k] - 1.0, 0.0, edgeOfField[k]);
+    let hi = clamp(p[k] + 1.0, 0.0, edgeOfField[k]);
+    if !(hi > lo) {continue;}
+    let below = field(p + axis * (lo - p[k]));
+    let above = field(p + axis * (hi - p[k]));
+    var fb = s;
+    var fa = s;
+    if below.y != 0.0 {fb = below.x;}
+    if above.y != 0.0 {fa = above.x;}
+    g[k] = (fa - fb) / (hi - lo);
+   }
+   // Taken to local coordinates, where its steepness is measured, and
+   // on to the frame's space, where it meets the light.
+   let local = g * gradLocal;
+   let steep = min(length(local) * v.edge.x, 1.0);
+   if v.edge.y > 0.0 {a = stepOpacity(straightOpacity(m) * (1.0 - v.edge.y * (1.0 - steep)), w * v.map.z);}
+   if steep > 0.0 {
+    let n = normalize(local * gradWorld);
+    var l = v.light.xyz;
+    if dot(l, l) == 0.0 {l = toEye;}
+    let shade = v.shade.x + v.shade.y * abs(dot(n, l));
+    var gloss = 0.0;
+    if v.shade.z > 0.0 {gloss = v.shade.z * pow(abs(dot(n, normalize(l + toEye))), v.shade.w);}
+    rgba = vec4<f32>(rgba.rgb * (1.0 + (shade - 1.0) * steep) + gloss * steep, rgba.a);
+   }
+  }
   a *= through;
   color += rgba.rgb * a;
   through -= a;

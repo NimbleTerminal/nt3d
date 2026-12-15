@@ -94,6 +94,14 @@ func (r *fuzzStream) volumeStyle() VolumeStyle {
 		s.Box = VolumeOutline{Color: r.rgba(), Width: float32(r.u8() % 40)}
 		s.SectionOpacity = float32(r.u8()) / 200
 	}
+	if r.bit() {
+		s.Lighting = VolumeLighting{Ambient: float32(r.u8()) / 100, Diffuse: float32(r.u8()) / 100, Specular: float32(r.u8()) / 100,
+			Shininess: float32(r.u8()), Direction: r.vec(), Edge: r.f32(), GradientOpacity: float32(r.u8()) / 200}
+		for range r.u8() % 4 {
+			s.Opacity = append(s.Opacity, VolumeOpacityStop{Value: float32(r.u8()) / 200, Opacity: float32(r.u8()) / 200})
+			s.SectionTransfer = append(s.SectionTransfer, VolumeStop{Value: float32(r.u8()) / 200, Color: r.rgba()})
+		}
+	}
 	return s
 }
 
