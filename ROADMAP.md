@@ -37,7 +37,7 @@ move to Done with their commit; git history has the details.
   where a device offers it, in place of eight reads a sample; releasing
   the CPU samples after upload (`SetReleaseCPU`); controls for the demo
   from ntimgui, which nt3d's demos do not link; and measuring bricks,
-  lighting and labels on Vulkan and on phones and integrated GPUs.
+  lighting and labels on phones and integrated GPUs.
 - [ ] **Shared points, lines, and boxes**, only if something needs them
   (particles don't: they are many positions, not many copies): charts
   keep all their markers in one geometry, already one upload and draw,

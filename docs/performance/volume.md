@@ -140,6 +140,30 @@ turning, with nothing more read, uploaded or evicted. Where the bricks a
 view shows do not fit, the nearest are held and the rest are missing; each
 frame then replaces the bricks that have crossed that boundary.
 
+### NVIDIA GB10, Vulkan
+
+The same test on 2026-12-15 on the NVIDIA GB10 (Vulkan, linux/arm64, Go
+1.27.4). The volume and clip plane tests pass there as on Metal, bricks,
+sections, lighting, labels and picks included, with the Khronos validation
+layer loaded and silent.
+
+| Grid | Samples | Held | MIP | Composite | Lit | Bricks held |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 128³ | int16 | whole | 1.4 ms | 1.7 ms | 3.1 ms | |
+| 128³ | int16 | bricks | 2.2 ms | 2.5 ms | 6.3 ms | 64 of 64 |
+| 256³ | int16 | whole | 2.1 ms | 3.2 ms | 6.9 ms | |
+| 256³ | int16 | bricks | 3.6 ms | 4.3 ms | 11 ms | 512 of 512 |
+| 512×512×128 at 1×1×4 | int16 | whole | 4.0 ms | 4.1 ms | 9.7 ms | |
+| 512×512×128 at 1×1×4 | int16 | bricks | 6.1 ms | 6.6 ms | 19 ms | 1024 of 1024 |
+| 512³ | uint8 | whole | 4.8 ms | 5.5 ms | 8.5 ms | |
+| 512³ | uint8 | bricks | 19 ms | 19 ms | 30 ms | 3320 of 4096 |
+
+Bricks cost more there than on Metal, half again to twice a whole texture's
+frame and more for the 8-bit grid, whose best frames (5 ms) are a quarter of
+its mean: the readback of each frame, which this test times with it, varies
+more on that machine. The 1024×1024×512 volume under a 256 MB budget took
+1.9 s for its first frame and 21 ms a frame after, 4.8 ms at best.
+
 Software, `go test -run '^$' -bench SoftwareVolume .`, 320×320: lighting
 takes a composited frame of the 128×128×48 grid from 15 ms to 71 ms, and of
 256×256×128 from 28 ms to 85 ms. With sections, bricks and labels to look
@@ -152,8 +176,7 @@ a composited frame 15 and 28 ms where it was 14 and 25, and a style edit
 
 Phones and integrated GPUs, where eight texture reads a sample for 16-bit
 and float volumes, and the six more of a lit one, will cost more than they do
-here; bricks, lighting, sections and labels on Vulkan, which the volume
-tests of 2026-12-14 predate; float volumes' frame
+here; float volumes' frame
 times, which the parity tests draw but this test does not time; browsers, where the shader was
 compiled and drawn by headless Chrome but not timed; and WebAssembly, which
 `task bench` times for the software benchmarks.
