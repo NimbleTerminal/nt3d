@@ -1035,6 +1035,35 @@ func ExampleVolume_Sample() {
 	// at height 6.5 the field is 0 false
 }
 
+// A plane that cuts a group of nodes: the meshes under it are cut across
+// where they are drawn, with nothing rebuilt, and a cap closes the cut
+// through a closed one.
+func ExampleScene_SetNodeClip() {
+	scene := nt3d.NewScene()
+	group, _ := scene.Add(nt3d.Root, "group")
+	ball, err := nt3d.BuildSphere(nt3d.Sphere{Radius: 2, Color: color.RGBA{220, 120, 60, 255}})
+	if err != nil {
+		panic(err)
+	}
+	node, _ := scene.SetGeometry("ball", ball)
+	_ = scene.Reparent(node, group)
+
+	// Keep what is below z = 1.
+	plane := nt3d.ClipPlane{Normal: nt3dmath.Vec3{Z: -1}, Offset: -1}
+	if err := scene.SetNodeClip(group, []nt3d.ClipPlane{plane}); err != nil {
+		panic(err)
+	}
+	// The cap goes on a node the plane does not cut: it lies on the plane.
+	top, err := nt3d.SectionCap(ball, plane, color.RGBA{255, 240, 220, 255})
+	if err != nil {
+		panic(err)
+	}
+	_, _ = scene.SetGeometry("cap", top)
+	rim := nt3d.SectionContour(ball, plane, color.RGBA{0, 0, 0, 255})
+	fmt.Println(len(top.Indices) > 0, len(rim) > 0)
+	// Output: true true
+}
+
 // ballSource supplies a field from a formula, a box at a time: a ball of
 // 1000 in a field of zeros.
 type ballSource struct{ size [3]int }

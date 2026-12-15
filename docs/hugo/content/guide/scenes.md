@@ -83,6 +83,25 @@ _ = scene.SetNodeDrawOrder(tile, nt3d.DrawOrder{Key: int64(row)<<32 | int64(col)
 
 Changing an order uploads nothing, and the sorted order is kept between frames until a node is added, removed, moved, or reordered.
 
+## Clip planes
+
+`SetNodeClip(id, planes)` cuts a node, and every node under it that has no planes of its own, by up to `MaxClipPlanes` (6) planes in the node's local coordinates. Only where `Normal·p ≥ Offset` for every plane is anything drawn.
+
+```go
+study, _ := scene.Add(nt3d.Root, "study") // A scan's volume and its surfaces go under it.
+cut := nt3d.ClipPlane{Normal: nt3dmath.Vec3{Z: 1}, Offset: 42}
+_ = scene.SetNodeClip(study, []nt3d.ClipPlane{cut})
+```
+
+- **Triangles are cut across**, pixel by pixel, in the software renderer and on the GPU alike: along the cut a surface's color, lighting and texture are exactly what they are on the whole surface, since nothing is rebuilt. A pick goes through what is cut away.
+- **Volumes are cut too**, as by the same planes in their `VolumeStyle.Clip`, which cut them besides. A volume and the surfaces that belong with it are cut together by clipping a node above them all.
+- **It is drawing state.** Setting planes uploads no geometry, however large the meshes: a plane can follow a pointer. The planes move with the node.
+- **Lines, points, boxes, arrows, outlines and shadows are not cut.** A clipped mesh casts its whole shadow.
+- **A frame draws with at most `MaxClipSets` (8) different sets of planes.** A set is one node's planes, shared by everything under it, so that is eight clipped subtrees, not eight meshes. More is `ErrClip`.
+- **A node's planes are fixed.** A volume's plane that is `Facing` follows the camera; to cut a mesh along it, `Resolve` it for the frame (see [Volumes](../volumes/#planes-that-face-the-camera)) and set the result.
+
+A cut through a closed mesh shows its inside. `SectionCap(geometry, plane, color)` returns a flat surface that closes it, facing the side that is cut away, and `SectionContour(geometry, plane, color)` the lines where the plane cuts its triangles, for `Geometry.Lines`. Both take the plane in the geometry's own coordinates and read every triangle, so they cost what the mesh's size costs each time the plane moves; the cap also works on the loops' corners, in time that grows with their square. A cap suits a closed surface whose faces point outward: it tells solid from cavity by the way each loop turns, fills a ring and leaves its hole open. Put the cap and the contour on a node the plane itself does not cut, since they lie exactly on it.
+
 ## Sharing geometry
 
 When many nodes show the same mesh, like a forest of one tree or a field of markers, make it shared:

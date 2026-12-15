@@ -38,9 +38,9 @@ fn mapOutput(vi:u32,ii:u32,side:f32)->Out {
  if instances[ii].normal[0].w>0.5 {o.spec=vec2<f32>(0.0);}
  // Image textures repeat through their samplers; procedural ones (flagged in
  // the instance record) are drawn each frame, clamped, and wrapped by hand.
- o.flags.y=select(0.0,1.0,(flags&1u)!=0u && instances[ii].normal[3].z>0.5);
+ o.flags.y=select(0.0,1.0,(flags&1u)!=0u && procedural(instances[ii].normal[3].z));
  // A procedural cutout samples full size: its device chain averages alpha.
- o.flags.z=select(0.0,1.0,instances[ii].normal[3].z>0.5);
+ o.flags.z=select(0.0,1.0,procedural(instances[ii].normal[3].z));
  // Edge-on cutouts fade out as the surface turns to face the viewer.
  if (flags&2u)!=0u && dot(norm,norm)>0.0 {
   let inst=instances[ii];
@@ -143,7 +143,9 @@ fn evalMaterialHook(o:Out,n:vec3<f32>,workRGB:vec3<f32>,alpha:f32,gx:vec2<f32>,g
  if nt3dHasMaterial {base=evalMaterialHook(o,n,base,t.a,gx,gy).rgb;}
  let orm=sampleORM(o.uv,gx,gy);
  let em=mapColor(sampleEmissive(o.uv,gx,gy));
- return vec4<f32>(shadeSurface(o,base,n,orm,em,sampleLightMap(o.normalUV.zw)),1.0);
+ let shaded=shadeSurface(o,base,n,orm,em,sampleLightMap(o.normalUV.zw));
+ if clipped(o) {discard;}
+ return vec4<f32>(shaded,1.0);
 }
 // Transparent materials blend by the texture's alpha times the vertex's.
 @fragment fn fs_blend_texture(o:Out)->@location(0) vec4<f32> {
@@ -155,7 +157,9 @@ fn evalMaterialHook(o:Out,n:vec3<f32>,workRGB:vec3<f32>,alpha:f32,gx:vec2<f32>,g
  if nt3dHasMaterial {let m=evalMaterialHook(o,n,base,alpha,gx,gy);base=m.rgb;alpha=m.a;}
  let orm=sampleORM(o.uv,gx,gy);
  let em=mapColor(sampleEmissive(o.uv,gx,gy));
- return vec4<f32>(shadeSurface(o,base,n,orm,em,sampleLightMap(o.normalUV.zw)),alpha);
+ let shaded=shadeSurface(o,base,n,orm,em,sampleLightMap(o.normalUV.zw));
+ if clipped(o) {discard;}
+ return vec4<f32>(shaded,alpha);
 }
 // Cutout materials skip texels under their threshold; what remains is
 // opaque. An image cutout is uploaded with its coverage-preserving chain,
@@ -174,6 +178,8 @@ fn evalMaterialHook(o:Out,n:vec3<f32>,workRGB:vec3<f32>,alpha:f32,gx:vec2<f32>,g
  if alpha<o.cut {discard;}
  let orm=sampleORM(o.uv,gx,gy);
  let em=mapColor(sampleEmissive(o.uv,gx,gy));
- return vec4<f32>(shadeSurface(o,base,n,orm,em,sampleLightMap(o.normalUV.zw)),1.0);
+ let shaded=shadeSurface(o,base,n,orm,em,sampleLightMap(o.normalUV.zw));
+ if clipped(o) {discard;}
+ return vec4<f32>(shaded,1.0);
 }
 

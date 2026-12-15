@@ -379,6 +379,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			if g.Material.doubleSided() {
 				faceSide = bothFaces
 			}
+			mesh.clip = f.Draws[gi].Clip
 			mesh.drawMesh(&local.Matrix, &world, &normals, &g, verts, g.Material, faceSide)
 		}
 		for _, b := range g.Boxes {
@@ -432,6 +433,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			}
 		}
 
+		mesh.clip = nil // An outline is not cut.
 		mesh.drawMesh(&m, &world, &normals, g, verts, &material, side)
 	}
 	for pos := range f.Draws {
@@ -593,6 +595,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			if g.Material.doubleSided() {
 				faceSide = bothFaces
 			}
+			mesh.clip = f.Draws[gi].Clip
 			mesh.drawMesh(&m, &world, &normals, g, verts, g.Material, faceSide)
 		}
 		for pos := range f.Draws {
@@ -623,6 +626,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			inverse, _ := world.InverseAffine()
 			normals := inverse.Transpose()
 			for _, side := range []int{backFaces, frontFaces} {
+				mesh.clip = f.Draws[gi].Clip
 				mesh.drawMesh(&m, &world, &normals, g, verts, g.Material, side)
 			}
 			drawCrease(gi)
@@ -714,6 +718,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 				inverse, _ := world.InverseAffine()
 				normals := inverse.Transpose()
 				for _, side := range []int{backFaces, frontFaces} {
+					mesh.clip = f.Draws[gi].Clip
 					mesh.drawMesh(&m, &world, &normals, g, verts, g.Material, side)
 				}
 				if !f.OIT {

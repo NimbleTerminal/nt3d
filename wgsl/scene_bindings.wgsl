@@ -10,7 +10,7 @@
 @group(1) @binding(9) var probeMap3: texture_2d<f32>;
 struct ReflectionProbe { position:vec4<f32>, minimum:vec4<f32>, maximum:vec4<f32> };
 struct Light { a: vec4<f32>, b: vec4<f32>, c: vec4<f32> };
-struct Uniforms { matrix: mat4x4<f32>, viewport: vec4<f32>, sky: vec4<f32>, eye: vec4<f32>, forward: vec4<f32>, fog: vec4<f32>, fogColor: vec4<f32>, ground: vec4<f32>, lights: array<Light, maxLights>, shadow: mat4x4<f32>, shadowParams: vec4<f32>, environment: array<vec4<f32>,9>, skyRight: vec4<f32>, skyUp: vec4<f32>, skyForward: vec4<f32>, pointShadows: array<mat4x4<f32>,6>, inverse:mat4x4<f32>, probes:array<ReflectionProbe,maxReflectionProbes>, picks:array<vec4<f32>,8> };
+struct Uniforms { matrix: mat4x4<f32>, viewport: vec4<f32>, sky: vec4<f32>, eye: vec4<f32>, forward: vec4<f32>, fog: vec4<f32>, fogColor: vec4<f32>, ground: vec4<f32>, lights: array<Light, maxLights>, shadow: mat4x4<f32>, shadowParams: vec4<f32>, environment: array<vec4<f32>,9>, skyRight: vec4<f32>, skyUp: vec4<f32>, skyForward: vec4<f32>, pointShadows: array<mat4x4<f32>,6>, inverse:mat4x4<f32>, probes:array<ReflectionProbe,maxReflectionProbes>, clips:array<vec4<f32>,clipSlots>, picks:array<vec4<f32>,8> };
 struct Item { a: vec4<f32>, b: vec4<f32>, color: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> items: array<Item>;
@@ -51,6 +51,24 @@ struct Out { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32>, 
 fn eyeDistance(world:vec3<f32>)->f32 {
  if u.eye.w>0.5 {return length(world-u.eye.xyz);}
  return dot(world-u.eye.xyz,u.forward.xyz);
+}
+// An instance record's normal[3].z holds two things: 1 when its texture is
+// drawn each frame, and twice the set of clip planes that cut it, from 1,
+// or 0 for none. u.clips holds the sets, clipPlanes planes each, in world
+// space: a plane (n, d) cuts a point p away where n·p < d.
+fn procedural(z:f32)->bool {return (u32(z)&1u)==1u;}
+fn clipSet(z:f32)->u32 {return u32(z)>>1u;}
+fn clipCuts(which:u32,world:vec3<f32>)->bool {
+ if which==0u {return false;}
+ let first=(which-1u)*clipPlanes;
+ for (var i=0u;i<clipPlanes;i++) {let p=u.clips[first+i];if dot(p.xyz,world)<p.w {return true;}}
+ return false;
+}
+// clipped reports whether a mesh's fragment is cut away by its node's
+// clip planes. Only meshes name their instance in optics.w.
+fn clipped(o:Out)->bool {
+ if o.optics.w<0.5 {return false;}
+ return clipCuts(clipSet(instances[u32(o.optics.w)-1u].normal[3].z),o.world);
 }
 fn worldPosition(pos:vec3<f32>,index:f32)->vec3<f32> {return (instances[u32(index)].world*vec4<f32>(pos,1.0)).xyz;}
 fn output(pos: vec3<f32>, normal: vec3<f32>, color: vec4<f32>) -> Out {

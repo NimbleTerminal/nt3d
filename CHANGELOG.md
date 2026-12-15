@@ -4,6 +4,12 @@
 
 Nothing that compiled against v0.15.0 stops compiling. The guide has a new page for [Volumes](https://nimbleterminal.github.io/nt3d/docs/guide/volumes/).
 
+### Clip planes
+
+- `Scene.SetNodeClip` (`NodeClip`, `ClipPlane`, `Draw.Clip`, `MaxClipPlanes`, `MaxClipSets`, `ErrClip`) cuts a node and everything under it by up to six planes in the node's local coordinates. Triangles are cut across pixel by pixel, in the software renderer and in the GPU's fragment shaders alike, so the surface along a cut is exactly the whole surface's and nothing is rebuilt or uploaded when a plane moves; `Scene.Pick` and GPU picks go through what is cut. A volume under the node is cut by the same planes, so a volume and its surfaces are cut together. Lines, points, boxes, arrows, outlines and shadows are not cut. `VolumeClip` is now another name for `ClipPlane`, and `ClipPlane.Transformed` takes a plane through a transform.
+
+- `SectionContour` and `SectionCap` give the lines in which a plane cuts a mesh's triangles and a flat cap over the loops they close, holes left open, for showing a cut through a closed surface as solid.
+
 ### Volumes (`Volume`, `VolumeStyle`), experimental
 
 - `VolumeStyle.SectionOpacity` displays a windowed grayscale cross-section on the first clipping plane in software and WebGPU.

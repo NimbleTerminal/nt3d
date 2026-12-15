@@ -22,6 +22,8 @@ type softwareMeshPass struct {
 	inverseScene nt3dmath.Mat4
 	opaqueColor  []byte
 	opaqueDepth  []float32
+	// clip is the planes that cut the draw being drawn, in the frame's space.
+	clip []ClipPlane
 }
 
 func (pass *softwareMeshPass) fogRGB(rgb *[3]float32, d float32) {
@@ -203,6 +205,9 @@ func (pass *softwareMeshPass) raster(a, b, c *clipCorner, material *Material, si
 			if !ok {
 				continue
 			}
+			if len(pass.clip) > 0 && tri.clipped(w) {
+				continue
+			}
 			s := surfaceSample{px: px, py: py, depth: tri.depth(w)}
 			if tri.holdout {
 				pass.dst.putDepth(x, y, s.depth)
@@ -236,6 +241,21 @@ func (pass *softwareMeshPass) raster(a, b, c *clipCorner, material *Material, si
 			pass.dst.putWork(x, y, s.depth, s.rgb)
 		}
 	}
+}
+
+// clipped reports whether the draw's clip planes cut the face away at a
+// pixel: where the pixel's center lies on the face, as a GPU's fragment is.
+func (tri *softwareTriangle) clipped(w barycentric) bool {
+	if tri.pass.frame.Perspective {
+		w = w.perspective(tri.a.w, tri.b.w, tri.c.w)
+	}
+	p := w.worldAt(tri.a.world, tri.b.world, tri.c.world)
+	for i := range tri.pass.clip {
+		if tri.pass.clip[i].cuts(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // prepare selects the material features and interpolants this face uses.

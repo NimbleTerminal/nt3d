@@ -66,7 +66,9 @@ fn oitPack(rgb:vec3<f32>,rawAlpha:f32,z:f32)->OITOut {
  var o=oIn;
  var side=1.0;if !front {side=-1.0;}
  o.normal*=side;
- return oitPack(finish(o,o.color.rgb),o.color.a,o.clip.z);
+ let c=finish(o,o.color.rgb);
+ if clipped(o) {discard;}
+ return oitPack(c,o.color.a,o.clip.z);
 }
 @fragment fn fs_oit_texture(@builtin(front_facing) front:bool,oIn:Out)->OITOut {
  var o=oIn;
@@ -80,7 +82,9 @@ fn oitPack(rgb:vec3<f32>,rawAlpha:f32,z:f32)->OITOut {
  if nt3dHasMaterial {let m=evalMaterialHook(o,n,base,alpha,gx,gy);base=m.rgb;alpha=m.a;}
  let orm=sampleORM(o.uv,gx,gy);
  let em=mapColor(sampleEmissive(o.uv,gx,gy));
- return oitPack(shadeSurface(o,base,n,orm,em,sampleLightMap(o.normalUV.zw)),alpha,o.clip.z);
+ let shaded=shadeSurface(o,base,n,orm,em,sampleLightMap(o.normalUV.zw));
+ if clipped(o) {discard;}
+ return oitPack(shaded,alpha,o.clip.z);
 }
 @fragment fn fs_oit_outline_blend(o:Out)->OITOut {
  let gx=dpdx(o.uv);let gy=dpdy(o.uv);

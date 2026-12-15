@@ -153,7 +153,7 @@ fn creaseOutput(vi:u32,ii:u32)->Out {
   o.uv=instanceUV(mix(uva,uvb,param),ii);
   o.cut=alpha;
   o.color.a=alpha;
-  o.flags.y=select(0.0,1.0,(flags&1u)!=0u && inst.normal[3].z>0.5);
+  o.flags.y=select(0.0,1.0,(flags&1u)!=0u && procedural(inst.normal[3].z));
  }
  return o;
 }
@@ -169,8 +169,8 @@ var normals=array<vec3<f32>,6>(vec3<f32>(0.0,0.0,-1.0),vec3<f32>(0.0,0.0,1.0),ve
 let p=items[ii];var o=output(p.a.xyz+corners[vi]*p.b.xyz,normals[vi/6u],p.color);o.spec=vec2<f32>(0.0);return o;}
 // Overlays are flat screen rectangles: no highlight, no fog.
 @fragment fn fs_overlay(o:Out)->@location(0) vec4<f32> {return o.color;}
-@fragment fn fs_main(o:Out)->@location(0) vec4<f32> {if o.flags.x>0.0 && dot(o.uv,o.uv)>1.0 {discard;} return vec4<f32>(finish(o,o.color.rgb),o.color.a);}
-@fragment fn fs_mesh_double(@builtin(front_facing) front:bool,oIn:Out)->@location(0) vec4<f32> {var o=oIn;if !front {o.normal=-o.normal;}return vec4<f32>(finish(o,o.color.rgb),o.color.a);}
+@fragment fn fs_main(o:Out)->@location(0) vec4<f32> {if o.flags.x>0.0 && dot(o.uv,o.uv)>1.0 {discard;} let c=finish(o,o.color.rgb);if clipped(o) {discard;} return vec4<f32>(c,o.color.a);}
+@fragment fn fs_mesh_double(@builtin(front_facing) front:bool,oIn:Out)->@location(0) vec4<f32> {var o=oIn;if !front {o.normal=-o.normal;}let c=finish(o,o.color.rgb);if clipped(o) {discard;} return vec4<f32>(c,o.color.a);}
 // Blended points: alpha (cut) times, for soft points, (1-r²)², r the
 // distance from the center over the radius. Alpha points fog as surfaces
 // do; additive ones fade out with fog instead, adding less.

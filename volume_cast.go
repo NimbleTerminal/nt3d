@@ -9,6 +9,10 @@ import (
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
 
+// volumeCasterClips is the most planes that cut a volume draw: its style's
+// and its node's.
+const volumeCasterClips = MaxVolumeClips + MaxClipPlanes
+
 // volumeFar stands for no far end: a ray that nothing stops.
 const volumeFar = 1e30
 
@@ -38,7 +42,7 @@ type volumeCaster struct {
 	mode               VolumeMode
 	lo, scale          float32 // A sample s maps to (s-lo)·scale, held to 0..1.
 	step               float32
-	clips              [MaxVolumeClips][4]float32
+	clips              [volumeCasterClips][4]float32 // The style's planes, then the draw's.
 	clipCount          int
 	sections           [MaxVolumeSections]casterSection
 	sectionCount       int
@@ -110,6 +114,13 @@ func newVolumeCasterAt(f *Frame, d *Draw, width, height, pixels int) (c volumeCa
 		}
 		c.clips[c.clipCount] = plane(clip)
 		c.clipCount++
+	}
+	// The planes that cut the draw's node, which are in the frame's space.
+	for _, clip := range d.Clip {
+		if local, ok := clip.Transformed(c.toLocal); ok && c.clipCount < len(c.clips) {
+			c.clips[c.clipCount] = [4]float32{local.Normal.X, local.Normal.Y, local.Normal.Z, local.Offset}
+			c.clipCount++
+		}
 	}
 	section := func(sec VolumeSection) {
 		if c.sectionCount == len(c.sections) {

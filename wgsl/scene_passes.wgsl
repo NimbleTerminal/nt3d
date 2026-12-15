@@ -17,7 +17,7 @@ struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>,
  var o:ShadowOut;o.clip=u.pointShadows[vi>>28u]*vec4<f32>(world,1.0);
  o.uv=instanceUV(rawUV,ii);o.cut=p.color.x;o.world=world;
  let flags=u32(p.color.y);
- o.repeat=select(0.0,1.0,(flags&1u)!=0u && inst.normal[3].z>0.5);
+ o.repeat=select(0.0,1.0,(flags&1u)!=0u && procedural(inst.normal[3].z));
  if nt3dHasMaterial {
   if dot(norm,norm)>0.0 {o.normal=normalize((inst.normal*vec4<f32>(norm,0.0)).xyz);}
   var tint=vec3<f32>(1.0);

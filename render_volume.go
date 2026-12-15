@@ -58,7 +58,7 @@ func volumeVariant(v *Volume, bricked bool) int {
 
 // volumeUniformSize is the bytes of the volume shader's VolumeUniforms,
 // which volumeCaster.uniform writes; a layout test compares them.
-const volumeUniformSize = 3*64 + 8*16 + MaxVolumeClips*16 + MaxVolumeSections*64 + MaxVolumeOutlineEdges*48 + volumeLUTSize*16 + volumeLUTSize/4*16
+const volumeUniformSize = 3*64 + 8*16 + volumeCasterClips*16 + MaxVolumeSections*64 + MaxVolumeOutlineEdges*48 + volumeLUTSize*16 + volumeLUTSize/4*16
 
 // volumeShaderSections are the parts of the volume shader that only some
 // kinds of texture use.
@@ -87,7 +87,7 @@ func volumeShaderSource(variant int) string {
 		"MAX_STEPS", strconv.Itoa(MaxVolumeSteps)+".0",
 		"LUT_SIZE", strconv.Itoa(volumeLUTSize)+"u",
 		"LUT_QUARTER", strconv.Itoa(volumeLUTSize/4)+"u",
-		"MAX_CLIPS", strconv.Itoa(MaxVolumeClips)+"u",
+		"MAX_CLIPS", strconv.Itoa(volumeCasterClips)+"u",
 		"MAX_SECTIONS", strconv.Itoa(MaxVolumeSections)+"u",
 		"MAX_EDGES", strconv.Itoa(MaxVolumeOutlineEdges)+"u",
 		"EDGE_BIAS", strconv.FormatFloat(outlineBias, 'g', -1, 32),

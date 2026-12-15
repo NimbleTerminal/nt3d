@@ -38,6 +38,11 @@ type Draw struct {
 	// and draw together. Scene.Frame supplies it for nodes that show one
 	// SharedGeometry.
 	Shared uint64
+	// Clip cuts the draw's triangles and volume by planes in the frame's
+	// space, at most MaxClipPlanes: Scene.Frame supplies a node's, from
+	// Scene.SetNodeClip. A frame draws with at most MaxClipSets different
+	// sets of planes.
+	Clip []ClipPlane
 	// state is what the scene that made the draw knows about Geometry; see
 	// geometryState. To draw other geometry in a draw's place, replace the
 	// whole Draw rather than its Geometry.
@@ -397,6 +402,10 @@ func (s *Scene) appendNodeDraw(out []Draw, f *Frame, relCam *Camera, frameOrigin
 	st.shared = sg
 	st.certifiedWorld = world
 	st.hasCertifiedWorld = true
+	var clip []ClipPlane
+	if s.clipped > 0 {
+		clip = s.clipOf(id, frameOrigin)
+	}
 	return append(out, Draw{
 		Geometry: geom.Geometry,
 		World:    world,
@@ -406,6 +415,7 @@ func (s *Scene) appendNodeDraw(out []Draw, f *Frame, relCam *Camera, frameOrigin
 		Data:     n.Data,
 		Revision: rev,
 		Shared:   sharedID,
+		Clip:     clip,
 		state:    st,
 	})
 }
@@ -458,6 +468,9 @@ func validateFrameDrawn(f Frame, drawnBuf []bool) ([]bool, error) {
 		return nil, err
 	}
 	if err := validateDrawOrder(f.DrawOrder, len(f.Draws)); err != nil {
+		return nil, err
+	}
+	if err := validateFrameClip(&f); err != nil {
 		return nil, err
 	}
 	if len(f.Draws) <= 4096 {

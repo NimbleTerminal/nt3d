@@ -60,6 +60,11 @@ type sceneNode struct {
 	worldDirty       bool
 	world64Dirty     bool
 	drawOrder        DrawOrder
+	// clip is the node's own clip planes (SetNodeClip), and clipWorld those
+	// planes in the space of the frame that last drew with them, when the
+	// node was at clipAt.
+	clip, clipWorld []ClipPlane
+	clipAt          nt3dmath.Mat4
 }
 
 type validVisit struct {
@@ -104,7 +109,9 @@ type Scene struct {
 	geometryCount                            int
 	// drawOrdered counts the nodes with a DrawOrder of their own, and
 	// drawSequence caches the order they put the scene's nodes in (sequence).
-	drawOrdered  int
+	drawOrdered int
+	// clipped counts the nodes with clip planes of their own.
+	clipped      int
 	drawSequence []NodeID
 	// visibleSeq caches visible geometry nodes in draw order, built by walking
 	// only visible subtrees from Root so hidden subtrees cost one check.
@@ -811,6 +818,9 @@ func (s *Scene) Remove(id NodeID) error {
 		}
 		if node.light != nil {
 			s.lightCount--
+		}
+		if len(node.clip) > 0 {
+			s.clipped--
 		}
 		if node.deformation != nil {
 			s.deformationCount--

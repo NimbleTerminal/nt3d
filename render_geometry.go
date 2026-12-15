@@ -359,6 +359,9 @@ func (s *instanceSet) release() {
 // scale/offset.
 const instanceRecordSize = 288
 
+// instanceClipOffset is where an instance record holds its normal[3].z.
+const instanceClipOffset = 64 + 14*4
+
 // transformState is what an instance's transform record holds.
 type transformState struct {
 	optics                            [8]float32
@@ -374,6 +377,7 @@ type transformState struct {
 	world                             nt3dmath.Mat4
 	specular, shininess, reflectivity float32
 	procedural                        bool   // Its texture is drawn each frame: wrapped by hand.
+	clipSet                           uint32 // The frame's set of clip planes that cuts it, from 1, or 0.
 	extension                         uint32 // Where its mesh's extension records start: its index count, or 0.
 	tag                               uint32 // Its frame geometry index plus one, as GPU picking reads it (pickTag).
 }
@@ -2078,6 +2082,9 @@ func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame,
 		if d.isExtended() {
 			st.extension = uint32(d.indexCount())
 		}
+		if set, ok := g.clipSets.index(d.Clip); ok {
+			st.clipSet = uint32(set)
+		}
 		states[k] = st
 	}
 	if slices.Equal(states, s.last) {
@@ -2091,6 +2098,12 @@ func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame,
 	for i := range states {
 		st := &states[i]
 		data = appendTransformRecord(data, st.world, st.specular, st.shininess, st.reflectivity, st.procedural, st.tag, st.outline, st.unlit, st.extension, st.optics, st.toon, st.pointToon, st.pbr, st.emissive, st.coat, st.sheen, st.uv)
+		if st.clipSet != 0 {
+			// The record's normal[3].z: the procedural flag, and twice the set.
+			at := len(data) - instanceRecordSize + instanceClipOffset
+			flags := math.Float32frombits(binary.LittleEndian.Uint32(data[at:])) + 2*float32(st.clipSet)
+			binary.LittleEndian.PutUint32(data[at:], math.Float32bits(flags))
+		}
 	}
 	g.transformBytes = data
 	if cap(s.last) < len(states) {

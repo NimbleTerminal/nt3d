@@ -151,7 +151,7 @@ func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, 
 			}
 		}
 		if index := s.pickIndex(f, i); index != nil {
-			if tri, t, ok := index.nearest(&g, localRay, func(tri int, u, w float32) bool { return cutAt(&g, tri, u, w) }); ok {
+			if tri, t, ok := index.nearest(&g, localRay, func(tri int, u, w float32) bool { return cutAt(&g, tri, u, w) || clipCutAt(inst, &g, tri, u, w) }); ok {
 				set(TrianglePrimitive, tri, tri, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
 			}
 		} else if len(g.Indices) >= 3 && rayHitsMeshBounds(localRay, g.Bounds) {
@@ -163,7 +163,7 @@ func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, 
 					continue
 				}
 				a, b, c := verts[i0].Position, verts[i1].Position, verts[i2].Position
-				if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) {
+				if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) && !clipCutAt(inst, &g, j/3, u, w) {
 					set(TrianglePrimitive, j/3, j/3, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
 				}
 			}
@@ -242,6 +242,22 @@ func rayTriangleSided(r nt3dmath.Ray, a, b, c nt3dmath.Vec3, twoSided bool) (t, 
 	}
 	t = edge2.Dot(q) * invDet
 	return t, u, w, t >= 0
+}
+
+// clipCutAt reports whether a draw's clip planes cut away the point of
+// triangle tri with barycentric weights u and w toward its second and third
+// corners: renderers draw nothing there, so a pick goes through.
+func clipCutAt(d *Draw, g *Geometry, tri int, u, w float32) bool {
+	i := 3 * tri
+	if len(d.Clip) == 0 || i+2 >= len(g.Indices) {
+		return false
+	}
+	ia, ib, ic := int(g.Indices[i]), int(g.Indices[i+1]), int(g.Indices[i+2])
+	if ia >= len(g.Vertices) || ib >= len(g.Vertices) || ic >= len(g.Vertices) {
+		return false
+	}
+	a, b, c := g.Vertices[ia].Position, g.Vertices[ib].Position, g.Vertices[ic].Position
+	return d.clipped(d.world().Point(a.Add(b.Sub(a).Scale(u)).Add(c.Sub(a).Scale(w))))
 }
 
 // cutAt reports whether a cutout material cuts out the point of triangle tri
@@ -576,7 +592,7 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 			}
 		}
 		if index := s.pickIndex(f, i); index != nil {
-			if tri, t, ok := index.nearest(&g, localRay, func(tri int, u, w float32) bool { return cutAt(&g, tri, u, w) }); ok {
+			if tri, t, ok := index.nearest(&g, localRay, func(tri int, u, w float32) bool { return cutAt(&g, tri, u, w) || clipCutAt(inst, &g, tri, u, w) }); ok {
 				set(TrianglePrimitive, tri, tri, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
 			}
 		} else if len(g.Indices) >= 3 && rayHitsMeshBounds(localRay, g.Bounds) {
@@ -607,7 +623,7 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 							max(a.Z, max(b.Z, c.Z)) < minZ || min(a.Z, min(b.Z, c.Z)) > maxZ {
 							continue
 						}
-						if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) {
+						if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) && !clipCutAt(inst, &g, j/3, u, w) {
 							set(TrianglePrimitive, j/3, j/3, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
 						}
 					}
@@ -623,7 +639,7 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 						continue
 					}
 					a, b, c := verts[i0].Position, verts[i1].Position, verts[i2].Position
-					if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) {
+					if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) && !clipCutAt(inst, &g, j/3, u, w) {
 						set(TrianglePrimitive, j/3, j/3, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
 					}
 				}

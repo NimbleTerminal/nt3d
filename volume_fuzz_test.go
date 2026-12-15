@@ -324,3 +324,46 @@ func FuzzVolumeFrame(f *testing.F) {
 		_, _ = RenderWireframe(manual, 8, 4)
 	})
 }
+
+// A plane cuts any triangles at all, with any indices, without panicking:
+// the contour's vertices come in pairs, and the cap, when there is one, is
+// valid geometry on the plane.
+func FuzzSection(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte{4, 6, 0, 1, 2, 0, 2, 3, 10, 20, 30, 200, 20, 30, 200, 220, 30, 10, 220, 30, 1, 0, 0, 128})
+	f.Add([]byte{8, 36, 0, 1, 2, 1, 3, 2, 4, 6, 5, 5, 6, 7, 0, 4, 1, 1, 4, 5, 2, 3, 6, 3, 7, 6, 0, 2, 4, 2, 6, 4, 1, 5, 3, 3, 5, 7,
+		0, 0, 0, 255, 0, 0, 0, 255, 0, 255, 255, 0, 0, 0, 255, 255, 0, 255, 0, 255, 255, 255, 255, 255, 3, 1, 2, 90})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 1024 {
+			return
+		}
+		r := &fuzzStream{data}
+		var g Geometry
+		vertices, indices := int(r.u8())%64, int(r.u8())%192
+		for range indices {
+			g.Indices = append(g.Indices, uint32(r.u8())%uint32(vertices+2))
+		}
+		for range vertices {
+			g.Vertices = append(g.Vertices, Vertex{Position: nt3dmath.Vec3{X: float32(r.u8()) / 16, Y: float32(r.u8()) / 16, Z: float32(r.u8()) / 16}})
+		}
+		plane := ClipPlane{Normal: nt3dmath.Vec3{X: float32(int8(r.u8())), Y: float32(int8(r.u8())), Z: float32(int8(r.u8()))}, Offset: float32(r.u8()) / 8, Facing: r.u8() > 250}
+		if r.u8() > 250 {
+			plane.Normal = r.vec()
+		}
+		if lines := SectionContour(g, plane, r.rgba()); len(lines)%2 != 0 {
+			t.Fatalf("%d contour vertices", len(lines))
+		}
+		top, err := SectionCap(g, plane, r.rgba())
+		if err != nil {
+			if !errors.Is(err, ErrClip) {
+				t.Fatalf("SectionCap: %v, not ErrClip", err)
+			}
+			return
+		}
+		if len(top.Indices) > 0 {
+			if err := top.Validate(); err != nil {
+				t.Fatalf("a cap that is not valid geometry: %v", err)
+			}
+		}
+	})
+}

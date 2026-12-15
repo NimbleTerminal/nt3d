@@ -63,7 +63,7 @@ var pickShader string
 // clamps points in world units. The GPU pick's entry points (pick.wgsl)
 // follow it, in the same module, as they call its vertex code.
 func sceneShaderSource() string {
-	return fmt.Sprintf("const maxLights: u32 = %du;\nconst maxPointPixels: f32 = %d.0;\nconst maxReflectionProbes: u32 = %du;\n", MaxLights, MaxPointPixels, MaxReflectionProbes) + nt3dsh.WGSL() + defaultHookPreamble + sceneShader + pickShader
+	return fmt.Sprintf("const maxLights: u32 = %du;\nconst maxPointPixels: f32 = %d.0;\nconst maxReflectionProbes: u32 = %du;\nconst clipPlanes: u32 = %du;\nconst clipSlots: u32 = %du;\n", MaxLights, MaxPointPixels, MaxReflectionProbes, MaxClipPlanes, MaxClipSets*MaxClipPlanes) + nt3dsh.WGSL() + defaultHookPreamble + sceneShader + pickShader
 }
 
 // uniformSize is the scene uniform's bytes: matrix, viewport, sky ambient
@@ -73,7 +73,11 @@ func sceneShaderSource() string {
 // six light-view matrices (one used for directional and spot lights), inverse
 // projection, reflection probe positions/bounds (three vec4s per probe),
 // and the GPU pick's pixels (pickParamsOffset).
-const uniformSize = 160 + 16 + MaxLights*48 + 80 + 192 + 6*64 + 64 + MaxReflectionProbes*48 + pickParamsBytes
+const uniformSize = 160 + 16 + MaxLights*48 + 80 + 192 + 6*64 + 64 + MaxReflectionProbes*48 + clipTableBytes + pickParamsBytes
+
+// clipTableBytes is the scene uniform's clip planes: MaxClipSets sets of
+// MaxClipPlanes, a vec4 each.
+const clipTableBytes = MaxClipSets * MaxClipPlanes * 16
 
 type gpuBatch struct {
 	buffer *wgpu.Buffer
@@ -791,7 +795,8 @@ type gpuRenderer struct {
 	volumes             gpuVolumes
 	volumeBudget        VolumeBudget // Set by setVolumeBudget, for the device when it next draws.
 	volumeBudgetSet     bool
-	volumeWait          bool // True while a picture is drawn that is returned: it waits for its volumes' bricks.
+	clipSets            clipSets // The frame's sets of clip planes, as the scene uniform holds them.
+	volumeWait          bool     // True while a picture is drawn that is returned: it waits for its volumes' bricks.
 	depthPick           gpuDepthPicker
 	// deviceLimit is the most bytes one storage binding on the device holds,
 	// the smaller of its binding and buffer limits, read at setup; a geometry
@@ -1135,6 +1140,10 @@ func (g *gpuRenderer) encodeWithDrawn(dev *wgpu.Device, encoder *wgpu.CommandEnc
 			g.activeDraws = append(g.activeDraws, i)
 		}
 	}
+	g.clipSets = clipSets{}
+	for _, i := range g.activeDraws {
+		g.clipSets.index(f.Draws[i].Clip)
+	}
 	// Volumes are drawn by a shader of their own, from a texture apiece.
 	if err = g.prepareVolumes(dev, f); err != nil {
 		return err
@@ -1267,6 +1276,18 @@ func (g *gpuRenderer) encodeWithDrawn(dev *wgpu.Device, encoder *wgpu.CommandEnc
 			record = [12]float32{p.Position.X, p.Position.Y, p.Position.Z, strength, p.Bounds.Min.X, p.Bounds.Min.Y, p.Bounds.Min.Z, float32(p.Environment.specMipCount() - 1), p.Bounds.Max.X, p.Bounds.Max.Y, p.Bounds.Max.Z, 0}
 		}
 		ub = appendFloats(ub, record[:]...)
+	}
+	// The frame's sets of clip planes: a set's unused places hold a plane
+	// that cuts nothing.
+	for set := range MaxClipSets {
+		for i := range MaxClipPlanes {
+			plane := [4]float32{0, 0, 0, -1}
+			if set < g.clipSets.count && i < len(g.clipSets.sets[set]) {
+				p := g.clipSets.sets[set][i]
+				plane = [4]float32{p.Normal.X, p.Normal.Y, p.Normal.Z, p.Offset}
+			}
+			ub = appendFloats(ub, plane[:]...)
+		}
 	}
 	var zeroPick [pickParamsBytes]byte
 	ub = append(ub, zeroPick[:]...)

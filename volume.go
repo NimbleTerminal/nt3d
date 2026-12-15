@@ -470,21 +470,6 @@ type VolumeStop struct {
 	Color color.RGBA
 }
 
-// VolumeClip is a plane, in the volume's local coordinates, that cuts the
-// volume: only where Normal·p ≥ Offset is it drawn. Normal need not be a
-// unit vector.
-//
-// A plane that is Facing turns with the camera instead of staying with the
-// volume: it is square to the view, Normal is not read, and Offset is how
-// far beyond the center of the volume's bounds it lies along the view, in
-// local units: what is nearer the camera than that is cut away. Resolve
-// gives the fixed plane a facing one is for a camera, to lock it in place.
-type VolumeClip struct {
-	Normal nt3dmath.Vec3
-	Offset float32
-	Facing bool
-}
-
 // VolumeOutline is a line the volume's own pass draws over it: where a
 // section's plane cuts the volume's box, or the box's edges. It is
 // antialiased, as wide on the screen wherever it lies, drawn whichever way
@@ -663,26 +648,6 @@ func (o VolumeOutline) validate() error {
 		return fmt.Errorf("%w: an outline's width must be finite, not negative, and no wider than a line may be", ErrVolume)
 	}
 	return nil
-}
-
-func (c VolumeClip) validate() error {
-	if !finiteVec(c.Normal) || !validFloat(c.Offset) || c.Normal == (nt3dmath.Vec3{}) && !c.Facing {
-		return fmt.Errorf("%w: a plane needs a finite, nonzero normal, unless it is Facing, and a finite offset", ErrVolume)
-	}
-	return nil
-}
-
-// Resolve is the plane as it lies in a volume's local coordinates when
-// seen along a direction: a plane that is not Facing is itself, and one
-// that is becomes the fixed plane square to toward, the view direction in
-// the volume's local coordinates, at its Offset beyond the center of
-// bounds. Frame.VolumeView gives a frame's view direction for a node.
-func (c VolumeClip) Resolve(bounds nt3dmath.AABB, toward nt3dmath.Vec3) VolumeClip {
-	if !c.Facing {
-		return c
-	}
-	n := toward.Normalize()
-	return VolumeClip{Normal: n, Offset: n.Dot(bounds.Min.Add(bounds.Max).Scale(.5)) + c.Offset}
 }
 
 // zero reports whether a style holds nothing.

@@ -301,7 +301,7 @@ func (b *gpuBricks) want(v *Volume, c *volumeCaster, ok bool, f *Frame, d *Draw)
 	row := func(m *nt3dmath.Mat4, r int) (nt3dmath.Vec3, float32) {
 		return nt3dmath.Vec3{X: m[r], Y: m[4+r], Z: m[8+r]}, m[12+r]
 	}
-	var planes [MaxVolumeClips + 4]gridPlane
+	var planes [volumeCasterClips + 4]gridPlane
 	n := 0
 	for i := range c.clipCount {
 		// n·(G·g) - offset, as a function of g.
