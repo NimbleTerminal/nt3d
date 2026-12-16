@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"sync"
@@ -268,18 +269,26 @@ func TestVolumeSourceReadsAreCanceledWhenNoLongerWanted(t *testing.T) {
 	held := testPhantom(t, VolumeUint8, [3]int{70, 40, 40}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1})
 	v, src := sourced(t, held, 0)
 	src.gate = make(chan struct{})
-	if _, pending, err := v.cache.get(0, false, 1); !pending || err != nil {
+	frames, others := &gpuBricks{}, &gpuBricks{}
+	if _, pending, err := v.cache.get(0, false, frames); !pending || err != nil {
 		t.Fatalf("a brick not yet read: pending %v, %v", pending, err)
 	}
 	waited := make(chan error, 1)
 	go func() {
-		_, _, err := v.cache.get(1, true, 0)
+		_, _, err := v.cache.get(1, true, nil)
 		waited <- err
 	}()
 	for src.reads.Load() < 2 {
 		time.Sleep(time.Millisecond)
 	}
-	v.cache.cancelUnwanted(2) // Frame 2 wants neither.
+	neither := func(int) bool { return false }
+	v.cache.cancelUnwanted(frames, func(int) bool { return true })
+	v.cache.cancelUnwanted(others, neither) // Not this one's to cancel.
+	time.Sleep(20 * time.Millisecond)
+	if n := src.canceled.Load(); n != 0 {
+		t.Fatalf("%d reads canceled that are still wanted", n)
+	}
+	v.cache.cancelUnwanted(frames, neither)
 	for src.canceled.Load() < 1 {
 		time.Sleep(time.Millisecond)
 	}
@@ -295,9 +304,37 @@ func TestVolumeSourceReadsAreCanceledWhenNoLongerWanted(t *testing.T) {
 	if err := <-waited; err != nil {
 		t.Fatal(err)
 	}
-	b, _, err := v.cache.get(0, true, 0)
+	b, _, err := v.cache.get(0, true, nil)
 	if err != nil || b == nil {
 		t.Fatalf("the canceled brick, wanted again: %v", err)
+	}
+}
+
+// A source that says context.Canceled of itself, when nobody canceled its
+// read, has failed like any other: whoever waits is told so after one read,
+// and the read is made again only when failed reads are retried.
+func TestVolumeSourceThatCancelsItselfHasFailed(t *testing.T) {
+	held := testPhantom(t, VolumeUint8, [3]int{20, 20, 20}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1})
+	v, src := sourced(t, held, 0)
+	src.fail = func([3]int) error {
+		if src.reads.Load() > 100 {
+			panic("a canceled read is made over and over")
+		}
+		return fmt.Errorf("the connection went away: %w", context.Canceled)
+	}
+	if _, ok := v.At(1, 2, 3); ok {
+		t.Error("a sample was read of a source that gives none")
+	}
+	if _, ok := v.At(1, 2, 3); ok || src.reads.Load() != 1 {
+		t.Errorf("%d reads of a brick that failed, want 1", src.reads.Load())
+	}
+	_, _, f := volumeFrame(t, v, VolumeStyle{}, DefaultCamera().Fit(held.Bounds(), 1), 16, 16)
+	if _, err := NewSoftwareRenderer().Render(f); !errors.Is(err, context.Canceled) {
+		t.Errorf("a picture of a source that cancels itself: %v, want its error", err)
+	}
+	src.fail = nil
+	if _, err := NewSoftwareRenderer().Render(f); err != nil {
+		t.Errorf("a picture once the source works: %v", err)
 	}
 }
 

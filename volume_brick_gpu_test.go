@@ -432,7 +432,7 @@ func TestGPUVolumeFromASourceLoadsInTheBackground(t *testing.T) {
 	// The camera moves on to one end: the other end's reads are canceled.
 	near := everyBrick(v)
 	near.Clip = []VolumeClip{{Normal: nt3dmath.Vec3{X: -1}, Offset: -30}}
-	for range 4 {
+	for range brickReadFrames + 2 {
 		res = draw(near)
 	}
 	if res.Wanted != 4 {
@@ -491,6 +491,64 @@ func TestGPUVolumeFromASourceLoadsInTheBackground(t *testing.T) {
 	badSrc.fail = nil
 	if _, err := sess.RenderToImage(f); err != nil {
 		t.Errorf("RenderToImage once the source works: %v", err)
+	}
+}
+
+// Reads that frames still want are never canceled, however slow the source:
+// not while the camera stands still, not when a session's several views each
+// want a part of the volume, and not by another session that shows the same
+// volume and has drawn more frames.
+func TestGPUVolumeKeepsTheReadsItStillWants(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	held := testPhantom(t, VolumeInt16, [3]int{129, 45, 40}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1})
+	v, src := sourced(t, held, 0)
+	src.gate = make(chan struct{})
+	tex, err := dev.CreateTexture(&wgpu.TextureDescriptor{Label: "target", Size: wgpu.Extent3D{Width: 64, Height: 64, DepthOrArrayLayers: 1}, MipLevelCount: 1, SampleCount: 1,
+		Dimension: wgpu.TextureDimension2D, Format: wgpu.TextureFormatRGBA8Unorm, Usage: wgpu.TextureUsageRenderAttachment})
+	check(t, err)
+	defer tex.Release()
+	view, err := dev.CreateTextureView(tex, nil)
+	check(t, err)
+	defer view.Release()
+	camera := DefaultCamera().Fit(held.Bounds(), 1)
+	// The ends of the volume, each wanted by views of its own.
+	low, high := everyBrick(v), everyBrick(v)
+	low.Clip = []VolumeClip{{Normal: nt3dmath.Vec3{X: -1}, Offset: -30}}
+	high.Clip = []VolumeClip{{Normal: nt3dmath.Vec3{X: 1}, Offset: 98}}
+	draw := func(sess *GPUSession, style VolumeStyle) VolumeResidency {
+		t.Helper()
+		_, _, f := volumeFrame(t, v, style, camera, 64, 64)
+		check(t, sess.Render(f, GPUTarget{Color: view, Format: wgpu.TextureFormatRGBA8Unorm, Width: 64, Height: 64}))
+		res, _ := sess.VolumeResidency(v)
+		return res
+	}
+	old, err := NewGPUSession(dev)
+	check(t, err)
+	defer old.Close()
+	for range 40 {
+		draw(old, low)
+	}
+	young, err := NewGPUSession(dev)
+	check(t, err)
+	defer young.Close()
+	for range 30 {
+		draw(young, high)
+		for range 3 {
+			draw(old, low)
+		}
+		draw(old, high)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if n := src.canceled.Load(); n != 0 {
+		t.Errorf("%d reads were canceled that frames still wanted", n)
+	}
+	close(src.gate)
+	deadline := time.Now().Add(5 * time.Second)
+	for !draw(old, low).Complete() || !draw(young, high).Complete() {
+		if time.Now().After(deadline) {
+			t.Fatal("the bricks did not arrive once the source answered")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

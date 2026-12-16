@@ -695,8 +695,8 @@ func (g *gpuRenderer) loadBricks(dev *wgpu.Device, v *Volume, h *gpuVolume, c *v
 	before := *allowance
 	b.want(v, c, ok, f, d)
 	err := b.load(g, dev, v, wait, allowance)
-	if v.source != nil && b.clock > 2 {
-		v.cache.cancelUnwanted(b.clock - 2)
+	if v.source != nil {
+		v.cache.cancelUnwanted(b, b.wantedLately)
 	}
 	return before - *allowance, err
 }

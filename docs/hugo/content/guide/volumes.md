@@ -158,7 +158,7 @@ A volume's cost is its rays' samples, and both are the style's to trade while so
 - **The frame's size** is the number of rays. A frame of half the width and height costs a quarter.
 - **`VolumeBudget.FrameBytes`** bounds what a frame uploads of a volume in bricks, so a camera move never waits on data: the frame draws what it has and `VolumeResidency` says what is still to come.
 
-Set the draft style while the pointer is down and the full one when it lifts: a style is a few numbers and uploads nothing. A source's reads that a moved camera no longer wants are canceled, and early rays end as soon as what is behind could no longer show.
+Set the draft style while the pointer is down and the full one when it lifts: a style is a few numbers and uploads nothing. A source's reads that a moved camera has not wanted for several frames are canceled, and early rays end as soon as what is behind could no longer show.
 
 ## On the GPU
 

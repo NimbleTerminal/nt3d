@@ -51,7 +51,8 @@ type VolumeSource interface {
 	// them from sample start, i running fastest as in VolumeGrid. The same
 	// box always holds the same samples. It is called from several
 	// goroutines at once; ctx ends when the samples are no longer wanted,
-	// and an error then is not reported.
+	// and an error then is not reported. An error while ctx has not ended,
+	// context.Canceled included, is a read that failed.
 	ReadVolume(ctx context.Context, start, size [3]int, dst VolumeSamples) error
 }
 
@@ -298,9 +299,13 @@ type brickEntry struct {
 	done   chan struct{}
 	cancel context.CancelFunc
 	used   uint64
-	stamp  uint32 // The frame that last wanted it.
-	pinned bool   // Someone waits on it: no frame's moving on cancels it.
+	asker  *gpuBricks // Whose frame last asked for it.
+	pinned bool       // Someone waits on it: no frame's moving on cancels it.
 }
+
+// errReadCanceled is the error of a read the cache itself canceled. A
+// source's own context.Canceled is not it, and is a read that failed.
+var errReadCanceled = errors.New("nt3d: a volume read was canceled")
 
 func newBrickCache(v *Volume, budget int64) *brickCache {
 	count := v.brickCount()
@@ -309,10 +314,36 @@ func newBrickCache(v *Volume, budget int64) *brickCache {
 
 // get is a brick, read from the source if the cache does not hold it. With
 // wait it returns when the brick is read; without, at once, and pending
-// reports that the brick is being read: stamp then marks the read as wanted
-// by a frame, for cancelUnwanted.
-func (c *brickCache) get(index int, wait bool, stamp uint32) (b *volumeBrick, pending bool, err error) {
+// reports that the brick is being read: for asker, whose frames may then
+// cancel it with cancelUnwanted.
+func (c *brickCache) get(index int, wait bool, asker *gpuBricks) (b *volumeBrick, pending bool, err error) {
+	for {
+		e := c.ask(index, wait, asker)
+		if wait {
+			<-e.done
+		} else {
+			select {
+			case <-e.done:
+			default:
+				return nil, true, nil
+			}
+		}
+		if e.err != errReadCanceled {
+			return e.brick, false, e.err
+		}
+		// A frame's read was canceled before this caller came for it.
+		if !wait {
+			return nil, true, nil
+		}
+		// The read asked for next is pinned from its start, so nothing
+		// cancels it: this goes round once.
+	}
+}
+
+// ask is the entry of a brick, its read started if there is none.
+func (c *brickCache) ask(index int, wait bool, asker *gpuBricks) *brickEntry {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	e := c.entries[index]
 	if e == nil {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -325,26 +356,9 @@ func (c *brickCache) get(index int, wait bool, stamp uint32) (b *volumeBrick, pe
 	if wait {
 		e.pinned = true
 	} else {
-		e.stamp = stamp
+		e.asker = asker
 	}
-	c.mu.Unlock()
-	if wait {
-		<-e.done
-	} else {
-		select {
-		case <-e.done:
-		default:
-			return nil, true, nil
-		}
-	}
-	if errors.Is(e.err, context.Canceled) {
-		// A frame's read was canceled as this caller came for it.
-		if wait {
-			return c.get(index, wait, stamp)
-		}
-		return nil, true, nil
-	}
-	return e.brick, false, e.err
+	return e
 }
 
 // read reads a brick and keeps it. A read that is canceled is forgotten, to
@@ -358,16 +372,16 @@ func (c *brickCache) read(ctx context.Context, index int, e *brickEntry) {
 		b, err = c.v.readBrick(ctx, index)
 		<-c.readers
 	case <-ctx.Done():
-		err = context.Canceled
+		err = ctx.Err()
 	}
 	if err != nil && ctx.Err() != nil {
-		err = context.Canceled
+		err = errReadCanceled
 	}
 	c.mu.Lock()
 	e.brick, e.err = b, err
 	e.cancel()
 	switch {
-	case errors.Is(err, context.Canceled):
+	case err == errReadCanceled:
 		delete(c.entries, index)
 	case err == nil:
 		c.reads++
@@ -397,12 +411,13 @@ func (c *brickCache) evict(spare int) {
 	}
 }
 
-// cancelUnwanted ends the reads that frames asked for and that the frame of
-// stamp did not: the camera has moved on.
-func (c *brickCache) cancelUnwanted(stamp uint32) {
+// cancelUnwanted ends the reads that asker's frames asked for last and that
+// wanted says they no longer want: the camera has moved on. Reads another
+// session asked for since are for its own frames to cancel.
+func (c *brickCache) cancelUnwanted(asker *gpuBricks, wanted func(index int) bool) {
 	c.mu.Lock()
-	for _, e := range c.entries {
-		if e.brick == nil && e.err == nil && !e.pinned && e.stamp != stamp {
+	for i, e := range c.entries {
+		if e.brick == nil && e.err == nil && !e.pinned && e.asker == asker && !wanted(i) {
 			e.cancel()
 		}
 	}
@@ -425,7 +440,7 @@ func (c *brickCache) failure() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, e := range c.entries {
-		if e.err != nil && !errors.Is(e.err, context.Canceled) {
+		if e.err != nil && e.err != errReadCanceled {
 			return e.err
 		}
 	}
@@ -489,7 +504,7 @@ func (v *Volume) brickSampleCoarse(m *brickMemo, absent []bool, coarse *coarseVi
 		return v.sample(x, y, z), true
 	}
 	if m.brick == nil || m.index != index {
-		b, _, err := v.cache.get(index, true, 0)
+		b, _, err := v.cache.get(index, true, nil)
 		if err != nil {
 			m.err = err
 			return 0, false

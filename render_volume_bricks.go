@@ -504,7 +504,7 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 			default:
 				var pending bool
 				var err error
-				if brick, pending, err = v.cache.get(int(index), wait, b.clock); pending || err != nil {
+				if brick, pending, err = v.cache.get(int(index), wait, b); pending || err != nil {
 					brick = nil
 				}
 			}
@@ -546,7 +546,7 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 		read := func() (ok bool) {
 			var pending bool
 			var err error
-			if brick, pending, err = v.cache.get(int(w.index), wait, b.clock); pending {
+			if brick, pending, err = v.cache.get(int(w.index), wait, b); pending {
 				st.Pending++
 				return false
 			}
@@ -636,6 +636,18 @@ func (b *gpuBricks) writePages(dev *wgpu.Device, v *Volume) error {
 		}
 	}
 	return nil
+}
+
+// brickReadFrames is how many frames a brick's read outlives the last that
+// wanted it. Each of a session's views counts its own frames on the one
+// clock, so this is also how many views may take turns without one's frames
+// ending another's reads.
+const brickReadFrames = 16
+
+// wantedLately reports whether a recent frame wanted a brick, whether or not
+// it had the allowance or the slot to ask for it.
+func (b *gpuBricks) wantedLately(index int) bool {
+	return b.clock-b.stamp[index] <= brickReadFrames
 }
 
 // absent is which bricks the device does not hold: what a software caster
