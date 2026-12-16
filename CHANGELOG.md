@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.16.0 (2026-12-16)
 
 nt3d can now draw what is inside things. A `Volume` is a dense 3D field of
 samples, drawn as a maximum intensity projection or composited through a
