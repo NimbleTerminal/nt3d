@@ -523,13 +523,13 @@ const brickPageBatch = 64
 // goes, and brings the page table up to date. With wait, it waits for a
 // source's reads; otherwise the bricks still being read are pending, and
 // arrive in a later frame. An upload that waits and has an allowance keeps
-// within it: the coarse copy counts against it, and it reads no more than
-// about as much, so that it returns, with the rest pending, for the next.
-func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool, allowance *int64) error {
+// within it: the coarse copy counts against it, and it reads no more bytes
+// of bricks from a source than reads has left, so that it returns, with the
+// rest pending, for the next.
+func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool, allowance, reads *int64) error {
 	st := &b.stats
 	b.setCounts(b.counts()) // Zero for the first of the frame's draws of this volume.
 	budgeted := wait && *allowance < math.MaxInt64/2
-	readLeft := *allowance
 	for _, w := range b.order {
 		b.stamp[w.index] = b.clock
 	}
@@ -553,11 +553,36 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 			coarseLeft = *allowance
 		}
 	}
+	// affords reports whether a brick may be had of the source: the cache
+	// holds it, or the reads have not run out.
+	affords := func(index int32) bool {
+		return !budgeted || v.source == nil || *reads > 0 || v.cache.holds(int(index))
+	}
+	// fetch is a brick from the source, every read of which goes through it:
+	// pending when it is not to be had now, and counted as Failed when it
+	// could not be read.
+	fetch := func(index int32) (brick *volumeBrick, pending bool) {
+		if !affords(index) {
+			return nil, true
+		}
+		if budgeted && !v.cache.holds(int(index)) {
+			*reads -= int64(v.brickBytes())
+		}
+		brick, pending, err := v.cache.get(int(index), wait, b)
+		if err != nil {
+			st.Failed++
+			st.Err = err
+			return nil, false
+		}
+		return brick, pending
+	}
 	// blurred draws a brick that has no slot from the coarse copy, filling
 	// the brick's part of it first if nothing has: from samples already in
-	// hand, or read now.
-	blurred := func(index int32, brick *volumeBrick) {
+	// hand, or read now. It counts the brick under count, unless it is found
+	// to be one whose read failed.
+	blurred := func(index int32, brick *volumeBrick, count *int) {
 		if b.factor == 0 {
+			*count++
 			return
 		}
 		if !b.coarse[index] && coarseLeft > 0 {
@@ -568,9 +593,8 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 				brick = &b.brick
 			default:
 				var pending bool
-				var err error
-				if brick, pending, err = v.cache.get(int(index), wait, b); pending || err != nil {
-					brick = nil
+				if brick, pending = fetch(index); brick == nil && !pending {
+					return
 				}
 			}
 			if brick != nil {
@@ -582,6 +606,7 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 				g.shared.recordTextureUpload(g.stagingUpload, n, true)
 			}
 		}
+		*count++
 		if b.coarse[index] {
 			st.Coarse++
 		} else {
@@ -591,8 +616,7 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 	for at, w := range b.order {
 		if at > b.tail && b.brickSlot[w.index] < 0 {
 			// A nearer brick took this one's slot, or none is left.
-			st.Missing++
-			blurred(w.index, nil)
+			blurred(w.index, nil, &st.Missing)
 			continue
 		}
 		if b.brickSlot[w.index] >= 0 {
@@ -600,8 +624,11 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 			continue
 		}
 		if *allowance <= 0 {
+			blurred(w.index, nil, &st.Pending)
+			continue
+		}
+		if !affords(w.index) {
 			st.Pending++
-			blurred(w.index, nil)
 			continue
 		}
 		// A brick whose samples nothing has read yet is read first, to learn
@@ -609,27 +636,13 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 		// throughout takes no slot, and is not wanted again. One that is
 		// known to show takes its slot first, and is read only if it has one.
 		learned := v.source == nil || len(known) > 0 && known[w.index]
-		if budgeted && v.source != nil {
-			if readLeft <= 0 {
-				st.Pending++
-				continue
-			}
-			readLeft -= int64(v.brickBytes())
-		}
 		var brick *volumeBrick
 		read := func() (ok bool) {
 			var pending bool
-			var err error
-			if brick, pending, err = v.cache.get(int(w.index), wait, b); pending {
+			if brick, pending = fetch(w.index); pending {
 				st.Pending++
-				return false
 			}
-			if err != nil {
-				st.Failed++
-				st.Err = err
-				return false
-			}
-			return true
+			return brick != nil
 		}
 		if !learned {
 			if !read() {
@@ -642,8 +655,7 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 		}
 		slot := b.takeSlot(at)
 		if slot < 0 {
-			st.Missing++
-			blurred(w.index, brick)
+			blurred(w.index, brick, &st.Missing)
 			continue
 		}
 		var data []byte
@@ -720,6 +732,15 @@ func (b *gpuBricks) writePages(dev *wgpu.Device, v *Volume) error {
 // clock, so this is also how many views may take turns without one's frames
 // ending another's reads.
 const brickReadFrames = 16
+
+// brickLoad is what one call of loadBricks came to, for its own draw: other
+// views' frames may be loading the same bricks, so what the bricks themselves
+// say may be read only under the shared lock, and adds up every view's.
+type brickLoad struct {
+	uploaded  int64
+	remaining int   // Bricks left for a later call: see gpuBricks.remaining.
+	err       error // Of a read of the source that failed.
+}
 
 // remaining is how many bricks the last frame left for another to upload:
 // those pending, and those with no slot whose part of the coarse copy is

@@ -141,6 +141,10 @@ func NewGPUSessionFromProvider(provider gpucontext.DeviceProvider) (*GPUSession,
 // per-view uniforms, instance transforms, depth sort buffers, shadow maps, and
 // supersampling target. Either session may continue rendering after the other
 // is closed; shared device resources are released when the last view closes.
+//
+// Views may be used from different goroutines, but on Metal no two of them
+// should wait for the device at once, as RenderToImage does: gogpu/wgpu can
+// then stop for good.
 func (s *GPUSession) NewView() (*GPUSession, error) {
 	s.g.mu.Lock()
 	if s.g.closed || s.dev == nil {

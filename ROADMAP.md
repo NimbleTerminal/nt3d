@@ -147,6 +147,14 @@ move to Done with their commit; git history has the details.
   layer sets a color target's `writeMask` only when it is above zero, so a
   mask of none becomes the browser's default of all. nt3d's cutout shadow
   shader writes its scratch target to avoid needing one.
+- [ ] **Report the Metal wait that never ends upstream**: two goroutines
+  that wait for one Metal device at once, as two views' `RenderToImage` do,
+  can deadlock in `gogpu/wgpu`. `Device.WaitIdle` takes the frame semaphore's
+  slots and gives them all back while a frame's completion is still to give
+  its own, which then blocks Metal's callback queue. v0.15.0 does it too.
+- [ ] **Read volume sources outside the shared lock**: a call that waits on a
+  `VolumeSource` holds the device's lock while it reads, and so holds up the
+  other views that draw volumes.
 - [ ] **Report the shader translator bug upstream**: WGSL functions named
   `texture…` are miscompiled (an empty body, and the call turned into a
   texture constructor); nt3d avoids the name.

@@ -5,7 +5,9 @@
 package nt3d
 
 import (
+	"errors"
 	"image/color"
+	"sync"
 	"testing"
 	"time"
 
@@ -150,14 +152,165 @@ func TestGPUUploadOfBricksKeepsWithinItsBudget(t *testing.T) {
 		if sent > budget+int64(v.brickBytes())*2 {
 			t.Errorf("call %d, of %d bytes, sent %d", calls, budget, sent)
 		}
-		if n := src.reads.Load() - reads; calls == 0 && n > 2*budget/int64(v.brickBytes())+2 {
-			t.Errorf("the first call, of %d bytes, read %d of %d bricks", budget, n, v.brickCount())
+		if n := src.reads.Load() - reads; n > budget/int64(v.brickBytes())+1 {
+			t.Errorf("call %d, of %d bytes, read %d of %d bricks", calls, budget, n, v.brickCount())
 		}
 	}
 	res, _ := sess.VolumeResidency(v)
 	if remaining > 0 || calls < 3 || !res.Covered() || res.Missing == 0 {
 		t.Errorf("after %d calls, %d remain and the volume is held as %+v; want it covered, with bricks missing", calls, remaining, res)
 	}
+}
+
+// The budget of one Upload is for all the frame's draws together: two nodes
+// that show two volumes read no more between them than one would.
+func TestGPUUploadReadsWithinOneBudgetForEveryDraw(t *testing.T) {
+	sess, err := NewGPUSession(brickedDevice(t, 2048))
+	check(t, err)
+	defer sess.Close()
+	sess.SetVolumeBudget(VolumeBudget{Bytes: 2 << 20})
+	s := NewScene()
+	var sources []*heldSource
+	for i := range 3 {
+		// All but one corner is empty, and so is read and not uploaded.
+		data := make([]uint8, 129*129*129)
+		data[0] = 255
+		v, src := sourced(t, newTestVolume(t, VolumeGrid{Size: [3]int{129, 129, 129}, Uint8: data}), 0)
+		sources = append(sources, src)
+		_, err := s.SetGeometry(string(rune('a'+i)), Geometry{Volume: v, VolumeStyle: VolumeStyle{Transfer: brickTransfer}})
+		check(t, err)
+	}
+	f, err := s.Frame(DefaultCamera().Fit(s.Bounds(), 1), 64, 64)
+	check(t, err)
+	const budget = 400 << 10
+	total := func() (n int64) {
+		for _, src := range sources {
+			n += src.reads.Load()
+		}
+		return n
+	}
+	remaining, calls := 1, 0
+	for ; remaining > 0 && calls < 80; calls++ {
+		before := total()
+		if _, remaining, err = sess.Upload(f, budget); err != nil {
+			t.Fatal(err)
+		}
+		if n := total() - before; n > budget/(33*33*33)+1 {
+			t.Errorf("call %d, of %d bytes, read %d bricks", calls, budget, n)
+		}
+	}
+	if remaining > 0 || calls < 3 {
+		t.Errorf("staging took %d calls and left %d", calls, remaining)
+	}
+}
+
+// A read that fails as the coarse copy is filled, for a brick the atlas has
+// no room for, is reported as any other is: counted, returned by the call
+// that waited, and not left for calls without end. Once the source works
+// the volume is covered.
+func TestGPUVolumeReportsAFailedCoarseRead(t *testing.T) {
+	sess, err := NewGPUSession(brickedDevice(t, 2048))
+	check(t, err)
+	defer sess.Close()
+	held := testPhantom(t, VolumeInt16, [3]int{193, 193, 129}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1})
+	v, src := sourced(t, held, 1) // A cache of one brick: what it does not hold is read again.
+	sess.SetVolumeBudget(VolumeBudget{Bytes: 2 << 20})
+	camera := DefaultCamera().Fit(v.Bounds(), 1)
+	// Learn every brick's range, so that none is read but to be uploaded.
+	for i := range v.brickCount() {
+		if _, _, err := v.cache.get(i, true, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _, f := volumeFrame(t, v, everyBrick(v), camera, 64, 64)
+	c, ok := newVolumeCaster(&f, &f.Draws[0], 64, 64)
+	if !ok {
+		t.Fatal("no caster")
+	}
+	order := &gpuBricks{}
+	order.want(v, &c, true, &f, &f.Draws[0])
+	farthest := v.brickAt(int(order.order[len(order.order)-1].index))
+	broken := errors.New("unplugged")
+	src.fail = func(start [3]int) error {
+		if start == [3]int{farthest[0] * v.brick, farthest[1] * v.brick, farthest[2] * v.brick} {
+			return broken
+		}
+		return nil
+	}
+	if _, _, err := sess.Upload(f, 0); !errors.Is(err, broken) {
+		t.Errorf("an upload whose last brick cannot be read: %v, want the source's error", err)
+	}
+	if res, _ := sess.VolumeResidency(v); res.Failed != 1 || !errors.Is(res.Err, broken) || res.Covered() || res.Resident+res.Coarse+res.Failed != res.Wanted {
+		t.Errorf("held as %+v; want one brick failed and the rest covered", res)
+	}
+	if _, err := sess.RenderToImage(f); !errors.Is(err, broken) {
+		t.Errorf("a picture with a brick that cannot be read: %v, want the source's error", err)
+	}
+	src.fail = nil
+	if _, remaining, err := sess.Upload(f, 0); err != nil || remaining != 0 {
+		t.Errorf("once the source works, an upload leaves %d, %v", remaining, err)
+	}
+	if res, _ := sess.VolumeResidency(v); !res.Covered() || res.Failed != 0 {
+		t.Errorf("once the source works, held as %+v; want it covered", res)
+	}
+}
+
+// Views of a device may stage and draw one volume at once. Each call reports
+// what its own frame came to: the brick that one view's frame cannot read is
+// not an error of another's, which does not want it.
+func TestGPUViewsLoadOneVolumeAtOnce(t *testing.T) {
+	sess, err := NewGPUSession(brickedDevice(t, 2048))
+	check(t, err)
+	defer sess.Close()
+	held := testPhantom(t, VolumeInt16, [3]int{193, 97, 65}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1})
+	v, src := sourced(t, held, 0)
+	broken := errors.New("unplugged")
+	src.fail = func(start [3]int) error {
+		if start == [3]int{} {
+			return broken
+		}
+		return nil
+	}
+	half := func(x, offset float32) Frame {
+		style := everyBrick(v)
+		style.Clip = []VolumeClip{{Normal: nt3dmath.Vec3{X: x}, Offset: offset}}
+		_, _, f := volumeFrame(t, v, style, DefaultCamera().Fit(v.Bounds(), 1), 64, 64)
+		return f
+	}
+	var wg sync.WaitGroup
+	var picture sync.Mutex
+	for k, f := range []Frame{half(1, 100), half(1, 100), half(-1, -90)} {
+		view, err := sess.NewView()
+		check(t, err)
+		defer view.Close()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			bad := k == 2 // This one's half has the brick that fails.
+			for i := range 12 {
+				budget := int64(300 << 10)
+				if i%3 == 2 {
+					budget = 0
+				}
+				if _, _, err := view.Upload(f, budget); err != nil && (!bad || !errors.Is(err, broken)) {
+					t.Errorf("view %d: Upload: %v", k, err)
+				} else if err == nil && bad && budget == 0 {
+					t.Errorf("view %d: an upload of everything did not report the brick it could not read", k)
+				}
+				// One picture at a time: two views that wait on a Metal device
+				// at once can stop for good in gogpu/wgpu's WaitIdle.
+				picture.Lock()
+				_, err := view.RenderToImage(f)
+				picture.Unlock()
+				if errors.Is(err, broken) != bad || err != nil && !bad {
+					t.Errorf("view %d: RenderToImage: %v", k, err)
+				}
+				_, _ = view.VolumeResidency(v)
+				_, _, _ = view.UploadRemaining(f)
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 // A lit volume in bricks is lit at a brick's faces as the volume held whole

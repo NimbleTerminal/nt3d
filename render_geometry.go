@@ -1323,6 +1323,9 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 		return itemBytes, nil
 	}
 
+	// What the call may read of volumes' sources: as much as it may upload,
+	// for all its draws together.
+	volumeReads := budgetBytes
 	for pos := range f.Draws {
 		i := f.drawIndex(pos)
 		d := &f.Draws[i]
@@ -1343,7 +1346,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 			if err != nil {
 				return uploadedBytes, remaining, err
 			}
-			if b := h.shared.bricks; b != nil {
+			if h.shared.bricks != nil {
 				// The bricks the frame's camera can show, if it has one, and
 				// every brick otherwise, as far as the budget of bytes goes.
 				allowance := int64(math.MaxInt64)
@@ -1351,15 +1354,15 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 					allowance = max(0, budgetBytes-uploadedBytes)
 				}
 				c, ok := newVolumeCaster(&f, d, f.Width, f.Height)
-				added, err = g.loadBricks(dev, v, h, &c, ok, &f, d, true, &allowance)
-				uploadedBytes += added
-				if err == nil && b.stats.Err != nil {
-					err = fmt.Errorf("nt3d: reading a volume's source: %w", b.stats.Err)
+				loaded, err := g.loadBricks(dev, v, h, &c, ok, &f, d, true, &allowance, &volumeReads)
+				uploadedBytes += loaded.uploaded
+				if err == nil {
+					err = loaded.err
 				}
 				if err != nil {
 					return uploadedBytes, remaining, err
 				}
-				if b.remaining() > 0 {
+				if loaded.remaining > 0 {
 					remaining++
 				}
 			}

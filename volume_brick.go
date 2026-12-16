@@ -355,6 +355,14 @@ func (c *brickCache) get(index int, wait bool, asker *gpuBricks) (b *volumeBrick
 	}
 }
 
+// holds reports whether a brick can be had without reading the source: it is
+// cached, or its read is under way or has failed.
+func (c *brickCache) holds(index int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.entries[index] != nil
+}
+
 // ask is the entry of a brick, its read started if there is none; nil when
 // the read would have to wait behind too many others and the caller does not
 // wait for it.

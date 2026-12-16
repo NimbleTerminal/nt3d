@@ -784,30 +784,44 @@ func (g *gpuRenderer) labelsRemaining(l *VolumeLabels) int64 {
 }
 
 // loadBricks readies the bricks of a held volume that a draw wants, where
-// the volume is drawn in bricks, and returns the bytes uploaded. c is the
-// draw's caster, if it has one.
-func (g *gpuRenderer) loadBricks(dev *wgpu.Device, v *Volume, h *gpuVolume, c *volumeCaster, ok bool, f *Frame, d *Draw, wait bool, allowance *int64) (int64, error) {
+// the volume is drawn in bricks. c is the draw's caster, if it has one;
+// allowance is the bytes it may upload, and reads the bytes of bricks that
+// an upload with an allowance may read from a source.
+func (g *gpuRenderer) loadBricks(dev *wgpu.Device, v *Volume, h *gpuVolume, c *volumeCaster, ok bool, f *Frame, d *Draw, wait bool, allowance, reads *int64) (done brickLoad, err error) {
 	b := h.shared.bricks
 	if b == nil {
-		return 0, nil
+		return done, nil
 	}
 	g.shared.mu.Lock()
 	defer g.shared.mu.Unlock()
 	b.clock = g.shared.volume.clock
 	before, counts := *allowance, b.counts()
+	sourceErr := counts.err
+	counts.err = nil // So that an error afterwards is this draw's.
+	b.setCounts(counts)
 	b.want(v, c, ok, f, d)
-	err := b.load(g, dev, v, wait, allowance)
+	err = b.load(g, dev, v, wait, allowance, reads)
 	if err == nil && wait && ok && c.lit && v.source != nil {
 		// Reading the bricks may have shown which ones have light taken
 		// from a brick beside them: a picture that waits has those too.
 		b.setCounts(counts)
 		b.want(v, c, ok, f, d)
-		err = b.load(g, dev, v, wait, allowance)
+		err = b.load(g, dev, v, wait, allowance, reads)
 	}
 	if v.source != nil {
 		v.cache.cancelUnwanted(b, b.wantedLately)
 	}
-	return before - *allowance, err
+	done.uploaded, done.err = before-*allowance, b.stats.Err
+	done.remaining = b.remaining() - counts.pending
+	if b.factor > 0 {
+		done.remaining -= counts.blank
+	}
+	if done.err != nil {
+		done.err = fmt.Errorf("nt3d: reading a volume's source: %w", done.err)
+	} else {
+		b.stats.Err = sourceErr
+	}
+	return done, err
 }
 
 // volumeResidency is what the device holds of a volume.
@@ -916,12 +930,12 @@ func (g *gpuRenderer) prepareVolumes(dev *wgpu.Device, f Frame) error {
 			failed = err
 			continue
 		}
-		if _, err = g.loadBricks(dev, caster.vol, h, &caster, true, &f, d, wait, &allowance); err != nil {
-			failed = err
-			continue
+		loaded, err := g.loadBricks(dev, caster.vol, h, &caster, true, &f, d, wait, &allowance, &allowance)
+		if err == nil && wait {
+			err = loaded.err
 		}
-		if r := h.shared.bricks; wait && r != nil && r.stats.Err != nil {
-			failed = fmt.Errorf("nt3d: reading a volume's source: %w", r.stats.Err)
+		if err != nil {
+			failed = err
 			continue
 		}
 		if f.sceneLive != nil {

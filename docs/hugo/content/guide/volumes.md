@@ -206,7 +206,7 @@ if r, ok := session.VolumeResidency(volume); ok && !r.Complete() {
 
 `Complete` says every wanted brick was drawn in full, and `Covered` that every one was drawn in full or coarse: a picture that is covered and not complete is whole, and blurred somewhere. While bricks are pending, draw again; where they are missing, the budget is what it is, and the picture is the best it allows.
 
-`GPUSession.Warm`, `RenderToImage`, and the renderers that return pictures load everything the frame wants before they return, as `GPUSession.Upload` does when it is given no budget. An `Upload` with a budget of bytes keeps about within it, the coarse copy and the labels included, reads no more than about as much of a source, and says what is left for the next call.
+`GPUSession.Warm`, `RenderToImage`, and the renderers that return pictures load everything the frame wants before they return, as `GPUSession.Upload` does when it is given no budget. An `Upload` with a budget of bytes keeps about within it, the coarse copy and the labels included, reads no more than about as much of a source for all the frame's draws together, and says what is left for the next call. A call that waits on a source holds up the other views of its device that draw volumes until it returns: where the source is slow, stage with small budgets, or let `Render` load in the background.
 
 ### Samples from a source
 
