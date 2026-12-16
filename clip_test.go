@@ -347,6 +347,50 @@ func TestPickNarrowsAlongAnArrowsHead(t *testing.T) {
 	}
 }
 
+// A plane through an arrow's head cuts the head where it passes, and the
+// part it leaves is drawn at the size it had and is picked; nothing is
+// picked where nothing is drawn. Cutting an arrow's tail does not shrink its
+// head either.
+func TestNodeClipCutsAcrossAnArrowsHead(t *testing.T) {
+	s := NewScene()
+	s.SetLook(Look{Lighting: even, Background: color.RGBA{A: 255}})
+	id, err := s.SetGeometry("arrow", Geometry{Arrows: []Arrow{{Start: nt3dmath.Vec3{X: -3}, End: nt3dmath.Vec3{X: 3}, Width: 4, HeadSize: 32, Color: color.RGBA{255, 255, 255, 255}}}})
+	check(t, err)
+	camera := lookAlong(nt3dmath.Vec3{Z: 20}, nt3dmath.Vec3{Z: -1}, nt3dmath.Vec3{Y: 1}, 4, 100)
+	lit := func(c color.RGBA) bool { return c.R > 100 }
+	whole := clipPicture(t, s, camera)
+	// 16 pixels to a unit: the head is pixels 80 to 112 along row 64, and 16
+	// pixels to either side of it where it begins.
+	for name, c := range map[string]struct {
+		plane ClipPlane
+		kept  func(x int) bool
+	}{
+		"its tip cut off":       {ClipPlane{Normal: nt3dmath.Vec3{X: -1}, Offset: -2}, func(x int) bool { return x < 96 }},
+		"all but its head cut":  {ClipPlane{Normal: nt3dmath.Vec3{X: 1}, Offset: 1}, func(x int) bool { return x >= 80 }},
+		"all but its point cut": {ClipPlane{Normal: nt3dmath.Vec3{X: 1}, Offset: 2}, func(x int) bool { return x >= 96 }},
+	} {
+		check(t, s.SetNodeClip(id, []ClipPlane{c.plane}))
+		cut := clipPicture(t, s, camera)
+		f, err := s.StillFrame(camera, 128, 128)
+		check(t, err)
+		var drawn, picked int
+		for y := 44; y < 84; y++ {
+			for x := range 128 {
+				want := c.kept(x) && lit(at(whole, x, y))
+				if lit(at(cut, x, y)) != want {
+					drawn++
+				}
+				if (s.Pick(camera, f, float32(x)+.5, float32(y)+.5, 0) != nil) != want {
+					picked++
+				}
+			}
+		}
+		if drawn > 0 || picked > 0 {
+			t.Errorf("an arrow with %s: %d pixels drawn and %d picked that should not be, or the reverse", name, drawn, picked)
+		}
+	}
+}
+
 // What a node's clip planes cut away casts no shadow.
 func TestNodeClipCutsShadows(t *testing.T) {
 	s := NewScene()

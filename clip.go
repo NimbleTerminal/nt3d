@@ -336,37 +336,29 @@ func validateFrameClip(f *Frame) error {
 	return nil
 }
 
-// clipStroke is the part of a segment, in a draw's local coordinates, that
-// its clip planes leave, and whether they leave any: its ends moved along
-// it, their colors with them.
-func clipStroke(planes []ClipPlane, world *nt3dmath.Mat4, a, b Vertex) (Vertex, Vertex, bool) {
+// clipSpan is the stretch of a segment, from a to b in a draw's local
+// coordinates, that clip planes in the frame's space leave, as fractions of
+// it, and whether they leave any. Strokes are drawn whole but for what lies
+// outside it, as the GPU draws them: a cut through an arrow's head leaves
+// the rest of the head as it was.
+func clipSpan(planes []ClipPlane, world *nt3dmath.Mat4, a, b nt3dmath.Vec3) (from, to float32, ok bool) {
+	from, to = 0, 1
 	if len(planes) == 0 {
-		return a, b, true
+		return from, to, true
 	}
-	wa, wb := world.Point(a.Position), world.Point(b.Position)
-	t0, t1 := float32(0), float32(1)
+	wa, wb := world.Point(a), world.Point(b)
 	for i := range planes {
 		da, db := planes[i].Normal.Dot(wa)-planes[i].Offset, planes[i].Normal.Dot(wb)-planes[i].Offset
 		switch {
 		case da < 0 && db < 0:
-			return a, b, false
+			return 0, 0, false
 		case da < 0:
-			t0 = max(t0, da/(da-db))
+			from = max(from, da/(da-db))
 		case db < 0:
-			t1 = min(t1, da/(da-db))
+			to = min(to, da/(da-db))
 		}
 	}
-	if !(t1 > t0) {
-		return a, b, false
-	}
-	from, to := a, b
-	if t0 > 0 {
-		from = interpolateVertex(a, b, float64(t0))
-	}
-	if t1 < 1 {
-		to = interpolateVertex(a, b, float64(t1))
-	}
-	return from, to, true
+	return from, to, to > from
 }
 
 // clipCorners is the part of a polygon, given by corners that know their

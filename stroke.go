@@ -100,8 +100,9 @@ func mixStroke(linear bool, a, b color.RGBA, t float32) color.RGBA {
 }
 
 // fog, when given, fogs a color at a world-space fraction of the way from a
-// to b.
-func rasterStroke(f Frame, a, b Vertex, width, headSize, bias float32, put func(int, int, float32, color.RGBA), fog func(color.RGBA, float32) color.RGBA) {
+// to b. Only the stretch between the fractions from and to of the way is
+// drawn (clipSpan).
+func rasterStroke(f Frame, a, b Vertex, from, to, width, headSize, bias float32, put func(int, int, float32, color.RGBA), fog func(color.RGBA, float32) color.RGBA) {
 	s, ok := projectStroke(f, a.Position, b.Position)
 	if !ok {
 		return
@@ -136,6 +137,9 @@ func rasterStroke(f Frame, a, b Vertex, width, headSize, bias float32, put func(
 				t = along / s.length
 			}
 			wt := s.worldT(t)
+			if from > 0 && wt < from || to < 1 && wt > to {
+				continue
+			}
 			c := mixStroke(f.Linear, a.Color, b.Color, wt)
 			if fog != nil {
 				c = fog(c, wt)

@@ -193,7 +193,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 	}
 	dynWidth := lineWidth(f.DynamicLineWidth) * px
 	for i := 0; i+1 < len(f.DynamicLines); i += 2 {
-		rasterStroke(f, f.DynamicLines[i], f.DynamicLines[i+1], dynWidth, 0, .00002, dst.put, strokeFog(f.DynamicLines[i].Position, f.DynamicLines[i+1].Position))
+		rasterStroke(f, f.DynamicLines[i], f.DynamicLines[i+1], 0, 1, dynWidth, 0, .00002, dst.put, strokeFog(f.DynamicLines[i].Position, f.DynamicLines[i+1].Position))
 	}
 	// Interactive frames sample screen-space marks (points, lines, arrows),
 	// which stay legible thinned. Every triangle is drawn: sampling surfaces
@@ -421,24 +421,21 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		}
 		lineStep := 2 * sampled(len(g.Lines)/2, 20000)
 		for i := 0; i+1 < len(g.Lines); i += lineStep {
-			a, b, ok := clipStroke(clip, &world, g.Lines[i], g.Lines[i+1])
+			a, b := g.Lines[i], g.Lines[i+1]
+			from, to, ok := clipSpan(clip, &world, a.Position, b.Position)
 			if !ok {
 				continue
 			}
-			rasterStroke(local, a, b, lineWidth(g.LineWidth)*px, 0, lineBias, put, strokeFog(world.Point(a.Position), world.Point(b.Position)))
+			rasterStroke(local, a, b, from, to, lineWidth(g.LineWidth)*px, 0, lineBias, put, strokeFog(world.Point(a.Position), world.Point(b.Position)))
 		}
 		arrowStep := sampled(len(g.Arrows), 10000)
 		for i := 0; i < len(g.Arrows); i += arrowStep {
 			a := g.Arrows[i]
-			start, end, ok := clipStroke(clip, &world, Vertex{Position: a.Start, Color: a.Color}, Vertex{Position: a.End, Color: a.Color})
+			from, to, ok := clipSpan(clip, &world, a.Start, a.End)
 			if !ok {
 				continue
 			}
-			head := a.HeadSize * px
-			if end.Position != a.End {
-				head = 0 // Its head is cut away.
-			}
-			rasterStroke(local, start, end, lineWidth(a.Width)*px, head, 0, put, strokeFog(world.Point(start.Position), world.Point(end.Position)))
+			rasterStroke(local, Vertex{Position: a.Start, Color: a.Color}, Vertex{Position: a.End, Color: a.Color}, from, to, lineWidth(a.Width)*px, a.HeadSize*px, 0, put, strokeFog(world.Point(a.Start), world.Point(a.End)))
 		}
 	}
 
@@ -521,9 +518,9 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			}
 			wa, wb := world.Point(a.pos), world.Point(b.pos)
 			if !isTrans && !isCutout {
-				from, to, ok := clipStroke(f.Draws[gi].Clip, &world, Vertex{Position: a.pos, Color: ink}, Vertex{Position: b.pos, Color: ink})
+				from, to, ok := clipSpan(f.Draws[gi].Clip, &world, a.pos, b.pos)
 				if ok {
-					rasterStroke(local, from, to, width, 0, lineBias, dst.put, strokeFog(world.Point(from.Position), world.Point(to.Position)))
+					rasterStroke(local, Vertex{Position: a.pos, Color: ink}, Vertex{Position: b.pos, Color: ink}, from, to, width, 0, lineBias, dst.put, strokeFog(wa, wb))
 				}
 				continue
 			}
