@@ -280,3 +280,30 @@ func TestSurfaceIsCappedWhereAPlaneCutsIt(t *testing.T) {
 		t.Errorf("the cap's area is %v; want %v", area, want)
 	}
 }
+
+// The first piece of a surface kept in pieces of one cube is that cube's
+// part of it, and not the whole: no piece is taken for no limits.
+func TestSurfaceInPiecesOfOneCube(t *testing.T) {
+	n := [3]int{3, 3, 3}
+	labels := make([]byte, 27)
+	labels[13] = 1 // The middle sample alone.
+	whole, err := SurfaceGrid(n, m.Identity(), labels, 1, color.RGBA{255, 0, 0, 255})
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for i := range 4 * 4 * 4 {
+		lo := [3]int{i%4 - 1, i/4%4 - 1, i/16 - 1}
+		g, err := SurfaceGridWith(n, m.Identity(), labels, 1, color.RGBA{255, 0, 0, 255}, Options{Lo: lo, Hi: [3]int{lo[0] + 1, lo[1] + 1, lo[2] + 1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 && len(g.Indices) != 0 {
+			t.Errorf("the first piece, far from the label, has %d triangles", len(g.Indices)/3)
+		}
+		total += len(g.Indices)
+	}
+	if total != len(whole.Indices) {
+		t.Errorf("the pieces have %d triangles together; the surface has %d", total/3, len(whole.Indices)/3)
+	}
+}

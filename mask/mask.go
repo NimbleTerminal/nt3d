@@ -162,7 +162,7 @@ type Options struct {
 	// of fewer triangles, coarser by about the cell. Less than 2 merges
 	// none.
 	Simplify int
-	// Lo and Hi, when Hi is not zero, make the surface of only the cubes
+	// Lo and Hi, when they are not both zero, make the surface of only the cubes
 	// from Lo up to, not including, Hi: one piece of the whole surface,
 	// which joins its neighbors exactly. Cubes are counted from -1, the
 	// one between the field's first sample and the background beyond it,
@@ -201,7 +201,7 @@ func SurfaceGridWith(n [3]int, g m.Mat4, labels []byte, label byte, tint color.R
 		return out, ErrMask
 	}
 	lo, hi := [3]int{-1, -1, -1}, n
-	if o.Hi != ([3]int{}) {
+	if o.Lo != ([3]int{}) || o.Hi != ([3]int{}) {
 		for k := range 3 {
 			lo[k], hi[k] = max(o.Lo[k], -1), min(o.Hi[k], n[k])
 		}
