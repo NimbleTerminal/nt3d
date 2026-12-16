@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A `GPUSession` no longer panics when a few hundred labels or fewer change at once on a volume drawn in bricks.
+
 ## v0.16.0 (2026-12-16)
 
 nt3d can now draw what is inside things. A `Volume` is a dense 3D field of

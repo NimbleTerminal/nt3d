@@ -142,3 +142,32 @@ func TestGPUVolumeLabelsMatchSoftware(t *testing.T) {
 		}
 	}
 }
+
+// A brush that changes a single label of a volume drawn in bricks uploads
+// that label, and the volume is drawn on as it was.
+func TestGPUVolumeLabelsChangeOneAtATimeInBricks(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	sess, err := NewGPUSession(dev)
+	check(t, err)
+	defer sess.Close()
+	v, _ := sourced(t, testPhantom(t, VolumeInt16, [3]int{105, 45, 40}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1}), 0)
+	labels, err := NewVolumeLabels(v.Size(), make([]uint8, 105*45*40))
+	check(t, err)
+	cut := VolumeClip{Normal: nt3dmath.Vec3{Z: 1}, Offset: 20}
+	s := NewScene()
+	_, err = s.SetGeometry("volume", Geometry{Volume: v, VolumeLabels: labels, VolumeStyle: VolumeStyle{Mode: VolumeComposite, Transfer: brickTransfer,
+		Clip: []VolumeClip{cut}, Sections: []VolumeSection{{Plane: cut}}, Labels: []VolumeLabel{{}, {Color: color.RGBA{255, 0, 0, 255}}}}})
+	check(t, err)
+	for i := range 4 {
+		f, err := s.Frame(DefaultCamera().Fit(v.Bounds(), 1), 96, 96)
+		check(t, err)
+		got, err := sess.RenderToImage(f)
+		check(t, err)
+		want, err := NewSoftwareRenderer().Render(f)
+		check(t, err)
+		if mean, far := volumeDiff(want, got); mean > .5 || far > .005 {
+			t.Errorf("after %d labels, differs from software by a mean of %.3f, %.2f%% far", i, mean, far*100)
+		}
+		check(t, labels.Update([3]int{50 + i, 20, 20}, [3]int{1, 1, 1}, []uint8{1}))
+	}
+}

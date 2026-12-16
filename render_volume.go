@@ -989,9 +989,11 @@ func (g *gpuRenderer) prepareVolumes(dev *wgpu.Device, f Frame) error {
 		if b := h.shared.bricks; b != nil {
 			draw.pages, draw.coarse, draw.ranges = b.pagesView, b.proxyView, b.rangesView
 			// The uniform was written before the bricks were made: its
-			// coarse factor is the atlas's.
-			binary.LittleEndian.PutUint32(vs.scratch[volumeFactorOffset:], math.Float32bits(float32(b.factor)))
-			if err = dev.Queue().WriteBuffer(draw.uniform, volumeFactorOffset, vs.scratch[volumeFactorOffset:volumeFactorOffset+4]); err != nil {
+			// coarse factor is the atlas's. The scratch that held it has
+			// held labels since.
+			var factor [4]byte
+			binary.LittleEndian.PutUint32(factor[:], math.Float32bits(float32(b.factor)))
+			if err = dev.Queue().WriteBuffer(draw.uniform, volumeFactorOffset, factor[:]); err != nil {
 				failed = err
 				continue
 			}
