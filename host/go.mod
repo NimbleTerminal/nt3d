@@ -3,7 +3,7 @@ module nimbleterminal.dev/nt3d/host
 go 1.26.8
 
 require (
-	github.com/go-webgpu/goffi v0.6.8
+	github.com/go-webgpu/goffi v0.6.9-0.20261213231421-384c00c72a45
 	github.com/gogpu/gogpu v0.56.0
 	github.com/gogpu/gpucontext v0.32.1
 	github.com/gogpu/gputypes v0.9.2
