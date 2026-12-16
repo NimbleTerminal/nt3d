@@ -23,11 +23,13 @@ const (
 // blendOrder lists the drawn geometries with transparent triangles,
 // blended points or a volume in the order they are blended: farthest first, by the clip-space depth of their
 // bounds' centers, which grows away from the viewer in both projections.
-// Ties keep the frame's order.
+// Ties keep the frame's order. Points on top of everything come last, after
+// all the rest.
 func (f Frame) blendOrder(drawn []bool) []int {
 	type entry struct {
 		index int
 		depth float32
+		onTop bool
 	}
 	var entries []entry
 	for pos := range f.Draws {
@@ -39,10 +41,15 @@ func (f Frame) blendOrder(drawn []bool) []int {
 		}
 		b := blendBounds(g)
 		_, _, z, _ := f.Matrix.Mul(f.Draws[i].world()).Transform(b.Min.Add(b.Max).Scale(.5))
-		entries = append(entries, entry{i, z})
+		entries = append(entries, entry{i, z, d.pointsOnTop()})
 	}
 	slices.SortStableFunc(entries, func(a, b entry) int {
 		switch {
+		case a.onTop != b.onTop:
+			if b.onTop {
+				return -1
+			}
+			return 1
 		case a.depth > b.depth:
 			return -1
 		case a.depth < b.depth:
@@ -55,6 +62,12 @@ func (f Frame) blendOrder(drawn []bool) []int {
 		order[i] = e.index
 	}
 	return order
+}
+
+// pointsOnTop reports whether a draw is blended points that SetNodeOnTop has
+// put on top of everything, which Gaussian splats are not.
+func (d *Draw) pointsOnTop() bool {
+	return d.OnTop && d.blendedPoints() && d.Geometry.PointStyle.Shape != GaussianPoint
 }
 
 // blendBounds is a blended geometry's bounds, computed if the frame left them out.
@@ -97,8 +110,13 @@ type blendPlan struct {
 	shared       int
 	sharedSlices [2]int
 	bySlice      [][]int // per slice (64), frame geometry indices of transparent meshes, additive point geometries and volumes, in blendOrder
-	near, far    float32 // clip-space depth range over the eight bounds corners of every blended geometry, from the near plane on
-	points       int     // total alpha points in slots
+	// onTop is the additive points on top of everything, drawn after the
+	// last slice. Alpha points on top are slots like the rest, the last of
+	// them, whose keys all fall in the last slice (depthRange).
+	onTop     []int
+	tops      []bool  // Per slot, whether it is on top.
+	near, far float32 // clip-space depth range over the eight bounds corners of every blended geometry, from the near plane on
+	points    int     // total alpha points in slots
 }
 
 // planBlend plans the drawn geometries' blended work. A frame with more
@@ -153,6 +171,10 @@ func (f Frame) planBlend(drawn []bool) (blendPlan, error) {
 			if f.Cull || !g.Bounds.IsValid() {
 				span = [2]int{max(0, plan.sliceOf(spans[o][1])-1), min(blendSlices-1, plan.sliceOf(spans[o][0])+1)}
 			}
+			if d.pointsOnTop() {
+				span = [2]int{blendSlices - 1, blendSlices - 1}
+			}
+			plan.tops = append(plan.tops, d.pointsOnTop())
 			slot := len(plan.slots) - 1
 			plan.slotSlices = append(plan.slotSlices, span)
 			plan.keySlots = append(plan.keySlots, slot)
@@ -166,6 +188,10 @@ func (f Frame) planBlend(drawn []bool) (blendPlan, error) {
 			plan.points += d.pointCount()
 		}
 		if (!f.OIT && d.transparent()) || d.blendedPoints() && g.PointStyle.Blend == AdditiveBlend || d.volume() {
+			if d.pointsOnTop() {
+				plan.onTop = append(plan.onTop, gi)
+				continue
+			}
 			b := blendBounds(g)
 			_, _, z, _ := f.Matrix.Mul(f.Draws[gi].world()).Transform(b.Min.Add(b.Max).Scale(.5))
 			s := plan.sliceOf(z)
@@ -202,10 +228,12 @@ func oitWeight(z, alpha float32) float32 {
 // depth16 quantizes a clip-space depth over the plan's range to 16 bits,
 // farthest 0 and nearest 65535, finer near the viewer by a square root. A
 // plan with a single depth puts everything at 65535.
-func (p *blendPlan) depth16(z float32) uint32 {
+func (p *blendPlan) depth16(z float32) uint32 { return depth16(z, p.near, p.far) }
+
+func depth16(z, near, far float32) uint32 {
 	var t float32
-	if p.far > p.near {
-		t = min(1, max(0, (z-p.near)/(p.far-p.near)))
+	if far > near {
+		t = min(1, max(0, (z-near)/(far-near)))
 	}
 	if t != t { // NaN
 		t = 0
@@ -214,12 +242,24 @@ func (p *blendPlan) depth16(z float32) uint32 {
 	return 65535 - q
 }
 
+// depthRange is the depths a slot's keys quantize: the plan's, or, for a slot
+// on top of everything, ones so far apart that all the plan's fall in the
+// last slice, still in order there. Of 64 slices, the last holds the depths
+// whose root is under a 64th of the range's: the nearest 4096th of it.
+func (p *blendPlan) depthRange(slot int) (near, far float32) {
+	if slot < len(p.tops) && p.tops[slot] && p.far > p.near {
+		return p.near, p.near + (p.far-p.near)*4100
+	}
+	return p.near, p.far
+}
+
 // key orders a point of slot at depth z: slice, then the slot its keys
 // carry (keySlots), then depth, each ascending, so a sort draws far to near
 // within a slot's slice, and the clouds of the shared slot as one. A slot
 // past the limit is clamped to the last, never spilling into the slice bits.
 func (p *blendPlan) key(slot int, z float32) uint32 {
-	k := p.depth16(z)
+	near, far := p.depthRange(slot)
+	k := depth16(z, near, far)
 	if slot < len(p.keySlots) {
 		slot = p.keySlots[slot]
 	}

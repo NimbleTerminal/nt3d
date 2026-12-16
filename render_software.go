@@ -517,14 +517,20 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 				width = f.outlineWidth(g.Outline, m[3]*mid.X+m[7]*mid.Y+m[11]*mid.Z+m[15], px)
 			}
 			wa, wb := world.Point(a.pos), world.Point(b.pos)
+			from, to, kept := clipSpan(f.Draws[gi].Clip, &world, a.pos, b.pos)
 			if !isTrans && !isCutout {
-				from, to, ok := clipSpan(f.Draws[gi].Clip, &world, a.pos, b.pos)
-				if ok {
+				if kept {
 					rasterStroke(local, Vertex{Position: a.pos, Color: ink}, Vertex{Position: b.pos, Color: ink}, from, to, width, 0, lineBias, dst.put, strokeFog(wa, wb))
 				}
 				continue
 			}
+			if !kept {
+				continue
+			}
 			rasterCreaseStroke(local, a.pos, b.pos, width, lineBias, func(x, y int, z, wt float32) {
+				if from > 0 && wt < from || to < 1 && wt > to {
+					return
+				}
 				uv := materialUV(g.Material, UV{a.uv.U*(1-wt) + b.uv.U*wt, a.uv.V*(1-wt) + b.uv.V*wt})
 				wp := wa.Add(wb.Sub(wa).Scale(wt))
 				texAlpha := float32(1)
@@ -786,6 +792,12 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			pointClip, pointOnTop = s.clip, s.onTop
 			drawPoint(s.g, s.world, &s.m, int(i), s.step, s.shFromWorld, scale)
 		}
+	}
+	for _, gi := range plan.onTop {
+		g, world := &f.Draws[gi].Geometry, f.Draws[gi].world()
+		m := f.Matrix.Mul(world)
+		pointClip, pointOnTop = f.Draws[gi].Clip, true
+		drawPointsUnsorted(g, world, &m)
 	}
 	for pos := range f.Draws {
 		gi := f.drawIndex(pos)

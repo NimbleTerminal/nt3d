@@ -895,6 +895,9 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []i
 		if geom.Material.doubleSided() {
 			flags |= 1 << 8
 		}
+		if d.capped() {
+			flags |= 1 << 9 // drawCap draws a group's caps, or none of them.
+		}
 		k := geomGroupKey{
 			geometry:     key,
 			outline:      geom.Outline,

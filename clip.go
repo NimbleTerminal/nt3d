@@ -55,9 +55,9 @@ func (c ClipPlane) validate() error {
 
 // Resolve is the plane as it lies in a volume's local coordinates when
 // seen along a direction: a plane that is not Facing is itself, and one
-// that is becomes the fixed plane square to toward, the view direction in
-// the volume's local coordinates, at its Offset beyond the center of
-// bounds. Frame.VolumeView gives a frame's view direction for a node.
+// that is becomes the fixed plane with toward for its normal, at its Offset
+// beyond the center of bounds. Frame.VolumeView gives that normal for a
+// frame's view of a node.
 func (c ClipPlane) Resolve(bounds nt3dmath.AABB, toward nt3dmath.Vec3) ClipPlane {
 	if !c.Facing {
 		return c
@@ -187,8 +187,8 @@ func (s *Scene) NodeClipCap(id NodeID) (ClipCap, error) {
 
 // capNormal is the way a cap faces where the back of a cut surface shows
 // at a point of the frame's space: out through the plane the eye's ray
-// came in by, the last of the planes it crossed before the point. It
-// reports false when the ray crossed none, and the back is seen some other
+// came in by, the last of the planes it crossed on its way to the point. A
+// plane that does not cut away the eye itself was not crossed. It reports false when the ray crossed none, and the back is seen some other
 // way.
 func capNormal(f *Frame, planes []ClipPlane, world nt3dmath.Vec3) (nt3dmath.Vec3, bool) {
 	dir := f.Forward
@@ -198,7 +198,7 @@ func capNormal(f *Frame, planes []ClipPlane, world nt3dmath.Vec3) (nt3dmath.Vec3
 	best, found := float32(0), -1
 	for i := range planes {
 		denom := planes[i].Normal.Dot(dir)
-		if !(denom > 0) {
+		if !(denom > 0) || f.Perspective && !planes[i].cuts(f.Eye) {
 			continue
 		}
 		// Where along the ray the plane is, from the point: behind it.

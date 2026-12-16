@@ -138,7 +138,7 @@ func buildShadowFace(f *Frame, drawn []bool, view shadowView) *shadowMap {
 		if !drawn[gi] {
 			continue
 		}
-		world := f.Draws[gi].world()
+		world, hooked := f.Draws[gi].world(), hasShaderHook(g)
 		var normals nt3dmath.Mat4
 		if g.Material != nil && g.Material.cutout() && g.Material.Shader != nil {
 			inv, _ := world.InverseAffine()
@@ -169,8 +169,9 @@ func buildShadowFace(f *Frame, drawn []bool, view shadowView) *shadowMap {
 			}
 			var storage [4]clipCorner
 			polygon := clipNear(corners, &storage)
-			if clip := f.Draws[gi].Clip; len(clip) > 0 {
-				// What the node's planes cut away casts no shadow.
+			if clip := f.Draws[gi].Clip; len(clip) > 0 && !hooked {
+				// What the node's planes cut away casts no shadow, but for a
+				// geometry with a shader hook, which casts all of its own.
 				polygon = clipCorners(polygon, clip)
 			}
 			for k := 1; k+1 < len(polygon); k++ {

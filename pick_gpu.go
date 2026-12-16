@@ -358,6 +358,9 @@ func (slot *pickSlot) decode(h *GPUHit) error {
 	case kind == TrianglePrimitive:
 		h.Datum = int(datum)
 	}
+	if kind == PointPrimitive && d.OnTop && g.PointStyle.Shape != GaussianPoint {
+		h.Depth = 0 // Where it is drawn, as Scene.Pick has it; depth is its own.
+	}
 	if f.ok {
 		nx := 2*(float32(slot.fx)+.5)/float32(f.w) - 1
 		ny := 1 - 2*(float32(slot.fy)+.5)/float32(f.h)

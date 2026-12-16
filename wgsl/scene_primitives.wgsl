@@ -54,6 +54,7 @@ fn meshOutput(vi:u32,ii:u32,side:f32)->Out {let p=items[vi];let bc=instanceBaseC
  var o:Out;o.uv=vec2<f32>(0.0);o.flags=vec4<f32>(0.0);o.color=vec4<f32>(0.0);
  if inst.normal[3][3]==0.0 {o.clip=vec4<f32>(0.0,0.0,2.0,1.0);return o;}
  var wp=(inst.world*vec4<f32>(p.a.xyz,1.0)).xyz;
+ o.world=wp;o.rect.w=f32(clipSet(inst.normal[3].z));
  let off=inst.absorption.x;
  if off>0.0 {
   var dir=u.forward.xyz;
@@ -63,7 +64,7 @@ fn meshOutput(vi:u32,ii:u32,side:f32)->Out {let p=items[vi];let bc=instanceBaseC
  o.clip=u.matrix*vec4<f32>(wp,1.0);
  return o;
 }
-@fragment fn fs_holdout(o:Out)->@location(0) vec4<f32> {return vec4<f32>(0.0);}
+@fragment fn fs_holdout(o:Out)->@location(0) vec4<f32> {if clipped(o) {discard;} return vec4<f32>(0.0);}
 // Depth-clip the centerline before expanding it in pixel space.
 struct StrokeClip { a:vec4<f32>, b:vec4<f32>, t0:f32, t1:f32, visible:u32 };
 fn clipStroke(a:vec4<f32>,b:vec4<f32>)->StrokeClip {
@@ -202,7 +203,8 @@ let p=items[ii];var o=output(p.a.xyz+corners[vi]*p.b.xyz,normals[vi/6u],p.color)
   for (var i=0u;i<clipPlanes;i++) {
    let p=u.clips[first+i];
    let denom=dot(p.xyz,dir);
-   if denom>0.0 {
+   // Of a camera with an eye, only a plane that cuts the eye away was crossed.
+   if denom>0.0 && (u.eye.w<0.5 || dot(p.xyz,u.eye.xyz)<p.w) {
     let t=(p.w-dot(p.xyz,o.world))/denom;
     if dot(normal,normal)==0.0 || t>best {best=t;normal=p.xyz;}
    }

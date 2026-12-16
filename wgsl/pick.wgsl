@@ -34,17 +34,24 @@ fn pickOut(o:Out,vi:u32,slot:u32,kind:u32,index:u32,datum:u32)->PickOut {
 @vertex fn vs_pick_box(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->PickOut {
  let b=items[ii];return pickOut(boxOutput(vi&pickVertexMask,ii),vi,u32(b.color.w),2u,ii,bitcast<u32>(b.b.w));
 }
+// A point on top of everything is drawn, and depth tested, at the near
+// plane; its ID carries its own depth, for its place. full, which only a
+// cutout's texture reads, says it is one.
+fn pickTop(o:PickOut)->PickOut {var r=o;r.full=select(0.0,1.0,onTop(instances[0].normal[3].z));return r;}
 @vertex fn vs_pick_point(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->PickOut {
- return pickOut(pointOutput(vi&pickVertexMask,ii),vi,0u,0u,ii,ii);
+ return pickTop(pickOut(pointOutput(vi&pickVertexMask,ii),vi,0u,0u,ii,ii));
 }
 @vertex fn vs_pick_point_indexed(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->PickOut {
  let v=vi&pickVertexMask;let packed=order[ii];let idx=packed & 0xFFFFFFu;
  if idx>=run.count {var r:PickOut;r.clip=vec4<f32>(0.0,0.0,2.0,1.0);return r;}
- return pickOut(pointOutput(v,packed),vi,0u,0u,idx,idx);
+ return pickTop(pickOut(pointOutput(v,packed),vi,0u,0u,idx,idx));
 }
 fn pickID(o:PickOut)->vec4<u32> {return vec4<u32>(o.id.xyz,bitcast<u32>(o.clip.z));}
 @fragment fn fs_pick(o:PickOut)->@location(0) vec4<u32> {if clipCuts(u32(o.cutSet),o.world) {discard;} return pickID(o);}
-@fragment fn fs_pick_point(o:PickOut)->@location(0) vec4<u32> {if dot(o.uv,o.uv)>1.0 {discard;} if clipCuts(u32(o.cutSet),o.world) {discard;} return pickID(o);}
+@fragment fn fs_pick_point(o:PickOut)->@location(0) vec4<u32> {if dot(o.uv,o.uv)>1.0 {discard;} if clipCuts(u32(o.cutSet),o.world) {discard;}
+ var id=pickID(o);
+ if o.full>0.5 {let c=u.matrix*vec4<f32>(o.world,1.0);id.w=bitcast<u32>(c.z/c.w);}
+ return id;}
 // As fs_cutout: the texture's alpha against the threshold, here sampled at
 // the pick pass's one sample a frame pixel.
 @fragment fn fs_pick_cutout(o:PickOut)->@location(0) vec4<u32> {

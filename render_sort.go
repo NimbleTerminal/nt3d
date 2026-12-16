@@ -374,7 +374,8 @@ func (s *gpuSort) encodeKeys(dev *wgpu.Device, encoder *wgpu.CommandEncoder, pla
 	for slot, sl := range slots {
 		slots[slot].rangeBase = len(ranges) / 16
 		rec := appendFloats(data, sl.matrix[:]...)
-		rec = appendFloats(rec, plan.near, plan.far)
+		near, far := plan.depthRange(slot)
+		rec = appendFloats(rec, near, far)
 		for _, v := range []int{base, sl.count, sl.keySlot, len(ranges) / 16, len(sl.ranges), sl.resolved} {
 			rec = binary.LittleEndian.AppendUint32(rec, uint32(v))
 		}

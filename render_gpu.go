@@ -1600,6 +1600,11 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 						}
 					}
 				}
+				for _, index := range g.plan.onTop {
+					if di, ok := g.blendDraw[index]; ok {
+						g.drawBlended(pass, f, g.draws[di])
+					}
+				}
 				for _, d := range g.draws {
 					if f.Draws[d.index].holdout() {
 						g.drawOutline(pass, f, d)
