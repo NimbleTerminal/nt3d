@@ -78,6 +78,9 @@ type volumeCaster struct {
 	labelSolid      bool
 	edgeScale       float32 // One over the gradient, of mapped values to a local unit, that is lit in full.
 	gradientOpacity float32
+	// style is the draw's, and toward the normal its Facing planes have.
+	style  *VolumeStyle
+	toward nt3dmath.Vec3
 	// bricked says the samples are read through the volume's bricks: those
 	// of a VolumeSource, or, when absent is set, a volume drawn as a GPU
 	// renderer that holds only some of its bricks draws it, for comparison.
@@ -101,7 +104,7 @@ func newVolumeCasterAt(f *Frame, d *Draw, width, height, pixels int) (c volumeCa
 		return c, false
 	}
 	style := &d.Geometry.VolumeStyle
-	c.vol = v
+	c.vol, c.style = v, style
 	if c.absent = volumeAbsentBricks(v); c.absent != nil {
 		c.coarse = volumeCoarseView(v)
 	}
@@ -121,8 +124,8 @@ func newVolumeCasterAt(f *Frame, d *Draw, width, height, pixels int) (c volumeCa
 	c.lo, c.scale = style.scalarRange(v)
 	var opacityLength float32
 	c.step, opacityLength = style.lengths(v)
-	// The view's direction in local coordinates, which facing planes take.
-	toward := c.toLocal.Direction(f.Forward)
+	toward := facingNormal(d.world(), f.Forward)
+	c.toward = toward
 	plane := func(clip VolumeClip) [4]float32 {
 		clip = clip.Resolve(v.bounds, toward)
 		return [4]float32{clip.Normal.X, clip.Normal.Y, clip.Normal.Z, clip.Offset}
@@ -681,7 +684,7 @@ func (c *volumeCaster) transfer(i int, f float32) [4]float32 {
 	return [4]float32{a[0] + (b[0]-a[0])*f, a[1] + (b[1]-a[1])*f, a[2] + (b[2]-a[2])*f, a[3] + (b[3]-a[3])*f}
 }
 
-// screenRect is the pixels the volume's box can cover, x0..x1 and y0..y1
+// screenRect is the pixels the volume's box and its lines can cover, x0..x1 and y0..y1
 // exclusive of the last: the whole target when a corner of the box is at or
 // behind the camera.
 func (c *volumeCaster) screenRect(clip nt3dmath.Mat4) (x0, y0, x1, y1 int) {
@@ -698,25 +701,43 @@ func (c *volumeCaster) screenRect(clip nt3dmath.Mat4) (x0, y0, x1, y1 int) {
 	if !validFloat(loX, loY, hiX, hiY) {
 		return 0, 0, w, h
 	}
-	// Room for an outline along the box's silhouette.
+	// Room for the outlines and lines, which may reach beyond the box, and
+	// for their width.
 	margin := float32(0)
 	for i := range c.edgeCount {
+		for _, end := range [2][3]float32{c.edges[i].a, c.edges[i].b} {
+			sx, sy := end[0]/c.frameScale[0], end[1]/c.frameScale[1]
+			loX, loY, hiX, hiY = min(loX, sx), min(loY, sy), max(hiX, sx), max(hiY, sy)
+		}
 		margin = max(margin, (c.edges[i].half+1)/c.frameScale[0])
 	}
 	clampInt := func(v float32, most int) int { return int(max(0, min(float32(most), v))) }
 	return clampInt(loX-1-margin, w), clampInt(loY-1-margin, h), clampInt(hiX+2+margin, w), clampInt(hiY+2+margin, h)
 }
 
-// VolumeView is the direction the frame looks in, as a unit vector in the
-// local coordinates of the draw of a scene node: what a Facing plane of a
-// volume on that node is square to, for VolumeClip.Resolve. It reports
-// false when the frame has no draw of the node, or the node's transform
+// facingNormal is the normal, in a draw's local coordinates, of the planes
+// that world takes to ones square to a direction: a normal goes from world
+// to local coordinates by world's transpose, as a direction does not when
+// the scale is uneven.
+func facingNormal(world nt3dmath.Mat4, forward nt3dmath.Vec3) nt3dmath.Vec3 {
+	return nt3dmath.Vec3{
+		X: world[0]*forward.X + world[1]*forward.Y + world[2]*forward.Z,
+		Y: world[4]*forward.X + world[5]*forward.Y + world[6]*forward.Z,
+		Z: world[8]*forward.X + world[9]*forward.Y + world[10]*forward.Z,
+	}
+}
+
+// VolumeView is the way a plane square to the frame's view faces, as a unit
+// vector in the local coordinates of the draw of a scene node: the normal
+// of a Facing plane of a volume on that node, for VolumeClip.Resolve. It is
+// the direction the frame looks in, but for a node with an uneven scale,
+// where a plane square to that would not look square. It reports false when the frame has no draw of the node, or the node's transform
 // cannot be inverted.
 func (f Frame) VolumeView(node NodeID) (nt3dmath.Vec3, bool) {
 	for i := range f.Draws {
 		if d := &f.Draws[i]; d.Node == node {
-			toLocal, ok := d.world().InverseAffine()
-			toward := toLocal.Direction(f.Forward).Normalize()
+			_, ok := d.world().InverseAffine()
+			toward := facingNormal(d.world(), f.Forward).Normalize()
 			if !ok || toward == (nt3dmath.Vec3{}) || !finiteVec(toward) {
 				return nt3dmath.Vec3{}, false
 			}

@@ -58,7 +58,8 @@ type VolumePick struct {
 	// Threshold is the opacity VolumeFindOpacity looks for, up to 1. Zero
 	// means a half.
 	Threshold float32
-	// Section is which of VolumeStyle.Sections VolumeFindSection looks for.
+	// Section is which of VolumeStyle.Sections VolumeFindSection looks for,
+	// Hollow ones included.
 	Section int
 	// Label is the label VolumeFindLabel looks for, or 0 for any.
 	Label uint8
@@ -208,17 +209,19 @@ func (c *volumeCaster) find(s *volumeSpan, pick VolumePick, labels *VolumeLabels
 	case VolumeFindEntry:
 		return s.t0, 0, true
 	case VolumeFindSection:
-		if pick.Section < 0 || pick.Section >= c.sectionCount {
+		if pick.Section < 0 || pick.Section >= len(c.style.Sections) {
 			return 0, 0, false
 		}
-		// As the marcher meets it: on the plane, within the span.
-		plane := c.sections[pick.Section].plane
-		n := nt3dmath.Vec3{X: plane[0], Y: plane[1], Z: plane[2]}
+		// As the marcher meets it: on the plane, within the span. The
+		// caster's own sections are numbered otherwise: they leave out the
+		// Hollow ones, and SectionOpacity's comes first.
+		plane := c.style.Sections[pick.Section].Plane.Resolve(c.vol.bounds, c.toward)
+		n := plane.Normal
 		b := n.Dot(s.dl)
 		if b == 0 {
 			return 0, 0, false
 		}
-		t = -(n.Dot(s.ol) - plane[3]) / b
+		t = -(n.Dot(s.ol) - plane.Offset) / b
 		if !(t >= s.t0 && t <= s.t1) {
 			return 0, 0, false
 		}

@@ -204,11 +204,14 @@ func (v *Volume) denseBrick(index int, b *volumeBrick) {
 
 // brickRanges is every brick's smallest and largest sample, two to a brick,
 // and whether each is known: a volume that holds its samples finds them all
-// the first time they are asked for, and one with a source learns a brick's
-// as it reads it.
-func (v *Volume) brickRanges() (ranges []float32, known []bool) {
+// the first time they are asked for, and known is then nil; one with a
+// source learns a brick's as it reads it, on other goroutines, so what is
+// known by now is copied into the slices given.
+func (v *Volume) brickRanges(ranges []float32, known []bool) ([]float32, []bool) {
 	if v.source != nil {
-		return v.cache.ranges, v.cache.known
+		v.cache.mu.Lock()
+		defer v.cache.mu.Unlock()
+		return append(ranges[:0], v.cache.ranges...), append(known[:0], v.cache.known...)
 	}
 	v.rangesOnce.Do(func() {
 		count := v.brickCount()
@@ -271,8 +274,15 @@ func (v *Volume) readBrick(ctx context.Context, index int) (*volumeBrick, error)
 	return b, nil
 }
 
-// volumeReaders is how many of a source's reads run at once.
-const volumeReaders = 4
+// volumeReaders is how many of a source's reads run at once, and
+// volumeReadAhead how many are running or waiting to run before frames ask
+// for no more. A frame asks for its nearest bricks first, so what it has to
+// leave out is what it can best do without, and a volume of a million
+// bricks does not queue a million reads.
+const (
+	volumeReaders   = 4
+	volumeReadAhead = 64
+)
 
 // brickCache is the bricks a volume has read from its source: what the
 // software renderer, picking and Volume.Sample read, and what a GPU renderer
@@ -289,6 +299,7 @@ type brickCache struct {
 	known   []bool
 	readers chan struct{}
 	reads   int64
+	reading int // Reads that have not ended.
 }
 
 // brickEntry is a brick that is cached, or being read: done is closed when
@@ -315,10 +326,14 @@ func newBrickCache(v *Volume, budget int64) *brickCache {
 // get is a brick, read from the source if the cache does not hold it. With
 // wait it returns when the brick is read; without, at once, and pending
 // reports that the brick is being read: for asker, whose frames may then
-// cancel it with cancelUnwanted.
+// cancel it with cancelUnwanted. A read that volumeReadAhead leaves no room
+// for is not begun, and is as pending as one that is.
 func (c *brickCache) get(index int, wait bool, asker *gpuBricks) (b *volumeBrick, pending bool, err error) {
 	for {
 		e := c.ask(index, wait, asker)
+		if e == nil {
+			return nil, true, nil
+		}
 		if wait {
 			<-e.done
 		} else {
@@ -340,12 +355,18 @@ func (c *brickCache) get(index int, wait bool, asker *gpuBricks) (b *volumeBrick
 	}
 }
 
-// ask is the entry of a brick, its read started if there is none.
+// ask is the entry of a brick, its read started if there is none; nil when
+// the read would have to wait behind too many others and the caller does not
+// wait for it.
 func (c *brickCache) ask(index int, wait bool, asker *gpuBricks) *brickEntry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e := c.entries[index]
 	if e == nil {
+		if !wait && c.reading >= volumeReadAhead {
+			return nil
+		}
+		c.reading++
 		ctx, cancel := context.WithCancel(context.Background())
 		e = &brickEntry{done: make(chan struct{}), cancel: cancel}
 		c.entries[index] = e
@@ -378,6 +399,7 @@ func (c *brickCache) read(ctx context.Context, index int, e *brickEntry) {
 		err = errReadCanceled
 	}
 	c.mu.Lock()
+	c.reading--
 	e.brick, e.err = b, err
 	e.cancel()
 	switch {

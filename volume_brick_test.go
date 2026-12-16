@@ -253,8 +253,8 @@ func TestVolumeSourceCacheKeepsToItsBudget(t *testing.T) {
 	if n := int(src.reads.Load()); n <= tight.brickCount() {
 		t.Fatalf("%d reads of %d bricks: a cache of three bricks should have read some again", n, tight.brickCount())
 	}
-	ranges, known := tight.brickRanges()
-	whole, _ := held.brickRanges()
+	ranges, known := tight.brickRanges(nil, nil)
+	whole, _ := held.brickRanges(nil, nil)
 	for i := range tight.brickCount() {
 		if !known[i] || ranges[2*i] != whole[2*i] || ranges[2*i+1] != whole[2*i+1] {
 			t.Fatalf("brick %d: range %v..%v known %v, held whole %v..%v", i, ranges[2*i], ranges[2*i+1], known[i], whole[2*i], whole[2*i+1])

@@ -1359,7 +1359,21 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 				if err != nil {
 					return uploadedBytes, remaining, err
 				}
-				if b.stats.Pending > 0 {
+				if b.remaining() > 0 {
+					remaining++
+				}
+			}
+			if l := d.Geometry.VolumeLabels; l != nil && l.size == v.size {
+				left := int64(math.MaxInt64)
+				if budgetBytes > 0 {
+					left = budgetBytes - uploadedBytes
+				}
+				_, added, ready, err := g.holdLabels(dev, v, l, left)
+				uploadedBytes += added
+				if err != nil {
+					return uploadedBytes, remaining, err
+				}
+				if !ready {
 					remaining++
 				}
 			}
@@ -1426,6 +1440,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 		}
 	}
 
+	g.settleLabels(&f, true)
 	return uploadedBytes, remaining, nil
 }
 
@@ -1719,6 +1734,7 @@ func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingI
 	}
 
 	var countedVolumes map[*Volume]bool
+	var countedLabels map[*VolumeLabels]bool
 	for pos := range f.Draws {
 		i := f.drawIndex(pos)
 		d := &f.Draws[i]
@@ -1734,6 +1750,16 @@ func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingI
 				bytes, items := g.volumeRemaining(v)
 				remainingBytes += bytes
 				remainingItems += items
+			}
+			if l := d.Geometry.VolumeLabels; l != nil && l.size == v.size && !countedLabels[l] {
+				if countedLabels == nil {
+					countedLabels = make(map[*VolumeLabels]bool)
+				}
+				countedLabels[l] = true
+				if bytes := g.labelsRemaining(l); bytes > 0 {
+					remainingBytes += bytes
+					remainingItems++
+				}
 			}
 			continue
 		}

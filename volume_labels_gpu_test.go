@@ -135,9 +135,9 @@ func TestGPUVolumeLabelsMatchSoftware(t *testing.T) {
 		if stats := sess.UploadStats(); stats.EncodeBytes > 4096 {
 			t.Errorf("bricked %v: a frame with nothing changed uploaded %d bytes", bricked, stats.EncodeBytes)
 		}
-		held := sess.g.volumes.held[v].labels
+		held := sess.g.volumes.labels[labels.id]
 		check(t, sess.Close())
-		if held == nil || held.refs != 0 {
+		if held == nil || held.shared.refs != 0 {
 			t.Errorf("bricked %v: closing the session left the labels held", bricked)
 		}
 	}

@@ -193,6 +193,18 @@ type sharedLabels struct {
 	view     *wgpu.TextureView
 	refs     int
 	revision uint64
+	// filling is the revision of a whole upload that is under way, or 0,
+	// and filled how many of its slices are written.
+	filling uint64
+	filled  int
+}
+
+// gpuLabels is a view's hold on a field of labels over a volume. staged
+// says that no frame has drawn it yet.
+type gpuLabels struct {
+	shared *sharedLabels
+	vol    *Volume
+	staged bool
 }
 
 func (l *sharedLabels) release() {
@@ -308,10 +320,6 @@ type gpuVolume struct {
 	shared *sharedVolume
 	id     uint64
 	owner  assetOwner
-	// labels is the field of labels the view last drew over the volume, if
-	// any, which it holds while it draws it.
-	labels   *sharedLabels
-	labelsID uint64
 }
 
 // gpuVolumeDraw is one volume draw of a frame: its uniform, and the bind
@@ -343,6 +351,7 @@ func (d *gpuVolumeDraw) release() {
 // which the first count are the frame's.
 type gpuVolumes struct {
 	held      map[*Volume]*gpuVolume
+	labels    map[uint64]*gpuLabels // By the field's identity.
 	draws     []*gpuVolumeDraw
 	count     int
 	retireSeq map[uint64]uint64
@@ -499,10 +508,10 @@ func (g *gpuRenderer) volumeRemaining(v *Volume) (bytes int64, items int) {
 		defer g.shared.mu.Unlock()
 		budget = g.shared.volume.budget
 		if sv := g.shared.volume.textures[v.id]; sv != nil {
-			if sv.bricks == nil || sv.bricks.stats.Pending == 0 {
+			if sv.bricks == nil || sv.bricks.remaining() == 0 {
 				return 0, 0
 			}
-			return int64(sv.bricks.stats.Pending) * int64(v.brickBytes()), 1
+			return int64(sv.bricks.stats.Pending)*int64(v.brickBytes()) + int64(sv.bricks.blank)*sv.bricks.coarseBytes(v), 1
 		}
 	}
 	if g.volumeBudgetSet {
@@ -545,10 +554,18 @@ func (g *gpuRenderer) dropVolume(v *Volume, h *gpuVolume) {
 			d.bind, d.samples, d.depth, d.pages = nil, nil, nil, nil
 		}
 	}
-	g.dropLabels(h)
+	for id, l := range vs.labels {
+		if l.vol == v {
+			g.dropLabels(id)
+		}
+	}
 	g.shared.mu.Lock()
 	h.shared.refs--
 	dead := h.shared.refs <= 0
+	if dead && h.shared.bricks != nil && v.source != nil {
+		// No frame will want what its frames asked for.
+		v.cache.cancelUnwanted(h.shared.bricks, func(int) bool { return false })
+	}
 	if dead && g.shared.volume.textures[h.id] == h.shared {
 		delete(g.shared.volume.textures, h.id)
 	}
@@ -558,127 +575,212 @@ func (g *gpuRenderer) dropVolume(v *Volume, h *gpuVolume) {
 	}
 }
 
-// dropLabels ends a hold's hold on the labels it last drew, which are
-// released when no view holds them, with the bind groups that held them.
-func (g *gpuRenderer) dropLabels(h *gpuVolume) {
-	l := h.labels
-	if l == nil {
+// dropLabels ends the view's hold on a field of labels, which is released
+// when no view holds it, with the bind groups that held it.
+func (g *gpuRenderer) dropLabels(id uint64) {
+	vs := &g.volumes
+	h := vs.labels[id]
+	if h == nil {
 		return
 	}
-	for _, d := range g.volumes.draws {
-		if d.labels == l.view && d.bind != nil {
+	delete(vs.labels, id)
+	for _, d := range vs.draws {
+		if d.labels == h.shared.view && d.bind != nil {
 			d.bind.Release()
 			d.bind, d.samples, d.depth, d.pages, d.labels = nil, nil, nil, nil, nil
 		}
 	}
 	g.shared.mu.Lock()
-	l.refs--
-	dead := l.refs <= 0
-	if dead && g.shared.volume.labels[h.labelsID] == l {
-		delete(g.shared.volume.labels, h.labelsID)
+	h.shared.refs--
+	dead := h.shared.refs <= 0
+	if dead && g.shared.volume.labels[id] == h.shared {
+		delete(g.shared.volume.labels, id)
 	}
 	g.shared.mu.Unlock()
 	if dead {
-		l.release()
+		h.shared.release()
 	}
-	h.labels, h.labelsID = nil, 0
+}
+
+// settleLabels drops the labels a frame has replaced: those the view holds
+// over a volume the frame shows and that none of the frame's draws has over
+// it. A frame that is drawn leaves alone what is only staged, for a frame
+// to come, and one that is staged leaves what has been drawn.
+func (g *gpuRenderer) settleLabels(f *Frame, staging bool) {
+	for id, h := range g.volumes.labels {
+		if h.staged != staging {
+			continue
+		}
+		shown, used := false, false
+		for i := range f.Draws {
+			if f.Draws[i].Geometry.Volume == h.vol {
+				shown = true
+			}
+			if l := f.Draws[i].Geometry.VolumeLabels; l != nil && l.id == id {
+				used = true
+			}
+		}
+		if shown && !used {
+			g.dropLabels(id)
+		}
+	}
 }
 
 // labelUploadSlab is about how many bytes of labels one queue write carries.
 const labelUploadSlab = 4 << 20
 
-// holdLabels is the texture view a draw reads its labels from: the field's
-// own texture, uploaded if no view of the device has, and brought up to
-// date by the boxes Update has replaced since; or, for a draw that shows
-// no labels, a single zero.
-func (g *gpuRenderer) holdLabels(dev *wgpu.Device, h *gpuVolume, l *VolumeLabels) (*wgpu.TextureView, error) {
+// noLabels is the texture view a draw that shows no labels reads: a single
+// zero.
+func (g *gpuRenderer) noLabels(dev *wgpu.Device) (*wgpu.TextureView, error) {
 	s := &g.shared.volume
-	if l == nil {
-		g.dropLabels(h)
-		g.shared.mu.Lock()
-		defer g.shared.mu.Unlock()
-		if s.noLabelsView == nil {
-			tex, err := dev.CreateTexture(&wgpu.TextureDescriptor{
-				Label: "nt3d no labels", Size: wgpu.Extent3D{Width: 1, Height: 1, DepthOrArrayLayers: 1},
-				MipLevelCount: 1, SampleCount: 1, Dimension: gputypes.TextureDimension3D, Format: gputypes.TextureFormatR8Uint,
-				Usage: gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
-			})
-			if err != nil {
-				return nil, err
-			}
-			view, err := dev.CreateTextureView(tex, &wgpu.TextureViewDescriptor{Dimension: gputypes.TextureViewDimension3D})
-			if err != nil {
-				tex.Release()
-				return nil, err
-			}
-			s.noLabels, s.noLabelsView = tex, view
-		}
-		return s.noLabelsView, nil
-	}
-	if h.labels != nil && h.labelsID != l.id {
-		g.dropLabels(h)
-	}
 	g.shared.mu.Lock()
 	defer g.shared.mu.Unlock()
-	if h.labels == nil {
-		if s.labels == nil {
-			s.labels = make(map[uint64]*sharedLabels)
+	if s.noLabelsView == nil {
+		tex, view, err := newLabelTexture(dev, "nt3d no labels", [3]int{1, 1, 1})
+		if err != nil {
+			return nil, err
 		}
+		s.noLabels, s.noLabelsView = tex, view
+	}
+	return s.noLabelsView, nil
+}
+
+func newLabelTexture(dev *wgpu.Device, label string, size [3]int) (*wgpu.Texture, *wgpu.TextureView, error) {
+	tex, err := dev.CreateTexture(&wgpu.TextureDescriptor{
+		Label: label, Size: wgpu.Extent3D{Width: uint32(size[0]), Height: uint32(size[1]), DepthOrArrayLayers: uint32(size[2])},
+		MipLevelCount: 1, SampleCount: 1, Dimension: gputypes.TextureDimension3D, Format: gputypes.TextureFormatR8Uint,
+		Usage: gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	view, err := dev.CreateTextureView(tex, &wgpu.TextureViewDescriptor{Dimension: gputypes.TextureViewDimension3D})
+	if err != nil {
+		tex.Release()
+		return nil, nil, err
+	}
+	return tex, view, nil
+}
+
+// holdLabels is the view's hold on a field of labels over a volume: the
+// field's own texture, made if no view of the device has, and brought up to
+// date by the boxes Update has replaced since. It uploads no more than
+// about the allowance of bytes, a slab at a time, and returns how many it
+// did and whether the texture is then as the field is.
+func (g *gpuRenderer) holdLabels(dev *wgpu.Device, v *Volume, l *VolumeLabels, allowance int64) (h *gpuLabels, uploaded int64, ready bool, err error) {
+	s := &g.shared.volume
+	g.shared.mu.Lock()
+	defer g.shared.mu.Unlock()
+	if h = g.volumes.labels[l.id]; h == nil {
 		sl := s.labels[l.id]
 		if sl == nil {
 			if limit := volumeTextureLimit(dev); limit > 0 && uint32(max(l.size[0], l.size[1], l.size[2])) > limit {
-				return nil, fmt.Errorf("%w: %d×%d×%d labels need a 3D texture larger than this device's limit of %d a side", ErrVolume, l.size[0], l.size[1], l.size[2], limit)
+				return nil, 0, false, fmt.Errorf("%w: %d×%d×%d labels need a 3D texture larger than this device's limit of %d a side", ErrVolume, l.size[0], l.size[1], l.size[2], limit)
 			}
-			tex, err := dev.CreateTexture(&wgpu.TextureDescriptor{
-				Label: "nt3d volume labels", Size: wgpu.Extent3D{Width: uint32(l.size[0]), Height: uint32(l.size[1]), DepthOrArrayLayers: uint32(l.size[2])},
-				MipLevelCount: 1, SampleCount: 1, Dimension: gputypes.TextureDimension3D, Format: gputypes.TextureFormatR8Uint,
-				Usage: gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
-			})
+			tex, view, err := newLabelTexture(dev, "nt3d volume labels", l.size)
 			if err != nil {
-				return nil, fmt.Errorf("%w: %d×%d×%d label texture: %w", ErrVolume, l.size[0], l.size[1], l.size[2], err)
-			}
-			view, err := dev.CreateTextureView(tex, &wgpu.TextureViewDescriptor{Dimension: gputypes.TextureViewDimension3D})
-			if err != nil {
-				tex.Release()
-				return nil, err
+				return nil, 0, false, fmt.Errorf("%w: %d×%d×%d label texture: %w", ErrVolume, l.size[0], l.size[1], l.size[2], err)
 			}
 			sl = &sharedLabels{tex: tex, view: view}
+			if s.labels == nil {
+				s.labels = make(map[uint64]*sharedLabels)
+			}
 			s.labels[l.id] = sl
 		}
 		sl.refs++
-		h.labels, h.labelsID = sl, l.id
+		h = &gpuLabels{shared: sl, vol: v, staged: g.stagingUpload}
+		if g.volumes.labels == nil {
+			g.volumes.labels = make(map[uint64]*gpuLabels)
+		}
+		g.volumes.labels[l.id] = h
 	}
-	sl := h.labels
-	lo, hi, now, whole := l.since(sl.revision)
-	if now == sl.revision {
-		return sl.view, nil
-	}
-	if whole {
-		lo, hi = [3]int{}, l.size
-	}
-	// The box that changed, a slab of slices at a time.
-	nx, ny := hi[0]-lo[0], hi[1]-lo[1]
-	slices := max(1, labelUploadSlab/max(nx*ny, 1))
-	for z := lo[2]; z < hi[2]; z += slices {
-		n := min(slices, hi[2]-z)
+	h.vol = v // Of the volumes it is drawn over, the last.
+	sl := h.shared
+	write := func(lo, hi [3]int) error {
+		nx, ny, n := hi[0]-lo[0], hi[1]-lo[1], hi[2]-lo[2]
 		g.volumes.scratch = g.volumes.scratch[:0]
-		for k := z; k < z+n; k++ {
+		for k := lo[2]; k < hi[2]; k++ {
 			for j := lo[1]; j < hi[1]; j++ {
 				row := lo[0] + l.size[0]*(j+l.size[1]*k)
 				g.volumes.scratch = append(g.volumes.scratch, l.data[row:row+nx]...)
 			}
 		}
 		err := dev.Queue().WriteTexture(
-			&wgpu.ImageCopyTexture{Texture: sl.tex, Origin: wgpu.Origin3D{X: uint32(lo[0]), Y: uint32(lo[1]), Z: uint32(z)}}, g.volumes.scratch,
+			&wgpu.ImageCopyTexture{Texture: sl.tex, Origin: wgpu.Origin3D{X: uint32(lo[0]), Y: uint32(lo[1]), Z: uint32(lo[2])}}, g.volumes.scratch,
 			&wgpu.ImageDataLayout{BytesPerRow: uint32(nx), RowsPerImage: uint32(ny)},
 			&wgpu.Extent3D{Width: uint32(nx), Height: uint32(ny), DepthOrArrayLayers: uint32(n)})
-		if err != nil {
-			return nil, err
+		if err == nil {
+			uploaded += int64(len(g.volumes.scratch))
+			g.shared.recordTextureUpload(g.stagingUpload, int64(len(g.volumes.scratch)), sl.revision != 0 || lo[2] > 0)
 		}
-		g.shared.recordTextureUpload(g.stagingUpload, int64(len(g.volumes.scratch)), sl.revision != 0 || z > lo[2])
+		return err
+	}
+	// A field the device does not yet have, or whose changes it has lost
+	// track of, is uploaded whole, perhaps over several calls, as of the
+	// revision it begins at: what changes meanwhile is a box to replace.
+	lo, hi, now, whole := l.since(sl.revision)
+	if whole && sl.filling == 0 {
+		sl.filling, sl.filled = now, 0
+	}
+	if sl.filling != 0 {
+		slices := max(1, labelUploadSlab/(l.size[0]*l.size[1]))
+		for sl.filled < l.size[2] {
+			if uploaded >= allowance {
+				return h, uploaded, false, nil
+			}
+			end := min(sl.filled+slices, l.size[2])
+			if err = write([3]int{0, 0, sl.filled}, [3]int{l.size[0], l.size[1], end}); err != nil {
+				return nil, uploaded, false, err
+			}
+			sl.filled = end
+		}
+		sl.revision, sl.filling = sl.filling, 0
+		if lo, hi, now, whole = l.since(sl.revision); whole {
+			// More changed meanwhile than the field remembers: once more.
+			lo, hi = [3]int{}, l.size
+		}
+	}
+	if now == sl.revision {
+		return h, uploaded, true, nil
+	}
+	if uploaded >= allowance {
+		return h, uploaded, false, nil
+	}
+	slices := max(1, labelUploadSlab/max((hi[0]-lo[0])*(hi[1]-lo[1]), 1))
+	for z := lo[2]; z < hi[2]; z += slices {
+		if err = write([3]int{lo[0], lo[1], z}, [3]int{hi[0], hi[1], min(z+slices, hi[2])}); err != nil {
+			return nil, uploaded, false, err
+		}
 	}
 	sl.revision = now
-	return sl.view, nil
+	return h, uploaded, true, nil
+}
+
+// labelsRemaining is about how many bytes of a field of labels are still to
+// upload.
+func (g *gpuRenderer) labelsRemaining(l *VolumeLabels) int64 {
+	all := int64(len(l.data))
+	if g.shared == nil {
+		return all
+	}
+	g.shared.mu.Lock()
+	defer g.shared.mu.Unlock()
+	sl := g.shared.volume.labels[l.id]
+	if sl == nil {
+		return all
+	}
+	slice := int64(l.size[0]) * int64(l.size[1])
+	if sl.filling != 0 {
+		return slice * int64(l.size[2]-sl.filled)
+	}
+	lo, hi, now, whole := l.since(sl.revision)
+	switch {
+	case whole:
+		return all
+	case now == sl.revision:
+		return 0
+	}
+	return int64(hi[0]-lo[0]) * int64(hi[1]-lo[1]) * int64(hi[2]-lo[2])
 }
 
 // loadBricks readies the bricks of a held volume that a draw wants, where
@@ -692,9 +794,16 @@ func (g *gpuRenderer) loadBricks(dev *wgpu.Device, v *Volume, h *gpuVolume, c *v
 	g.shared.mu.Lock()
 	defer g.shared.mu.Unlock()
 	b.clock = g.shared.volume.clock
-	before := *allowance
+	before, counts := *allowance, b.counts()
 	b.want(v, c, ok, f, d)
 	err := b.load(g, dev, v, wait, allowance)
+	if err == nil && wait && ok && c.lit && v.source != nil {
+		// Reading the bricks may have shown which ones have light taken
+		// from a brick beside them: a picture that waits has those too.
+		b.setCounts(counts)
+		b.want(v, c, ok, f, d)
+		err = b.load(g, dev, v, wait, allowance)
+	}
 	if v.source != nil {
 		v.cache.cancelUnwanted(b, b.wantedLately)
 	}
@@ -842,7 +951,16 @@ func (g *gpuRenderer) prepareVolumes(dev *wgpu.Device, f Frame) error {
 			failed = err
 			continue
 		}
-		labels, err := g.holdLabels(dev, h, caster.labels)
+		var labels *wgpu.TextureView
+		if caster.labels != nil {
+			var l *gpuLabels
+			if l, _, _, err = g.holdLabels(dev, caster.vol, caster.labels, math.MaxInt64); err == nil {
+				l.staged = false
+				labels = l.shared.view
+			}
+		} else {
+			labels, err = g.noLabels(dev)
+		}
 		if err != nil {
 			failed = err
 			continue
@@ -867,6 +985,7 @@ func (g *gpuRenderer) prepareVolumes(dev *wgpu.Device, f Frame) error {
 		vs.count++
 	}
 	g.activeDraws = kept
+	g.settleLabels(&f, false)
 	if f.sceneLive == nil && used != nil {
 		g.evictVolumes(nil, used)
 	}

@@ -103,7 +103,7 @@ func (r VolumeResidency) Covered() bool { return r.Whole || r.Resident+r.Coarse 
 type brickWant struct {
 	index int32
 	key   float32
-	cut   bool // A section cuts it: it is wanted whatever its samples.
+	cut   bool // A section cuts it, or light beside it is taken from it: it is wanted whatever its samples.
 }
 
 // gpuBricks is a device's atlas and page table for one volume.
@@ -137,6 +137,33 @@ type gpuBricks struct {
 	proxyView, rangesView *wgpu.TextureView
 	means                 []float64
 	view                  *coarseView
+	// What a source's volume has learned of its bricks, as of this draw.
+	rangesNow []float32
+	knownNow  []bool
+	shown     []bool // Whether the style shows something of each brick, for a lit draw.
+	// blank is how many bricks the last frame wanted that have no slot and
+	// that a budgeted upload left out of the coarse copy.
+	blank int
+}
+
+// counts are what load adds up for the draws of one frame.
+type brickCounts struct {
+	wanted, resident, pending, missing, failed, coarse, blank int
+	err                                                       error
+}
+
+func (b *gpuBricks) counts() brickCounts {
+	st := &b.stats
+	if b.statsClock != b.clock {
+		return brickCounts{}
+	}
+	return brickCounts{st.Wanted, st.Resident, st.Pending, st.Missing, st.Failed, st.Coarse, b.blank, st.Err}
+}
+
+func (b *gpuBricks) setCounts(c brickCounts) {
+	st := &b.stats
+	b.statsClock = b.clock
+	st.Wanted, st.Resident, st.Pending, st.Missing, st.Failed, st.Coarse, b.blank, st.Err = c.wanted, c.resident, c.pending, c.missing, c.failed, c.coarse, c.blank, c.err
 }
 
 func (b *gpuBricks) release() {
@@ -169,7 +196,8 @@ func volumeTextureFormat(f VolumeFormat) gputypes.TextureFormat {
 // device whose 3D textures are limit a side, and how they are arranged.
 func brickSlots(v *Volume, budget int64, limit uint32) (grid [3]int) {
 	pitch := v.brick + 1
-	most := max(1, int(limit)/pitch)
+	// The page table names a slot with a byte along each axis.
+	most := min(max(1, int(limit)/pitch), 256)
 	room := int(min(int64(most*most*most), max(1, budget/int64(v.brickBytes()))))
 	// A box with a slot for every brick, as near a cube as may be, if there
 	// is room for one.
@@ -309,13 +337,16 @@ func (p gridPlane) span(lo, hi nt3dmath.Vec3) (least, most float32) {
 
 // want lists the bricks a draw can show, nearest the eye first: those
 // within the view and the clip planes whose samples the style does not
-// leave transparent, and those a section cuts. Without a camera, as for a
-// frame that only stages uploads, it is every brick.
+// leave transparent, and those a section cuts. A lit draw takes gradients
+// from a sample to either side, so it wants the bricks beside those it
+// shows as well. Without a camera, as for a frame that only stages uploads,
+// it is every brick.
 func (b *gpuBricks) want(v *Volume, c *volumeCaster, ok bool, f *Frame, d *Draw) {
 	b.order = b.order[:0]
 	b.lut = brickLUT{}
 	count := v.brickCount()
 	if !ok {
+		b.rangesNow, b.knownNow = v.brickRanges(b.rangesNow, b.knownNow)
 		for i := range count {
 			b.order = append(b.order, brickWant{index: int32(i), key: float32(i)})
 		}
@@ -323,7 +354,30 @@ func (b *gpuBricks) want(v *Volume, c *volumeCaster, ok bool, f *Frame, d *Draw)
 	}
 	lut := newBrickLUT(c)
 	b.lut = lut
-	ranges, known := v.brickRanges()
+	b.rangesNow, b.knownNow = v.brickRanges(b.rangesNow, b.knownNow)
+	ranges, known := b.rangesNow, b.knownNow
+	reachOut := nt3dmath.Vec3{}
+	if c.lit {
+		reachOut = nt3dmath.Vec3{X: 1, Y: 1, Z: 1}
+		b.shown = slices.Grow(b.shown[:0], count)[:count]
+		for i := range count {
+			b.shown[i] = (known == nil || known[i]) && lut.shows(ranges[2*i], ranges[2*i+1])
+		}
+	}
+	// beside reports whether a brick shares a face with one that shows.
+	beside := func(i int) bool {
+		if !c.lit {
+			return false
+		}
+		at, stride := v.brickAt(i), 1
+		for k := range 3 {
+			if at[k] > 0 && b.shown[i-stride] || at[k]+1 < v.lattice[k] && b.shown[i+stride] {
+				return true
+			}
+			stride *= v.lattice[k]
+		}
+		return false
+	}
 	g := v.gridToLocal
 	row := func(m *nt3dmath.Mat4, r int) (nt3dmath.Vec3, float32) {
 		return nt3dmath.Vec3{X: m[r], Y: m[4+r], Z: m[8+r]}, m[12+r]
@@ -365,7 +419,7 @@ next:
 	for i := range count {
 		lo, hi := v.brickBox(i)
 		for k := range n {
-			if _, most := planes[k].span(lo, hi); most < 0 {
+			if _, most := planes[k].span(lo.Sub(reachOut), hi.Add(reachOut)); most < 0 {
 				continue next
 			}
 		}
@@ -375,6 +429,7 @@ next:
 				least, most := sections[k].span(lo, hi)
 				cut = cut || least <= reach[k] && most >= 0
 			}
+			cut = cut || beside(i)
 			if learned && !cut {
 				continue
 			}
@@ -467,14 +522,14 @@ const brickPageBatch = 64
 // load readies the bricks a draw wants, as far as the allowance of bytes
 // goes, and brings the page table up to date. With wait, it waits for a
 // source's reads; otherwise the bricks still being read are pending, and
-// arrive in a later frame.
+// arrive in a later frame. An upload that waits and has an allowance keeps
+// within it: the coarse copy counts against it, and it reads no more than
+// about as much, so that it returns, with the rest pending, for the next.
 func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool, allowance *int64) error {
 	st := &b.stats
-	if b.statsClock != b.clock {
-		// The first of the frame's draws of this volume.
-		b.statsClock = b.clock
-		st.Wanted, st.Resident, st.Pending, st.Missing, st.Failed, st.Coarse, st.Err = 0, 0, 0, 0, 0, 0, nil
-	}
+	b.setCounts(b.counts()) // Zero for the first of the frame's draws of this volume.
+	budgeted := wait && *allowance < math.MaxInt64/2
+	readLeft := *allowance
 	for _, w := range b.order {
 		b.stamp[w.index] = b.clock
 	}
@@ -482,11 +537,21 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 	b.tail = len(b.order) - 1
 	st.Wanted += len(b.order)
 	var failed error
-	_, known := v.brickRanges()
+	known := b.knownNow
 	// What a session's frame uploads of the coarse copy, beside its bricks.
 	coarseLeft := int64(coarseFrameBytes)
 	if wait {
 		coarseLeft = math.MaxInt64
+	}
+	if budgeted {
+		coarseLeft = *allowance
+	}
+	charge := func(n int64) {
+		coarseLeft -= n
+		if budgeted {
+			*allowance -= n
+			coarseLeft = *allowance
+		}
 	}
 	// blurred draws a brick that has no slot from the coarse copy, filling
 	// the brick's part of it first if nothing has: from samples already in
@@ -513,12 +578,14 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 				if err != nil && failed == nil {
 					failed = err
 				}
-				coarseLeft -= n
+				charge(n)
 				g.shared.recordTextureUpload(g.stagingUpload, n, true)
 			}
 		}
 		if b.coarse[index] {
 			st.Coarse++
+		} else {
+			b.blank++
 		}
 	}
 	for at, w := range b.order {
@@ -541,7 +608,14 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 		// whether the style shows it at all: one it leaves transparent
 		// throughout takes no slot, and is not wanted again. One that is
 		// known to show takes its slot first, and is read only if it has one.
-		learned := v.source == nil || known[w.index]
+		learned := v.source == nil || len(known) > 0 && known[w.index]
+		if budgeted && v.source != nil {
+			if readLeft <= 0 {
+				st.Pending++
+				continue
+			}
+			readLeft -= int64(v.brickBytes())
+		}
 		var brick *volumeBrick
 		read := func() (ok bool) {
 			var pending bool
@@ -606,6 +680,9 @@ func (b *gpuBricks) load(g *gpuRenderer, dev *wgpu.Device, v *Volume, wait bool,
 			failed = err
 			break
 		} else {
+			if budgeted {
+				charge(n)
+			}
 			g.shared.recordTextureUpload(g.stagingUpload, n, true)
 		}
 	}
@@ -643,6 +720,25 @@ func (b *gpuBricks) writePages(dev *wgpu.Device, v *Volume) error {
 // clock, so this is also how many views may take turns without one's frames
 // ending another's reads.
 const brickReadFrames = 16
+
+// remaining is how many bricks the last frame left for another to upload:
+// those pending, and those with no slot whose part of the coarse copy is
+// still to be filled.
+func (b *gpuBricks) remaining() int {
+	if b.factor == 0 {
+		return b.stats.Pending
+	}
+	return b.stats.Pending + b.blank
+}
+
+// coarseBytes is the size of a brick's part of the coarse copy.
+func (b *gpuBricks) coarseBytes(v *Volume) int64 {
+	if b.factor == 0 {
+		return 0
+	}
+	m := int64(v.brick / b.factor)
+	return m * m * m * int64(v.format.Bytes())
+}
 
 // wantedLately reports whether a recent frame wanted a brick, whether or not
 // it had the allowance or the slot to ask for it.
