@@ -8,8 +8,8 @@ move to Done with their commit; git history has the details.
 - [ ] **Move the applications onto the reshaped API.** v0.12.0 released the
   breaking changes: `Frame.Draws`, plain `Geometry`, degrees, node
   addressing, camera validation, and the grouped `Material`. ntcharts3d
-  still builds against v0.8.1, and ntmaps' examples cannot raise their nt3d
-  requirement until it is ported and tagged; newlock.city and nebula build
+  builds against v0.15.0, so ntmaps' examples can raise their nt3d
+  requirement once that is tagged; newlock.city and nebula build
   against a tagged release and follow in their own time.
 
 ## Rendering
@@ -24,6 +24,10 @@ move to Done with their commit; git history has the details.
   sorted index from a 2.5× larger buffer, which only compacting the
   selection into a dense per-frame buffer would address.
 
+- [ ] **Settle the volume API**: volumes were released as experimental in
+  v0.16.0. Take the first applications' experience of `VolumeStyle`,
+  `VolumeSource` and `VolumeBudget`, make what changes it asks for, and drop
+  the notice.
 - [ ] **Volume follow-ups** (`Volume`, drawn whole or in bricks of one level of detail):
   a pyramid of brick levels chosen by distance, where today there is the
   full level and one coarse copy; a source that supplies its own coarse
@@ -149,7 +153,7 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
-- **Volume rendering**, experimental until an application is built on it
+- **Volume rendering** (v0.16.0), experimental
   (`Volume`, `VolumeStyle`, `task volume`): dense 3D
   scalar fields of 8-bit, 16-bit and float samples, kept as stored and placed by an
   origin, axes and spacing, ray marched by the software renderer and by a

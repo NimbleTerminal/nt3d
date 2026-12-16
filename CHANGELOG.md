@@ -2,7 +2,36 @@
 
 ## Unreleased
 
-Nothing that compiled against v0.15.0 stops compiling. The guide has a new page for [Volumes](https://nimbleterminal.github.io/nt3d/docs/guide/volumes/).
+nt3d can now draw what is inside things. A `Volume` is a dense 3D field of
+samples, drawn as a maximum intensity projection or composited through a
+transfer function, lit by its own gradient, cut by planes, sectioned,
+labeled, and picked, by the software renderer and on the GPU alike; one too
+large for a texture, or read lazily from a `VolumeSource`, is drawn in
+bricks within a memory budget. Clip planes set on a node cut the meshes and
+volumes under it together, with caps over the cuts, and a node's lines,
+arrows and points can be drawn on top of everything.
+
+Nothing that compiled against v0.15.0 stops compiling, and one behavior
+changes: `Scene.Pick` is exact about an arrow's head (see [Fixed](#fixed)).
+**The volume API is experimental**: `Volume`, `VolumeGrid`, `VolumeSource`,
+`VolumeStyle`, `VolumeLabels`, `VolumeBudget`, `VolumePick`, what goes with
+them, and package `mask` may change in a later release without the usual
+before-and-after notice. Clip planes on nodes, drawing on top, the marks and
+`ClosedSurface` are not experimental.
+
+| New | Where | In short |
+| --- | --- | --- |
+| Volumes | `Geometry.Volume`, `VolumeStyle` | Dense scalar fields, projected or composited, with sections, slabs, lighting and labels |
+| Volumes larger than a texture | `VolumeSource`, `GPUSession.SetVolumeBudget` | Bricks loaded nearest first within a budget, with a coarse copy for the rest |
+| Picking a volume | `Frame.PickVolume` | The first opaque place, the largest sample, a section's plane or a label along a pixel's ray |
+| Clip planes | `Scene.SetNodeClip`, `SetNodeClipCap` | Cut everything under a node, and close the cuts |
+| On top | `Scene.SetNodeOnTop` | Marks drawn over surfaces and volumes alike |
+| Marks | `CrosshairLines`, `RulerLines`, `Frame.Project` | Line segments for annotations, and where a point is on the screen |
+| Label surfaces | `nt3d/mask` | Smoothed, simplified surfaces of a label field, in pieces |
+| Export checks | `nt3dmesh.ClosedSurface` | A welded, closed, consistently wound solid, or an error |
+| A demo | `task volume` | A synthetic scan with each of these |
+
+The guide has a new page for [Volumes](https://nimbleterminal.github.io/nt3d/docs/guide/volumes/), whose [last section](https://nimbleterminal.github.io/nt3d/docs/guide/volumes/#what-is-not-here) lists what they do not do, and a section on [clip planes](https://nimbleterminal.github.io/nt3d/docs/guide/scenes/#clip-planes).
 
 ### Clip planes
 
@@ -15,10 +44,6 @@ Nothing that compiled against v0.15.0 stops compiling. The guide has a new page 
 ### On top
 
 - `Scene.SetNodeOnTop` (`NodeOnTop`, `Draw.OnTop`) draws a node's lines, arrows and points over everything else in the picture, surfaces and volumes alike, in the software renderer and on the GPU, and picks them first.
-
-### Fixed
-
-- `Scene.Pick` no longer finds an arrow just beside its head's point, where nothing is drawn: a pick's width narrows along the head as the picture's does.
 
 ### Meshes
 
@@ -36,7 +61,7 @@ Nothing that compiled against v0.15.0 stops compiling. The guide has a new page 
 
 - `VolumeStyle.Opacity` (`VolumeOpacityStop`) gives opacity apart from color, `VolumeStyle.SectionTransfer` gives sections a transfer function apart from the volume's, and `VolumeStyle.Evaluate` returns the color and opacity of a sample as the renderers map it, for legends and readouts.
 
-- `Geometry.VolumeLabels` (`VolumeLabels`, `NewVolumeLabels`, `VolumeStyle.Labels`, `VolumeLabel`, `MaxVolumeLabels`) lays a field of up to 255 labels over a volume: each label filled or outlined in its color on the sections it lies on, drawn as a haze in the composited volume (`Solid`), or hidden, read from its nearest sample and never mixed, in software and on the GPU. `VolumeLabels.Update` replaces a box of labels and a GPU uploads that box alone. `VolumeHit.Label` and `VolumeFindLabel` pick labels.
+- `Geometry.VolumeLabels` (`VolumeLabels`, `NewVolumeLabels`, `VolumeStyle.Labels`, `VolumeLabel`, `MaxVolumeLabels`) lays a field of up to 255 labels over a volume: each label filled or outlined in its color on the sections it lies on, drawn as a haze in the composited volume (`Solid`), or hidden, read from its nearest sample and never mixed, in software and on the GPU. `VolumeLabels.Update` replaces a box of labels and a GPU uploads that box alone. `VolumeHit.Label` and `VolumeFindLabel` pick labels. Nodes that show one volume may each have labels of their own. `GPUSession.Upload` stages labels with their volume, within its budget, and `UploadRemaining` counts them.
 
 - Package `mask`: `SurfaceGridWith` (`Options`) smooths a label's surface without shrinking it, simplifies it by merging corners, and makes it in pieces that join exactly, with `Pieces` naming the pieces a changed box of labels alters.
 
@@ -46,13 +71,11 @@ Nothing that compiled against v0.15.0 stops compiling. The guide has a new page 
 
 - `Frame.PickVolume` (`VolumePick`, `VolumeFind…`, `VolumeHit`) picks a volume on the CPU along a pixel's ray as the picture cuts it: where the ray enters and leaves, the largest or smallest sample, the first place opaque enough, or a section's plane, returning the place in the frame's, local and grid coordinates, the nearest sample and its stored value, the interpolated field, the distance, the depth and the opacity in front. `Frame.VolumeRay` (`VolumeRay`) gives the ray in local coordinates with its entry and exit.
 
-- A `VolumeClip` that is `Facing` turns with the camera: square to the view, its `Offset` measured from the center of the volume's bounds. `VolumeClip.Resolve` and `Frame.VolumeView` give the fixed plane it is for a frame, to lock it.
+- A `VolumeClip` that is `Facing` turns with the camera: square to the view, whatever the node's scale, its `Offset` measured from the center of the volume's bounds. `VolumeClip.Resolve` and `Frame.VolumeView` give the fixed plane it is for a frame, to lock it.
 
 - `VolumeOutline` (`VolumeSection.Outline`, `VolumeSection.Hollow`, `VolumeStyle.Box`, `MaxVolumeOutlineEdges`) draws, in the volume's own pass, an antialiased line where a section's plane and a slab's far face cut the field's box, and along the box's edges: of a color, opacity and pixel width, visible edge-on, hidden by nearer opaque surfaces or showing `Through` them. `Volume.Section` returns the polygon, and `nt3dmath.BoxSection` cuts any transformed box by any plane.
 
-- A volume is drawn in bricks where it cannot be one texture: when a side is longer than the device's 3D textures (which was `ErrVolume`), when it is larger than the session's budget (`GPUSession.SetVolumeBudget`, `VolumeBudget`, `DefaultVolumeBudgetBytes`, `DefaultVolumeFrameBytes`), and when a `VolumeSource` supplies its samples (`VolumeGrid.Source`, `Format`, `Range`, `CacheBytes`, `VolumeSamples`, `MaxVolumeSourceDimension`, `DefaultVolumeCacheBytes`, `Volume.Sourced`, `Volume.ByteSize`). One draw marches every ray through all the bricks, found through a page table in an atlas of 33-sample bricks that share their faces' samples, so maximum intensity and compositing are right across brick boundaries and nothing is composited by the application. Frames load the bricks they can show nearest first, a frame's allowance at a time, skipping those the style leaves transparent; they keep them across camera, clip and style changes, and evict the ones no frame wants when the budget is full. A source's reads run in the background and are canceled when a session's last several frames have not wanted them. `GPUSession.VolumeResidency` (`VolumeResidency`) reports bricks wanted, resident, pending, missing and failed, bytes against budget, uploads and evictions. The software renderer, `Volume.At` and `Volume.Sample` read a source through the volume's own cache.
-
-Volumes are experimental: `VolumeGrid`, `VolumeStyle` and the rest of the volume API may change in a later release without the usual before-and-after notice, until an application has been built on them.
+- A volume is drawn in bricks where it cannot be one texture: when a side is longer than the device's 3D textures (which was `ErrVolume`), when it is larger than the session's budget (`GPUSession.SetVolumeBudget`, `VolumeBudget`, `DefaultVolumeBudgetBytes`, `DefaultVolumeFrameBytes`), and when a `VolumeSource` supplies its samples (`VolumeGrid.Source`, `Format`, `Range`, `CacheBytes`, `VolumeSamples`, `MaxVolumeSourceDimension`, `DefaultVolumeCacheBytes`, `Volume.Sourced`, `Volume.ByteSize`). One draw marches every ray through all the bricks, found through a page table in an atlas of 33-sample bricks that share their faces' samples, so maximum intensity and compositing are right across brick boundaries and nothing is composited by the application. Frames load the bricks they can show nearest first, a frame's allowance at a time, skipping those the style leaves transparent; they keep them across camera, clip and style changes, and evict the ones no frame wants when the budget is full. A lit volume holds the bricks beside those it shows too, since light is taken from the samples to either side. A source's reads run in the background and are canceled when a session's last several frames have not wanted them. `GPUSession.VolumeResidency` (`VolumeResidency`) reports bricks wanted, resident, pending, missing and failed, bytes against budget, uploads and evictions. The software renderer, `Volume.At` and `Volume.Sample` read a source through the volume's own cache.
 
 - A `Volume` (`NewVolume`, `VolumeGrid`, `VolumeFormat`, `ErrVolume`, `MaxVolumeDimension`, `MaxVolumeBytes`) is a dense 3D scalar field: a grid of `uint8`, `int16`, `uint16` or finite `float32` samples kept as they are given, i fastest, each a point at its integer grid coordinates, placed in local coordinates by an `Origin`, unit `Axes` (tilted or left-handed ones included) and a `Spacing` that is applied there and nowhere else. It never changes and is shared by pointer, so a frame snapshot costs a pointer. `Geometry.Volume` shows one, alone in its geometry; its `Bounds` count in culling, `Scene.Bounds` and `Camera.Fit`. `Volume.Sample` and `At` read the field as the renderers do, for slices and probes, through `LocalToGrid` and `GridToLocal`.
 
@@ -63,6 +86,14 @@ Volumes are experimental: `VolumeGrid`, `VolumeStyle` and the rest of the volume
 - A volume draws with the blended work, in the depth order of its bounds' center. Opaque, cutout and transmissive surfaces stop its rays, inside it or not; transparent meshes and other volumes blend wholly before or after it; picks pass through it; lighting, fog and shadows do not touch it; wireframe shows its box. `Clip`, `TransformGeometry`, `MergeGeometry` and `NewSharedGeometry` refuse a geometry with a volume.
 
 - `task volume` is a synthetic scan of a shell and two inclusions at 1×1×2.5 spacing with an opaque bar through it, in both modes, with transfer functions, ranges, a cut, and two more fields to switch among, one of bytes and one of floats. The shader walk (`examples/shaders`) presses a demo's listed controls during its last variant, so that a browser compiles every kind of the volume shader. `nt3dmath.RayProbe.Span` gives the stretch of a ray inside a box. Fuzz targets `FuzzNewVolume` and `FuzzVolumeFrame` and benchmarks `BenchmarkSoftwareVolumeMIP`, `BenchmarkSoftwareVolumeComposite`, `BenchmarkVolumeStyleEdit` and `BenchmarkNewVolume` cover it; [docs/performance/volume.md](docs/performance/volume.md) records a run.
+
+### Fixed
+
+- `Scene.Pick` no longer finds an arrow just beside its head's point, where nothing is drawn: a pick's width narrows along the head as the picture's does.
+
+### Dependencies
+
+- Every module moves to `go-webgpu/goffi` v0.6.9-0.20261213231421, the last of it that does not need Go 1.27 (nt3d still builds with 1.26.8). It fixes the stack its C callbacks run on, and on arm64 a call allocates nothing for its arguments: a frame of 100 meshes allocates about 30% fewer bytes on an Apple M5 Max.
 
 ## v0.15.0 (2026-12-14)
 

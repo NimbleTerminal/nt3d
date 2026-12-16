@@ -5,6 +5,7 @@ extracts a selected label using binary marching cubes. Labels use the volume's
 x-fastest order. Geometry includes the grid-to-local transform exactly once.
 Add the resulting geometry beside the volume in a Scene. Surface closes the
 outer boundary against background and rejects meshes beyond MeshIndexLimit.
+The package is experimental, as volumes are.
 
 `SurfaceGridWith` takes `Options`: `Smooth` passes take the steps off the
 surface without shrinking it and give it shared corners with a normal at each;

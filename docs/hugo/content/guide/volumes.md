@@ -7,7 +7,7 @@ weight: 49
 
 [Try the volume demo](../demos/#volume) with `task volume`: a synthetic scan with an opaque bar through it; `m` switches between a maximum intensity projection and compositing, `t` the transfer function, `[` and `]` the range, `x` cuts it open, and `f` shows another field.
 
-> **Experimental.** `VolumeGrid`, `VolumeStyle` and the rest of the volume API may change in a later release without the usual before-and-after notice, until an application has been built on them.
+> **Experimental.** `Volume`, `VolumeGrid`, `VolumeSource`, `VolumeStyle`, `VolumeLabels`, `VolumeBudget`, `VolumePick` and what goes with them may change in a later release without the usual before-and-after notice. [What is not here](#what-is-not-here) lists their limits. Clip planes on scene nodes, which cut volumes and meshes together, are not experimental.
 
 A `Volume` is a dense 3D scalar field: a box of samples on a regular grid, such as a CT or MR scan, a simulation's density, or a measured field. A geometry shows one, and the software and GPU renderers draw it by marching a ray through it for every pixel. Nothing about it is medical: the engine knows samples, spacing and a transfer function, and leaves file formats, units, orientation conventions and windowing presets to the application.
 
@@ -189,7 +189,7 @@ session.SetVolumeBudget(nt3d.VolumeBudget{
 })
 ```
 
-Each frame works out which bricks it can show: those inside the view and the clip planes whose samples the style does not leave transparent throughout, and those a section cuts. It uploads the ones it lacks nearest the eye first, as far as `FrameBytes` goes, and draws with what it has, so a large volume arrives over several frames and none of them stalls. Bricks stay when the camera, the clip planes or the style change. When the atlas is full, a brick no frame wants any longer gives up its slot, the one wanted longest ago first. When every slot holds a brick the frame wants, the nearest keep theirs and the rest are missing.
+Each frame works out which bricks it can show: those inside the view and the clip planes whose samples the style does not leave transparent throughout, and those a section cuts. A lit volume wants the bricks beside those it shows as well, since light is taken from the samples to either side. It uploads the ones it lacks nearest the eye first, as far as `FrameBytes` goes, and draws with what it has, so a large volume arrives over several frames and none of them stalls. Bricks stay when the camera, the clip planes or the style change. When the atlas is full, a brick no frame wants any longer gives up its slot, the one wanted longest ago first. When every slot holds a brick the frame wants, the nearest keep theirs and the rest are missing.
 
 A missing brick is not blank. Beside the atlas the device keeps a coarse copy of the volume: one sample for every 2, 4 or 8 each way, each the mean of the samples it stands for, in a texture that takes at most an eighth of the budget. Where the atlas does not hold a brick, because the budget has no room for it or because it has not been uploaded yet, the shader reads the coarse copy instead, so the picture is blurred there, and whole. A budget smaller than what a view shows draws the near part of it in full and the far part coarse; a volume arriving over several frames sharpens as it arrives; and a brick that loses its slot falls back to its coarse copy. The coarse copy is filled from each brick's samples when they are first read, so a brick nothing has read has none. A volume more than about sixty times its budget has no coarse copy, and its missing bricks are blank.
 
@@ -206,7 +206,7 @@ if r, ok := session.VolumeResidency(volume); ok && !r.Complete() {
 
 `Complete` says every wanted brick was drawn in full, and `Covered` that every one was drawn in full or coarse: a picture that is covered and not complete is whole, and blurred somewhere. While bricks are pending, draw again; where they are missing, the budget is what it is, and the picture is the best it allows.
 
-`GPUSession.Upload` and `Warm`, `RenderToImage`, and the renderers that return pictures load everything the frame wants before they return.
+`GPUSession.Warm`, `RenderToImage`, and the renderers that return pictures load everything the frame wants before they return, as `GPUSession.Upload` does when it is given no budget. An `Upload` with a budget of bytes keeps about within it, the coarse copy and the labels included, reads no more than about as much of a source, and says what is left for the next call.
 
 ### Samples from a source
 
@@ -225,7 +225,7 @@ volume, err := nt3d.NewVolume(nt3d.VolumeGrid{
 })
 ```
 
-Each side may be up to `MaxVolumeSourceDimension`, 4096, and `MaxVolumeBytes` does not apply. Reads are whole bricks: a box from a multiple of 32, 33 samples a side or fewer at the grid's far edges. Up to four run at once, on goroutines of their own, so a session's frames never wait on the source. A read's context ends when the frames have stopped wanting the brick, as when the camera has moved on, and a read that fails is counted in `VolumeResidency.Failed`, kept in `Err`, tried again by the next call that waits, and returned by it.
+Each side may be up to `MaxVolumeSourceDimension`, 4096, and `MaxVolumeBytes` does not apply. Reads are whole bricks: a box from a multiple of 32, 33 samples a side or fewer at the grid's far edges. Up to four run at once, on goroutines of their own, so a session's frames never wait on the source, and no more than 64 are asked for at a time, the nearest bricks first. A read's context ends when a session's last several frames have not wanted the brick, as when the camera has moved on, and when the volume leaves the scene or the session closes; an error it returns after that is not reported. A read that fails is counted in `VolumeResidency.Failed`, kept in `Err`, tried again by the next call that waits, and returned by it.
 
 The volume keeps what it has read, most recently used first, up to `VolumeGrid.CacheBytes` (256 MiB unless named). The software renderer, `Volume.At` and `Volume.Sample` read through the same cache and wait for what they need, so CPU sampling works whatever the GPU holds.
 
@@ -393,4 +393,4 @@ A reformatted stack, a profile along a line or a statistic over a region is the 
 
 ## What is not here
 
-Bricks have two levels of detail, their own and one coarse copy of the whole volume: there is no pyramid of levels between, chosen by distance. Rays step through the bricks they do not draw, a read of the page table each, rather than leaping them. Overlapping volumes, and transparent meshes inside a volume, are layered whole and not mixed sample by sample. Labels are bytes, and a labeled volume's labels must fit one 3D texture. Gradients are computed as they are needed, not kept. `ROADMAP.md` lists what is open.
+Bricks have two levels of detail, their own and one coarse copy of the whole volume: there is no pyramid of levels between, chosen by distance. Rays step through the bricks they do not draw, a read of the page table each, rather than leaping them. Overlapping volumes, and transparent meshes inside a volume, are layered whole and not mixed sample by sample. Labels are bytes, and a labeled volume's labels must fit one 3D texture. Gradients are computed as they are needed, not kept. There are no isosurfaces of a field, only surfaces of labels (`nt3d/mask`). A sample is drawn in 32-bit floats: a `float32` field, or a `Range` narrower than about one part in ten million of the values it lies among, is as fine as that. Timings are from a desktop GPU and an NVIDIA GB10; phones, integrated GPUs and Safari have not been measured. `ROADMAP.md` lists what is open.

@@ -137,8 +137,9 @@ type VolumeGrid struct {
 // however often the camera, the node's transform or the VolumeStyle changes.
 // Geometry.Volume shows one. To show other samples, make another Volume.
 //
-// Volumes are experimental: this type, VolumeGrid, VolumeStyle and what goes
-// with them may change in a later release.
+// Volumes are experimental: this type, VolumeGrid, VolumeSource,
+// VolumeStyle, VolumeLabels, VolumeBudget, VolumePick and what goes with
+// them may change in a later release.
 type Volume struct {
 	size                     [3]int
 	format                   VolumeFormat

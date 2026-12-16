@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-// Package mask draws x-fastest label fields aligned to an nt3d volume.
+// Package mask draws x-fastest label fields aligned to an nt3d volume. It is
+// experimental, as volumes are: it may change in a later release.
 package mask
 
 import (
