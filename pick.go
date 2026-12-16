@@ -198,7 +198,8 @@ func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, 
 			limit := max(tolerance, lineWidth(width)*.5)
 			hl, hw := projected.head(head, lineWidth(width))
 			if hl > 0 && along > projected.length-hl && along <= projected.length {
-				limit = max(limit, hw*(projected.length-along)/hl)
+				// The head narrows to its point, the shaft ending where it begins.
+				limit = max(tolerance, hw*(projected.length-along)/hl)
 			}
 			if projected.length < 1e-5 {
 				if abs(rx) > limit || abs(ry) > limit {
@@ -687,7 +688,8 @@ func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32
 			limit := max(tolerance, lineWidth(width)*.5)
 			hl, hw := projected.head(head, lineWidth(width))
 			if hl > 0 && along > projected.length-hl && along <= projected.length {
-				limit = max(limit, hw*(projected.length-along)/hl)
+				// The head narrows to its point, the shaft ending where it begins.
+				limit = max(tolerance, hw*(projected.length-along)/hl)
 			}
 			if projected.length < 1e-5 {
 				if abs(rx) > limit || abs(ry) > limit {

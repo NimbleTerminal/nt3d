@@ -326,6 +326,27 @@ func TestNodeClipCutsEveryPrimitive(t *testing.T) {
 	}
 }
 
+// An arrow is picked, with no tolerance, exactly where it is drawn: along
+// its head the pick narrows to the point as the picture does.
+func TestPickNarrowsAlongAnArrowsHead(t *testing.T) {
+	s := NewScene()
+	s.SetLook(Look{Lighting: even, Background: color.RGBA{A: 255}})
+	_, err := s.SetGeometry("arrow", Geometry{Arrows: []Arrow{{Start: nt3dmath.Vec3{X: -3}, End: nt3dmath.Vec3{X: 3}, Width: 4, HeadSize: 32, Color: color.RGBA{255, 255, 255, 255}}}})
+	check(t, err)
+	camera := lookAlong(nt3dmath.Vec3{Z: 20}, nt3dmath.Vec3{Z: -1}, nt3dmath.Vec3{Y: 1}, 4, 100)
+	picture := clipPicture(t, s, camera)
+	f, err := s.StillFrame(camera, 128, 128)
+	check(t, err)
+	for y := 44; y < 84; y++ {
+		for x := range 128 {
+			drawn := at(picture, x, y).R > 100
+			if picked := s.Pick(camera, f, float32(x)+.5, float32(y)+.5, 0) != nil; picked != drawn {
+				t.Errorf("pixel %d, %d: drawn %v, picked %v", x, y, drawn, picked)
+			}
+		}
+	}
+}
+
 // What a node's clip planes cut away casts no shadow.
 func TestNodeClipCutsShadows(t *testing.T) {
 	s := NewScene()

@@ -16,6 +16,10 @@ Nothing that compiled against v0.15.0 stops compiling. The guide has a new page 
 
 - `Scene.SetNodeOnTop` (`NodeOnTop`, `Draw.OnTop`) draws a node's lines, arrows and points over everything else in the picture, surfaces and volumes alike, in the software renderer and on the GPU, and picks them first.
 
+### Fixed
+
+- `Scene.Pick` no longer finds an arrow just beside its head's point, where nothing is drawn: a pick's width narrows along the head as the picture's does.
+
 ### Meshes
 
 - `nt3dmesh.ClosedSurface` readies a solid for export: it copies a geometry's triangles with vertices at exactly the same position welded, and returns an error unless they form a closed, consistently wound manifold surface. It does not check outward orientation, self-intersection or wall thickness.
