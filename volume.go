@@ -160,6 +160,7 @@ type Volume struct {
 	cache      *brickCache
 	rangesOnce sync.Once
 	ranges     []float32
+	lights     volumeLights // What its scattered light was last (volume_scatter.go).
 }
 
 // NewVolume checks a grid and makes a volume of it. It keeps the grid's
@@ -640,6 +641,9 @@ type VolumeStyle struct {
 	Opacity []VolumeOpacityStop
 	// Lighting shades a composited volume by the field's gradient.
 	Lighting VolumeLighting
+	// Scattering lights a composited volume from within, by a sun and a sky
+	// whose light the volume itself shades: a cloud, smoke, fog.
+	Scattering VolumeScattering
 	// Sections draws the field on planes through the volume, at most
 	// MaxVolumeSections of them.
 	Sections []VolumeSection
@@ -691,6 +695,9 @@ func (s *VolumeStyle) validate() error {
 		}
 	}
 	if err := s.Lighting.validate(); err != nil {
+		return err
+	}
+	if err := s.Scattering.validate(); err != nil {
 		return err
 	}
 	if len(s.Lines) > MaxVolumeLines {
@@ -755,7 +762,7 @@ func (o VolumeOutline) validate() error {
 // zero reports whether a style holds nothing.
 func (s *VolumeStyle) zero() bool {
 	return s.Mode == 0 && s.Range == ([2]float32{}) && s.Transfer == nil && s.OpacityLength == 0 && s.Step == 0 && s.Clip == nil && s.SectionOpacity == 0 && s.Sections == nil && s.Box == (VolumeOutline{}) &&
-		s.Opacity == nil && s.SectionTransfer == nil && s.Lighting == (VolumeLighting{}) && s.Labels == nil && s.Lines == nil
+		s.Opacity == nil && s.SectionTransfer == nil && s.Lighting == (VolumeLighting{}) && s.Scattering == (VolumeScattering{}) && s.Labels == nil && s.Lines == nil
 }
 
 // validateVolumeGeometry checks a geometry's volume and style, and that it
@@ -772,6 +779,9 @@ func validateVolumeGeometry(g *Geometry) error {
 	}
 	if l := g.VolumeLabels; l != nil && (l.id == 0 || l.size != g.Volume.size) {
 		return fmt.Errorf("%w: a volume's labels are made by NewVolumeLabels, of the volume's own size", ErrVolume)
+	}
+	if g.Volume.Sourced() && g.VolumeStyle.Scattering.on() {
+		return fmt.Errorf("%w: a volume from a VolumeSource cannot scatter light, which would need all its samples", ErrVolume)
 	}
 	return g.VolumeStyle.validate()
 }

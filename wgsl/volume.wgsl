@@ -27,6 +27,7 @@ const maxEdges: u32 = MAX_EDGES;
 const maxLabels: u32 = MAX_LABELS;
 const halfLabels: u32 = HALF_LABELS;
 const farAway: f32 = 1e30;
+const scatterOrders: i32 = SCATTER_ORDERS;
 // inverse takes clip space to frame space, toLocal frame space to the
 // volume's local coordinates, and toGrid those to grid coordinates. The
 // spare component of each vector holds a scalar: eye.w is 1 for a
@@ -51,6 +52,11 @@ const farAway: f32 = 1e30;
 // strongly it marks a section, negative when it marks its edge alone;
 // solids is each label's opacity in the volume, straight and over one
 // whole step, two labels to a vector.
+//
+// sun is the direction toward the light that scatters in the volume, in the
+// frame's space, with 1 in w when any does; sunlight its strength in each
+// color, and how strongly it scatters forward; and skylight and
+// groundlight the strengths of the light from above and from below.
 //
 // A Section is a plane the field is drawn on: its plane, as a clip plane
 // is; look, its opacity, the offset of its slab's far face along the same
@@ -89,6 +95,10 @@ struct VolumeUniforms {
  light: vec4<f32>,
  shade: vec4<f32>,
  edge: vec4<f32>,
+ sun: vec4<f32>,
+ sunlight: vec4<f32>,
+ skylight: vec4<f32>,
+ groundlight: vec4<f32>,
  clips: array<vec4<f32>, maxClips>,
  sections: array<Section, maxSections>,
  edges: array<Edge, maxEdges>,
@@ -127,6 +137,33 @@ fn mark(color: vec3<f32>, g: vec3<f32>) -> vec3<f32> {
   fill = -fill;
  }
  return mix(color, style.rgb, fill);
+}
+// The light over the volume, on a coarser grid of cells, or a single one when
+// nothing scatters: the optical depth toward the sun; and in volumeAir how
+// much of the light from above and from below gets there, and how many cells
+// a ray may leap through clear air (clearAir in volume_scatter.go).
+@group(1) @binding(0) var sunDepth: texture_3d<f32>;
+@group(1) @binding(2) var volumeAir: texture_3d<f32>;
+@group(1) @binding(1) var lightFilter: sampler;
+// scatterPhase is how much of its light a place sends along a ray whose
+// cosine with the direction to the light is c, next to an even scattering.
+fn scatterPhase(g: f32, c: f32) -> f32 {
+ let b = -0.35 * g;
+ return 0.82 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5) + 0.18 * (1.0 - b * b) / pow(1.0 + b * b - 2.0 * b * c, 1.5);
+}
+// scattered is the light a white sample at grid coordinates sends to the
+// eye, given what each order of scattering sends along the ray.
+fn scattered(p: vec3<f32>, phases: vec4<f32>) -> vec3<f32> {
+ let at = (p + 0.5) / v.size.xyz;
+ let depth = textureSampleLevel(sunDepth, lightFilter, at, 0.0).r;
+ let air = textureSampleLevel(volumeAir, lightFilter, at, 0.0).rg;
+ var direct = 0.0;
+ var reach = 1.0;
+ for (var i = 0; i < scatterOrders; i++) {
+  direct += phases[i] * exp(-depth * reach);
+  reach *= SCATTER_REACH;
+ }
+ return v.sunlight.rgb * direct + v.skylight.rgb * air.x + v.groundlight.rgb * air.y;
 }
 // BEGIN_FILTERED
 @group(0) @binding(2) var samples: texture_3d<f32>;
@@ -458,6 +495,25 @@ fn march(pos: vec4<f32>, dims: vec2<f32>, depth: f32) -> vec4<f32> {
  let toEye = -dir;
  let gradLocal = mat3x3<f32>(v.toGrid[0].xyz, v.toGrid[1].xyz, v.toGrid[2].xyz);
  let gradWorld = mat3x3<f32>(v.toLocal[0].xyz, v.toLocal[1].xyz, v.toLocal[2].xyz);
+ let scatters = v.sun.w > 0.5;
+ var phases = vec4<f32>(0.0);
+ if scatters {
+  let c = clamp(dot(dir, v.sun.xyz), -1.0, 1.0);
+  var gain = 1.0;
+  var g = v.sunlight.w;
+  for (var i = 0; i < scatterOrders; i++) {
+   phases[i] = gain * scatterPhase(g, c);
+   gain *= SCATTER_GAIN;
+   g *= SCATTER_SPREAD;
+  }
+ }
+ // Cells of the light to a step, along the axis a ray crosses most of them
+ // on, or 0 where it may not leap: a label's own haze is in no grid.
+ var cells = 0.0;
+ if scatters && v.edge.z < 1.5 {
+  let each = abs(along) * stride * vec3<f32>(textureDimensions(volumeAir)) / v.size.xyz;
+  cells = max(max(each.x, max(each.y, each.z)), 1e-6);
+ }
  var most = -3.0e38;
  var seen = false;
  var through = 1.0;
@@ -517,6 +573,10 @@ fn march(pos: vec4<f32>, dims: vec2<f32>, depth: f32) -> vec4<f32> {
   var rgba = transfer(m);
   var a = rgba.a;
   if w != 1.0 {a = stepOpacity(straightOpacity(m), w * v.map.z);}
+  if cells > 0.0 && a == 0.0 {
+   i += i32(textureSampleLevel(volumeAir, lightFilter, (start + along * at + 0.5) / v.size.xyz, 0.0).b / cells);
+   continue;
+  }
   if lit && a > 0.0 {
    // The field's gradient here, by central differences a sample to
    // either side, over what the field's edge leaves of them.
@@ -552,6 +612,7 @@ fn march(pos: vec4<f32>, dims: vec2<f32>, depth: f32) -> vec4<f32> {
     rgba = vec4<f32>(rgba.rgb * (1.0 + (shade - 1.0) * steep) + gloss * steep, rgba.a);
    }
   }
+  if scatters && a > 0.0 {rgba = vec4<f32>(rgba.rgb * scattered(start + along * at, phases), rgba.a);}
   a *= through;
   color += rgba.rgb * a;
   through -= a;

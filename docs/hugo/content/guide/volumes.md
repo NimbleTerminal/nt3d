@@ -121,6 +121,35 @@ Steps and `OpacityLength` are in the volume's local units. Zooming the camera ch
 
 A ray takes at most `MaxVolumeSteps` (2048) samples. A stretch that would need more at the style's step is covered by that many longer steps, and still absorbs what its length says.
 
+## Scattering
+
+`Lighting` shades a volume as if it were made of surfaces, which suits a scan. A cloud, smoke or fog has none: it is bright where light gets in and dark where the rest of it is in the way. `VolumeStyle.Scattering` is that light:
+
+```go
+style := nt3d.VolumeStyle{
+	Mode:          nt3d.VolumeComposite,
+	Transfer:      []nt3d.VolumeStop{{Value: 0, Color: white}},
+	Opacity:       []nt3d.VolumeOpacityStop{{Value: 0, Opacity: 0}, {Value: 1, Opacity: .9}},
+	OpacityLength: .06, // How dense it is: here, 60 m of the thickest hides nine tenths.
+	Scattering: nt3d.VolumeScattering{
+		Direction: toSun, Color: sunlight, Intensity: 2,
+		Sky: skyBlue, SkyIntensity: .4, Ground: grass, GroundIntensity: .1,
+		Forward: .75,
+	},
+}
+```
+
+| `VolumeScattering` | Meaning | Zero means |
+| --- | --- | --- |
+| `Direction`, `Color`, `Intensity` | Toward the light, in the scene's space; its color; and its strength, as a `Light`'s: a white sample in full light, scattering evenly, is as bright as `Intensity` | No such light; a zero `Color`, white |
+| `Sky`, `SkyIntensity` | The light from above, from all over the sky alike | None; white |
+| `Ground`, `GroundIntensity` | The light from below | None; white |
+| `Forward` | How strongly light goes on the way it came, up to .95. Water droplets do so at about .8: it is what makes a cloud's rim blaze when the sun is behind it | Light scatters evenly |
+
+Each sample sends on its color in the transfer function times the light that reaches it, so a cloud is white and soot dark. How much light reaches each place, through all of the volume that lies between, is worked out on the CPU, on a grid of at most `MaxVolumeLightCells` (96) a side, when the light's direction, the volume's density or the way its node is turned changes: about 1 ms on a desktop CPU, or 11 in a browser, when only the light moves, with an upload of at most 2 MB, and 20 ms when the density does, for a volume of nine million samples, with 9 MB. Turning the camera, and changing the lights' colors and strengths, costs nothing more than a style edit. Each sample that shows then costs one more texture read. The grid also knows how far each place is from anything that shows, and rays leap that far through clear air instead of stepping, with no change to the picture: a cloud that fills a twentieth of its box draws about three times as fast.
+
+Light that scatters more than once, which is most of what leaves a thick cloud, is approximated by a few terms that each reach deeper than the last and favor a direction less. The whole volume shades itself, whatever `Clip` leaves of it. It is not shaded by other geometry and does not shade it. Its samples must be held: a volume from a `VolumeSource` cannot scatter light, and asking is `ErrVolume`. On a frame that works in linear light, set an exposure and a tone map (`PostProcess`): sunlit cloud is much brighter than the sky around it.
+
 ## With other geometry
 
 - **Opaque surfaces** stop rays. A mesh in front of a volume hides it, one behind shows through all of it, and one inside shows through just the part in front of it. Cutout and transmissive surfaces count as opaque here. A volume writes no depth.
@@ -393,4 +422,4 @@ A reformatted stack, a profile along a line or a statistic over a region is the 
 
 ## What is not here
 
-Bricks have two levels of detail, their own and one coarse copy of the whole volume: there is no pyramid of levels between, chosen by distance. Rays step through the bricks they do not draw, a read of the page table each, rather than leaping them. Overlapping volumes, and transparent meshes inside a volume, are layered whole and not mixed sample by sample. Labels are bytes, and a labeled volume's labels must fit one 3D texture. Gradients are computed as they are needed, not kept. There are no isosurfaces of a field, only surfaces of labels (`nt3d/mask`). A sample is drawn in 32-bit floats: a `float32` field, or a `Range` narrower than about one part in ten million of the values it lies among, is as fine as that. Timings are from a desktop GPU and an NVIDIA GB10; phones, integrated GPUs and Safari have not been measured. `ROADMAP.md` lists what is open.
+Bricks have two levels of detail, their own and one coarse copy of the whole volume: there is no pyramid of levels between, chosen by distance. Rays step through the bricks they do not draw, a read of the page table each, rather than leaping them. Overlapping volumes, and transparent meshes inside a volume, are layered whole and not mixed sample by sample. Labels are bytes, and a labeled volume's labels must fit one 3D texture. Gradients are computed as they are needed, not kept. Scattered light stops at the volume: it neither shades other geometry nor is shaded by it, and a `Volume` never changes, so a cloud that drifts or churns is a new one each time. There are no isosurfaces of a field, only surfaces of labels (`nt3d/mask`). A sample is drawn in 32-bit floats: a `float32` field, or a `Range` narrower than about one part in ten million of the values it lies among, is as fine as that. Timings are from a desktop GPU and an NVIDIA GB10; phones, integrated GPUs and Safari have not been measured. `ROADMAP.md` lists what is open.

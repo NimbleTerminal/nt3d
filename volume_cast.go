@@ -78,6 +78,7 @@ type volumeCaster struct {
 	labelSolid      bool
 	edgeScale       float32 // One over the gradient, of mapped values to a local unit, that is lit in full.
 	gradientOpacity float32
+	scatter         casterScatter
 	// style is the draw's, and toward the normal its Facing planes have.
 	style  *VolumeStyle
 	toward nt3dmath.Vec3
@@ -213,6 +214,7 @@ func newVolumeCasterAt(f *Frame, d *Draw, width, height, pixels int) (c volumeCa
 			c.lut[i][3] = stepOpacity(c.lut[i][3], c.stepLengths)
 		}
 	}
+	c.setScatter(d, opacityLength)
 	if !validFloat(c.inverse[:]...) || !validFloat(c.toLocal[:]...) || !validFloat(c.step, c.scale, c.lo, c.stepLengths) || !(c.step > 0) {
 		return c, false
 	}
@@ -520,8 +522,17 @@ func castSamples[T volumeSample](c *volumeCaster, m *brickMemo, data []T, ray *v
 		last++
 	}
 	next := 0 // The first section not yet reached.
+	var phases [scatterOrders]float32
+	pace := float32(0) // Cells of the light to a step, when a ray may leap through clear air.
+	if c.scatter.on {
+		phases = c.scatter.phases(ray.view.Scale(-1))
+		c.scatter.light.read()
+		if !c.labelSolid {
+			pace = c.scatter.light.pace(size, along.Scale(stride))
+		}
+	}
 walk:
-	for i := range last {
+	for i := 0; i < last; i++ {
 		at, w := (float32(i)+.5)*stride, weight
 		if i == n {
 			at, w = float32(n)*stride+rest/2, rest/c.step
@@ -568,11 +579,15 @@ walk:
 			most, seen = max(most, s), true
 			continue
 		}
-		i, f := c.mapped(s)
-		rgba := c.transfer(i, f)
+		entry, f := c.mapped(s)
+		rgba := c.transfer(entry, f)
 		a := rgba[3]
 		if w != 1 {
-			a = stepOpacity(c.opacity[i]+(c.opacity[i+1]-c.opacity[i])*f, w*c.stepLengths)
+			a = stepOpacity(c.opacity[entry]+(c.opacity[entry+1]-c.opacity[entry])*f, w*c.stepLengths)
+		}
+		if pace > 0 && a == 0 {
+			i += c.scatter.light.leap(size, p, pace)
+			continue
 		}
 		if c.lit && a > 0 {
 			// The field's gradient here, by central differences a sample
@@ -610,7 +625,7 @@ walk:
 			local := nt3dmath.Vec3{X: c.gradLocal[0].Dot(g), Y: c.gradLocal[1].Dot(g), Z: c.gradLocal[2].Dot(g)}
 			steep := min(float32(math.Sqrt(float64(local.Dot(local))))*c.edgeScale, 1)
 			if c.gradientOpacity > 0 {
-				a = stepOpacity((c.opacity[i]+(c.opacity[i+1]-c.opacity[i])*f)*(1-c.gradientOpacity*(1-steep)), w*c.stepLengths)
+				a = stepOpacity((c.opacity[entry]+(c.opacity[entry+1]-c.opacity[entry])*f)*(1-c.gradientOpacity*(1-steep)), w*c.stepLengths)
 			}
 			if steep > 0 {
 				n := nt3dmath.Vec3{X: c.gradWorld[0].Dot(local), Y: c.gradWorld[1].Dot(local), Z: c.gradWorld[2].Dot(local)}.Normalize()
@@ -626,6 +641,12 @@ walk:
 				for k := range 3 {
 					rgba[k] = rgba[k]*(1+(shade-1)*steep) + gloss*steep
 				}
+			}
+		}
+		if c.scatter.on && a > 0 {
+			light := c.scatter.at(size, &phases, p)
+			for k := range 3 {
+				rgba[k] *= light[k]
 			}
 		}
 		a *= through

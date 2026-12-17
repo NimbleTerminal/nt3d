@@ -49,6 +49,14 @@ func NewHDREnvironment(data []byte) (*Environment, error) {
 	return e, nil
 }
 
+// rgbeScale is what a pixel's mantissas are multiplied by for each exponent.
+var rgbeScale = func() (t [256]float64) {
+	for e := range t {
+		t[e] = math.Ldexp(1, e-(128+8))
+	}
+	return t
+}()
+
 func decodeRadianceHDR(data []byte) (hdrImage, error) {
 	if len(data) == 0 {
 		return hdrImage{}, fmt.Errorf("nt3d: empty HDR image")
@@ -225,7 +233,7 @@ func decodeRadianceHDR(data []byte) (hdrImage, error) {
 			if eb == 0 {
 				continue
 			}
-			scale := math.Ldexp(1.0, int(eb)-(128+8)) * invExposure
+			scale := rgbeScale[eb] * invExposure
 			pix[off] = clampHalfFloat32((float64(rb) + 0.5) * scale)
 			pix[off+1] = clampHalfFloat32((float64(gb) + 0.5) * scale)
 			pix[off+2] = clampHalfFloat32((float64(bb) + 0.5) * scale)

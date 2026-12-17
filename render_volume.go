@@ -59,7 +59,7 @@ func volumeVariant(v *Volume, bricked bool) int {
 
 // volumeUniformSize is the bytes of the volume shader's VolumeUniforms,
 // which volumeCaster.uniform writes; a layout test compares them.
-const volumeUniformSize = 3*64 + 11*16 + volumeCasterClips*16 + MaxVolumeSections*64 + MaxVolumeOutlineEdges*48 + 2*volumeLUTSize*16 + MaxVolumeLabels*16 + MaxVolumeLabels/2*16 + volumeLUTSize/4*16
+const volumeUniformSize = 3*64 + 15*16 + volumeCasterClips*16 + MaxVolumeSections*64 + MaxVolumeOutlineEdges*48 + 2*volumeLUTSize*16 + MaxVolumeLabels*16 + MaxVolumeLabels/2*16 + volumeLUTSize/4*16
 
 // volumeFactorOffset is where the uniform holds brick.z, the factor of a
 // bricked volume's coarse copy: after the three matrices and six vectors.
@@ -100,6 +100,10 @@ func volumeShaderSource(variant int) string {
 		"HALF_LABELS", strconv.Itoa(MaxVolumeLabels/2)+"u",
 		"EDGE_BIAS", strconv.FormatFloat(outlineBias, 'g', -1, 32),
 		"SLAB_STEPS", strconv.Itoa(volumeSlabSteps)+".0",
+		"SCATTER_ORDERS", strconv.Itoa(scatterOrders),
+		"SCATTER_GAIN", strconv.FormatFloat(scatterGain, 'g', -1, 32),
+		"SCATTER_REACH", strconv.FormatFloat(scatterReach, 'g', -1, 32),
+		"SCATTER_SPREAD", strconv.FormatFloat(scatterSpread, 'g', -1, 32),
 		"OPAQUE", strconv.FormatFloat(volumeOpaque, 'g', -1, 32),
 	).Replace(src)
 }
@@ -133,6 +137,10 @@ func (c *volumeCaster) uniform(dst []byte) []byte {
 		}
 	}
 	dst = appendFloats(dst, c.edgeScale, c.gradientOpacity, labels, 0)
+	dst = appendFloats(dst, c.scatter.toward.X, c.scatter.toward.Y, c.scatter.toward.Z, flag(c.scatter.on))
+	dst = appendFloats(dst, c.scatter.sun[0], c.scatter.sun[1], c.scatter.sun[2], c.scatter.forward)
+	dst = appendFloats(dst, c.scatter.sky[0], c.scatter.sky[1], c.scatter.sky[2], 0)
+	dst = appendFloats(dst, c.scatter.ground[0], c.scatter.ground[1], c.scatter.ground[2], 0)
 	for i := range c.clips {
 		dst = appendFloats(dst, c.clips[i][:]...)
 	}
@@ -176,9 +184,11 @@ type gpuVolumeShared struct {
 	layouts   [volumeVariants]*wgpu.PipelineLayout
 	pipelines [volumeVariants][2]*wgpu.RenderPipeline // By the scene pass's sample count.
 	sampler   *wgpu.Sampler
-	textures  map[uint64]*sharedVolume
-	budget    VolumeBudget
-	clock     uint32 // Counts the frames that prepared volumes.
+	// lightGroup is the layout of the group a draw's light is bound in.
+	lightGroup *wgpu.BindGroupLayout
+	textures   map[uint64]*sharedVolume
+	budget     VolumeBudget
+	clock      uint32 // Counts the frames that prepared volumes.
 	// labels is every uploaded field of labels, by its identity, and
 	// noLabels the single zero a draw without labels reads.
 	labels       map[uint64]*sharedLabels
@@ -299,6 +309,9 @@ func (s *gpuVolumeShared) release() {
 	if s.sampler != nil {
 		s.sampler.Release()
 	}
+	if s.lightGroup != nil {
+		s.lightGroup.Release()
+	}
 	for _, t := range s.textures {
 		t.release()
 	}
@@ -335,6 +348,93 @@ type gpuVolumeDraw struct {
 	pages          *wgpu.TextureView // A bricked volume's page table,
 	coarse, ranges *wgpu.TextureView // its coarse copy and its bricks' ranges.
 	labels         *wgpu.TextureView // The draw's labels, or the single zero.
+	light          gpuVolumeLight    // The draw's scattered light, or a single cell of none.
+}
+
+// gpuVolumeLight is the textures a draw reads its volume's light from: the
+// sun's, which is written again each time the sun moves, and the rest. A draw
+// keeps its own.
+type gpuVolumeLight struct {
+	sun, air gpuCells
+	bind     *wgpu.BindGroup
+}
+
+// gpuCells is a texture over a grid of cells, and what it holds.
+type gpuCells struct {
+	tex  *wgpu.Texture
+	view *wgpu.TextureView
+	dims [3]int
+	id   uint64
+}
+
+func (c *gpuCells) release() {
+	if c.view != nil {
+		c.view.Release()
+	}
+	if c.tex != nil {
+		c.tex.Release()
+	}
+	*c = gpuCells{}
+}
+
+func (l *gpuVolumeLight) release() {
+	if l.bind != nil {
+		l.bind.Release()
+		l.bind = nil
+	}
+	l.sun.release()
+	l.air.release()
+}
+
+// holdLight brings a draw's light textures up to date.
+func (g *gpuRenderer) holdLight(dev *wgpu.Device, h *gpuVolumeLight, l *volumeLight) error {
+	if l == nil {
+		if h.sun.tex != nil {
+			return nil // Nothing reads what they hold.
+		}
+		l = &volumeLight{dims: [3]int{1, 1, 1}, sun: make([]byte, 2), air: &volumeAir{cells: make([]byte, 8)}}
+	}
+	if err := g.holdCells(dev, h, &h.sun, l.id, l.dims, gputypes.TextureFormatR16Float, l.sun); err != nil {
+		return err
+	}
+	return g.holdCells(dev, h, &h.air, l.air.id, l.dims, gputypes.TextureFormatRGBA16Float, l.air.cells)
+}
+
+// holdCells writes a grid of cells to one of a light's textures, if it holds
+// another, making it anew when the grid is another size. An id of 0 is a
+// stand-in, and is not counted as an upload.
+func (g *gpuRenderer) holdCells(dev *wgpu.Device, h *gpuVolumeLight, c *gpuCells, id uint64, dims [3]int, format gputypes.TextureFormat, cells []byte) (err error) {
+	if c.tex != nil && c.id == id {
+		return nil
+	}
+	size := wgpu.Extent3D{Width: uint32(dims[0]), Height: uint32(dims[1]), DepthOrArrayLayers: uint32(dims[2])}
+	made := c.tex == nil || c.dims != dims
+	if made {
+		if h.bind != nil {
+			h.bind.Release()
+			h.bind = nil
+		}
+		c.release()
+		if c.tex, err = dev.CreateTexture(&wgpu.TextureDescriptor{
+			Label: "nt3d volume light", Size: size, MipLevelCount: 1, SampleCount: 1, Dimension: gputypes.TextureDimension3D, Format: format,
+			Usage: gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
+		}); err != nil {
+			return err
+		}
+		if c.view, err = dev.CreateTextureView(c.tex, &wgpu.TextureViewDescriptor{Dimension: gputypes.TextureViewDimension3D}); err != nil {
+			return err
+		}
+		c.dims = dims
+	}
+	row := len(cells) / (dims[1] * dims[2])
+	if err = dev.Queue().WriteTexture(&wgpu.ImageCopyTexture{Texture: c.tex}, cells, &wgpu.ImageDataLayout{BytesPerRow: uint32(row), RowsPerImage: uint32(dims[1])}, &size); err != nil {
+		return err
+	}
+	if id != 0 {
+		g.shared.recordTextureUpload(g.stagingUpload, int64(len(cells)), !made)
+	}
+	c.id = id
+	return nil
 }
 
 func (d *gpuVolumeDraw) release() {
@@ -344,6 +444,7 @@ func (d *gpuVolumeDraw) release() {
 	if d.uniform != nil {
 		d.uniform.Release()
 	}
+	d.light.release()
 	*d = gpuVolumeDraw{}
 }
 
@@ -979,6 +1080,10 @@ func (g *gpuRenderer) prepareVolumes(dev *wgpu.Device, f Frame) error {
 			failed = err
 			continue
 		}
+		if err = g.holdLight(dev, &draw.light, caster.scatter.light); err != nil {
+			failed = err
+			continue
+		}
 		if (draw.samples != h.shared.samples() || draw.labels != labels) && draw.bind != nil {
 			draw.bind.Release()
 			draw.bind = nil
@@ -990,7 +1095,7 @@ func (g *gpuRenderer) prepareVolumes(dev *wgpu.Device, f Frame) error {
 			draw.pages, draw.coarse, draw.ranges = b.pagesView, b.proxyView, b.rangesView
 			// The uniform was written before the bricks were made: its
 			// coarse factor is the atlas's. The scratch that held it has
-			// held labels since.
+			// held labels or light since.
 			var factor [4]byte
 			binary.LittleEndian.PutUint32(factor[:], math.Float32bits(float32(b.factor)))
 			if err = dev.Queue().WriteBuffer(draw.uniform, volumeFactorOffset, factor[:]); err != nil {
@@ -1051,7 +1156,19 @@ func (s *gpuVolumeShared) ensureVariant(dev *wgpu.Device, variant int) (err erro
 			return err
 		}
 	}
-	if variant == volumeFiltered && s.sampler == nil {
+	if s.lightGroup == nil {
+		// A group of its own: gogpu/wgpu refuses a filtering sampler in one
+		// that holds a 32-bit float texture, as some volumes' samples are,
+		// whether or not the one ever reads the other.
+		if s.lightGroup, err = dev.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{Label: "nt3d volume light", Entries: []gputypes.BindGroupLayoutEntry{
+			{Binding: 0, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: gputypes.TextureSampleTypeFloat, ViewDimension: gputypes.TextureViewDimension3D}},
+			{Binding: 1, Visibility: wgpu.ShaderStageFragment, Sampler: &gputypes.SamplerBindingLayout{Type: gputypes.SamplerBindingTypeFiltering}},
+			{Binding: 2, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: gputypes.TextureSampleTypeFloat, ViewDimension: gputypes.TextureViewDimension3D}},
+		}}); err != nil {
+			return err
+		}
+	}
+	if s.sampler == nil {
 		s.sampler, err = dev.CreateSampler(&wgpu.SamplerDescriptor{
 			Label:        "nt3d volume",
 			AddressModeU: gputypes.AddressModeClampToEdge, AddressModeV: gputypes.AddressModeClampToEdge, AddressModeW: gputypes.AddressModeClampToEdge,
@@ -1061,7 +1178,7 @@ func (s *gpuVolumeShared) ensureVariant(dev *wgpu.Device, variant int) (err erro
 			return err
 		}
 	}
-	s.layouts[variant], err = dev.CreatePipelineLayout(&wgpu.PipelineLayoutDescriptor{Label: "nt3d volume", BindGroupLayouts: []*wgpu.BindGroupLayout{s.groups[variant]}})
+	s.layouts[variant], err = dev.CreatePipelineLayout(&wgpu.PipelineLayoutDescriptor{Label: "nt3d volume", BindGroupLayouts: []*wgpu.BindGroupLayout{s.groups[variant], s.lightGroup}})
 	return err
 }
 
@@ -1100,6 +1217,14 @@ func (g *gpuRenderer) bindVolumes(dev *wgpu.Device) error {
 				return err
 			}
 			s.pipelines[d.variant][g.sampleIdx] = p
+		}
+		if d.light.bind == nil {
+			bind, err := dev.CreateBindGroup(&wgpu.BindGroupDescriptor{Label: "nt3d volume light", Layout: s.lightGroup, Entries: []wgpu.BindGroupEntry{
+				{Binding: 0, TextureView: d.light.sun.view}, {Binding: 1, Sampler: s.sampler}, {Binding: 2, TextureView: d.light.air.view}}})
+			if err != nil {
+				return err
+			}
+			d.light.bind = bind
 		}
 		if d.bind != nil && d.depth == depth {
 			continue
@@ -1151,6 +1276,7 @@ func (g *gpuRenderer) drawVolume(pass *wgpu.RenderPassEncoder, d *gpuVolumeDraw)
 	}
 	pass.SetPipeline(pipeline)
 	pass.SetBindGroup(0, d.bind, nil)
+	pass.SetBindGroup(1, d.light.bind, nil)
 	pass.Draw(gputypes.DrawArgs{VertexCount: 3, InstanceCount: 1})
 }
 

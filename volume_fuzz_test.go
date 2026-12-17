@@ -102,6 +102,10 @@ func (r *fuzzStream) volumeStyle() VolumeStyle {
 			s.SectionTransfer = append(s.SectionTransfer, VolumeStop{Value: float32(r.u8()) / 200, Color: r.rgba()})
 		}
 	}
+	if r.bit() {
+		s.Scattering = VolumeScattering{Direction: r.vec(), Color: r.rgba(), Intensity: float32(r.u8()) / 20, Sky: r.rgba(), SkyIntensity: float32(r.u8()) / 100,
+			Ground: r.rgba(), GroundIntensity: float32(r.u8()) / 100, Forward: float32(r.u8()) / 200}
+	}
 	return s
 }
 

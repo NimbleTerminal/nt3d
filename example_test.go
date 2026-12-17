@@ -1254,6 +1254,48 @@ func ExampleVolumeSection() {
 	// Output: false 4 corners
 }
 
+// A cloud, smoke or fog is a volume that scatters light: the sun reaches each
+// place through what of the volume lies between, so it shades itself and its
+// rim is bright against the light. Moving the sun is an edit of the style.
+func ExampleVolumeScattering() {
+	const n = 48
+	fog := make([]uint8, n*n*n)
+	for i := range fog {
+		p := nt3dmath.Vec3{X: float32(i%n) - n/2, Y: float32(i/n%n) - n/2, Z: float32(i/n/n) - n/2}
+		fog[i] = uint8(max(0, 255*(1-p.Dot(p)/(20*20))))
+	}
+	volume, err := nt3d.NewVolume(nt3d.VolumeGrid{Size: [3]int{n, n, n}, Uint8: fog})
+	if err != nil {
+		panic(err)
+	}
+	scene := nt3d.NewScene()
+	_, err = scene.SetGeometry("puff", nt3d.Geometry{Volume: volume, VolumeStyle: nt3d.VolumeStyle{
+		Mode:          nt3d.VolumeComposite,
+		OpacityLength: 4, // The densest of it hides nearly all behind 4 units.
+		Scattering: nt3d.VolumeScattering{
+			Direction: nt3dmath.Vec3{X: 1}, Color: color.RGBA{255, 235, 205, 255}, Intensity: 1,
+			Sky: color.RGBA{140, 180, 255, 255}, SkyIntensity: .2,
+			Forward: .7,
+		},
+	}})
+	if err != nil {
+		panic(err)
+	}
+	// From the south, with the sun in the east: on the right.
+	frame, err := scene.Frame(nt3d.Camera{Elevation: 0, Azimuth: -90}.Fit(volume.Bounds(), 1), 64, 64)
+	if err != nil {
+		panic(err)
+	}
+	picture, err := nt3d.NewSoftwareRenderer().Render(frame)
+	if err != nil {
+		panic(err)
+	}
+	east, _, _, _ := picture.At(42, 32).RGBA()
+	west, _, _, _ := picture.At(22, 32).RGBA()
+	fmt.Println("the sunny side is the brighter:", east > west+west/4)
+	// Output: the sunny side is the brighter: true
+}
+
 // A section at z = 3.5 shows the interpolated field between two sample
 // layers. Moving the plane changes only the style.
 func ExampleVolumeStyle_section() {
