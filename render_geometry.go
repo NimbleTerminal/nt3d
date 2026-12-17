@@ -1346,6 +1346,22 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 			if err != nil {
 				return uploadedBytes, remaining, err
 			}
+			if next := d.Geometry.VolumeNext; v.blendsToward(next) {
+				if g.volumes.held[next] == nil && budgetBytes > 0 && uploadedBytes >= budgetBytes {
+					remaining++
+				} else {
+					n, added, err := g.holdVolume(dev, next)
+					uploadedBytes += added
+					if err != nil {
+						return uploadedBytes, remaining, err
+					}
+					if sceneID != 0 {
+						n.owner.addScene(sceneID)
+					} else {
+						n.owner.manual = true
+					}
+				}
+			}
 			if h.shared.bricks != nil {
 				// The bricks the frame's camera can show, if it has one, and
 				// every brick otherwise, as far as the budget of bytes goes.
@@ -1745,7 +1761,10 @@ func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingI
 			continue
 		}
 		if v := d.Geometry.Volume; v != nil {
-			if v.id != 0 && !countedVolumes[v] {
+			for _, v := range [2]*Volume{v, d.Geometry.VolumeNext} {
+				if v == nil || v.id == 0 || countedVolumes[v] {
+					continue
+				}
 				if countedVolumes == nil {
 					countedVolumes = make(map[*Volume]bool)
 				}

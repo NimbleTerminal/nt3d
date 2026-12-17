@@ -298,7 +298,7 @@ func TestPutHalfIsTheHalfFloat(t *testing.T) {
 // between slices, stays within the grid.
 func TestVolumeLightAlongDiagonals(t *testing.T) {
 	v := fogVolume(t, [3]int{9, 7, 5}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1})
-	density, _, dims := v.lightDensity(&volumeLightKey{length: 1, scale: 1})
+	density, _, dims := v.lightDensity(&volumeLightKey{length: 1, scale: 1}, false)
 	for _, x := range []float32{-1, 0, 1} {
 		for _, y := range []float32{-1, 0, 1} {
 			for _, z := range []float32{-1, 0, 1} {

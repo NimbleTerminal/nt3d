@@ -125,6 +125,9 @@ func (s *Scene) liveAssets() *sceneLiveSet {
 				vols = make(map[*Volume]struct{}, 1)
 			}
 			vols[g.Volume] = struct{}{}
+			if g.VolumeNext != nil {
+				vols[g.VolumeNext] = struct{}{}
+			}
 		}
 	}
 	for _, id := range s.order {

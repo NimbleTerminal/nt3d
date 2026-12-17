@@ -281,6 +281,15 @@ func FuzzVolumeFrame(f *testing.F) {
 			return
 		}
 		g := Geometry{Volume: v, VolumeStyle: r.volumeStyle()}
+		if blend := r.u8(); blend > 0 {
+			// Toward another, which may not suit it.
+			g.VolumeStyle.Blend = float32(blend) / 250
+			if next, err := NewVolume(r.grid()); err == nil && blend%4 > 0 {
+				g.VolumeNext = next
+			} else {
+				g.VolumeNext = v
+			}
+		}
 		s := NewScene()
 		id, err := s.SetGeometry("volume", g)
 		if err != nil {

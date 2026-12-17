@@ -183,6 +183,13 @@ type Geometry struct {
 	// VolumeStyle is how Volume is drawn: its mode, scalar range, transfer
 	// function, step and clip planes.
 	VolumeStyle VolumeStyle
+	// VolumeNext is a second volume that VolumeStyle.Blend goes toward: the
+	// next moment of a field that changes, such as a simulation's next step
+	// or a scan's next phase. It is of Volume's own size, format and place.
+	// Every sample drawn is then the mean of the two's, by Blend, with their
+	// light so mixed too. Both must be held whole: neither has a
+	// VolumeSource, and a GPU that would draw either in bricks is ErrVolume.
+	VolumeNext *Volume
 	// VolumeLabels optionally lays a field of labels over Volume, of the
 	// same size: a segmentation, drawn as VolumeStyle.Labels says each label
 	// is. It is shared by pointer, as the volume is.
@@ -309,8 +316,8 @@ func validateGeometryCert(g Geometry, certifiedMesh bool) error {
 		if err := validateVolumeGeometry(&g); err != nil {
 			return err
 		}
-	} else if !g.VolumeStyle.zero() || g.VolumeLabels != nil {
-		return fmt.Errorf("%w: a volume style or labels without a volume", ErrVolume)
+	} else if !g.VolumeStyle.zero() || g.VolumeLabels != nil || g.VolumeNext != nil {
+		return fmt.Errorf("%w: a volume style, labels or a next volume without a volume", ErrVolume)
 	}
 	if g.Displacement != nil && !g.Displacement.valid() {
 		return fmt.Errorf("nt3d: invalid vertex displacement")

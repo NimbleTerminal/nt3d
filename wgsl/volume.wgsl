@@ -37,7 +37,8 @@ const scatterOrders: i32 = SCATTER_ORDERS;
 // opacity lengths and how many sections. brick.x is a brick's edge, in
 // cells, brick.y is 1 when the frame works in linear light, and brick.z is
 // how many samples a side one sample of a bricked volume's coarse copy
-// stands for, or 0 when it has none. opacity
+// stands for, or 0 when it has none;
+// brick.w is how far every sample is blended toward the next volume's. opacity
 // packs the table's straight opacities four to a vector.
 //
 // light is the direction toward the light, in the frame's space, or zero
@@ -57,6 +58,7 @@ const scatterOrders: i32 = SCATTER_ORDERS;
 // frame's space, with 1 in w when any does; sunlight its strength in each
 // color, and how strongly it scatters forward; and skylight and
 // groundlight the strengths of the light from above and from below.
+// skylight.w is 1 when rays may not leap through clear air.
 //
 // A Section is a plane the field is drawn on: its plane, as a clip plane
 // is; look, its opacity, the offset of its slab's far face along the same
@@ -145,6 +147,9 @@ fn mark(color: vec3<f32>, g: vec3<f32>) -> vec3<f32> {
 @group(1) @binding(0) var sunDepth: texture_3d<f32>;
 @group(1) @binding(2) var volumeAir: texture_3d<f32>;
 @group(1) @binding(1) var lightFilter: sampler;
+// The same of the volume blended toward, when one is.
+@group(2) @binding(0) var nextDepth: texture_3d<f32>;
+@group(2) @binding(2) var nextAir: texture_3d<f32>;
 // scatterPhase is how much of its light a place sends along a ray whose
 // cosine with the direction to the light is c, next to an even scattering.
 fn scatterPhase(g: f32, c: f32) -> f32 {
@@ -155,8 +160,12 @@ fn scatterPhase(g: f32, c: f32) -> f32 {
 // eye, given what each order of scattering sends along the ray.
 fn scattered(p: vec3<f32>, phases: vec4<f32>) -> vec3<f32> {
  let at = (p + 0.5) / v.size.xyz;
- let depth = textureSampleLevel(sunDepth, lightFilter, at, 0.0).r;
- let air = textureSampleLevel(volumeAir, lightFilter, at, 0.0).rg;
+ var depth = textureSampleLevel(sunDepth, lightFilter, at, 0.0).r;
+ var air = textureSampleLevel(volumeAir, lightFilter, at, 0.0).rg;
+ if v.brick.w > 0.0 {
+  depth = mix(depth, textureSampleLevel(nextDepth, lightFilter, at, 0.0).r, v.brick.w);
+  air = mix(air, textureSampleLevel(nextAir, lightFilter, at, 0.0).rg, v.brick.w);
+ }
  var direct = 0.0;
  var reach = 1.0;
  for (var i = 0; i < scatterOrders; i++) {
@@ -169,9 +178,12 @@ fn scattered(p: vec3<f32>, phases: vec4<f32>) -> vec3<f32> {
 @group(0) @binding(2) var samples: texture_3d<f32>;
 @group(0) @binding(3) var sampleFilter: sampler;
 // The sampler holds coordinates to the outermost sample centers.
+@group(0) @binding(5) var nextSamples: texture_3d<f32>;
 fn field(g: vec3<f32>) -> vec2<f32> {
- let p = clamp(g, vec3<f32>(0.0), v.size.xyz - 1.0);
- return vec2<f32>(textureSampleLevel(samples, sampleFilter, (p + 0.5) / v.size.xyz, 0.0).r * 255.0, 1.0);
+ let p = (clamp(g, vec3<f32>(0.0), v.size.xyz - 1.0) + 0.5) / v.size.xyz;
+ var s = textureSampleLevel(samples, sampleFilter, p, 0.0).r;
+ if v.brick.w > 0.0 {s = mix(s, textureSampleLevel(nextSamples, sampleFilter, p, 0.0).r, v.brick.w);}
+ return vec2<f32>(s * 255.0, 1.0);
 }
 // END_FILTERED
 // BEGIN_UNORM
@@ -207,6 +219,12 @@ fn coarseStored(c: vec3<i32>) -> f32 {
 fn coarseStored(c: vec3<i32>) -> f32 {return textureLoad(coarseSamples, c, 0).r;}
 // END_COARSE_FLOAT
 // BEGIN_LOADED
+// loaded is a sample, mixed with the one blended toward.
+fn loaded(c: vec3<i32>) -> f32 {
+ let s = stored(c);
+ if v.brick.w > 0.0 {return mix(s, storedNext(c), v.brick.w);}
+ return s;
+}
 fn field(g: vec3<f32>) -> vec2<f32> {
  let last = v.size.xyz - 1.0;
  let p = clamp(g, vec3<f32>(0.0), last);
@@ -214,12 +232,24 @@ fn field(g: vec3<f32>) -> vec2<f32> {
  let a = vec3<i32>(below);
  let b = min(a + 1, vec3<i32>(last));
  let f = p - below;
- let x00 = mix(stored(vec3<i32>(a.x, a.y, a.z)), stored(vec3<i32>(b.x, a.y, a.z)), f.x);
- let x10 = mix(stored(vec3<i32>(a.x, b.y, a.z)), stored(vec3<i32>(b.x, b.y, a.z)), f.x);
- let x01 = mix(stored(vec3<i32>(a.x, a.y, b.z)), stored(vec3<i32>(b.x, a.y, b.z)), f.x);
- let x11 = mix(stored(vec3<i32>(a.x, b.y, b.z)), stored(vec3<i32>(b.x, b.y, b.z)), f.x);
+ let x00 = mix(loaded(vec3<i32>(a.x, a.y, a.z)), loaded(vec3<i32>(b.x, a.y, a.z)), f.x);
+ let x10 = mix(loaded(vec3<i32>(a.x, b.y, a.z)), loaded(vec3<i32>(b.x, b.y, a.z)), f.x);
+ let x01 = mix(loaded(vec3<i32>(a.x, a.y, b.z)), loaded(vec3<i32>(b.x, a.y, b.z)), f.x);
+ let x11 = mix(loaded(vec3<i32>(a.x, b.y, b.z)), loaded(vec3<i32>(b.x, b.y, b.z)), f.x);
  return vec2<f32>(mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z), 1.0);
 }
+// BEGIN_NEXT_UINT
+@group(0) @binding(5) var nextSamples: texture_3d<u32>;
+fn storedNext(c: vec3<i32>) -> f32 {
+ let bits = textureLoad(nextSamples, c, 0).r;
+ if v.forward.w > 0.5 && bits >= 32768u {return f32(bits) - 65536.0;}
+ return f32(bits);
+}
+// END_NEXT_UINT
+// BEGIN_NEXT_FLOAT
+@group(0) @binding(5) var nextSamples: texture_3d<f32>;
+fn storedNext(c: vec3<i32>) -> f32 {return textureLoad(nextSamples, c, 0).r;}
+// END_NEXT_FLOAT
 // END_LOADED
 // BEGIN_BRICKED
 @group(0) @binding(3) var pages: texture_3d<u32>;
@@ -510,7 +540,7 @@ fn march(pos: vec4<f32>, dims: vec2<f32>, depth: f32) -> vec4<f32> {
  // Cells of the light to a step, along the axis a ray crosses most of them
  // on, or 0 where it may not leap: a label's own haze is in no grid.
  var cells = 0.0;
- if scatters && v.edge.z < 1.5 {
+ if scatters && v.edge.z < 1.5 && v.skylight.w < 0.5 {
   let each = abs(along) * stride * vec3<f32>(textureDimensions(volumeAir)) / v.size.xyz;
   cells = max(max(each.x, max(each.y, each.z)), 1e-6);
  }
@@ -574,7 +604,10 @@ fn march(pos: vec4<f32>, dims: vec2<f32>, depth: f32) -> vec4<f32> {
   var a = rgba.a;
   if w != 1.0 {a = stepOpacity(straightOpacity(m), w * v.map.z);}
   if cells > 0.0 && a == 0.0 {
-   i += i32(textureSampleLevel(volumeAir, lightFilter, (start + along * at + 0.5) / v.size.xyz, 0.0).b / cells);
+   let here = (start + along * at + 0.5) / v.size.xyz;
+   var clear = textureSampleLevel(volumeAir, lightFilter, here, 0.0).b;
+   if v.brick.w > 0.0 {clear = min(clear, textureSampleLevel(nextAir, lightFilter, here, 0.0).b);}
+   i += i32(clear / cells);
    continue;
   }
   if lit && a > 0.0 {

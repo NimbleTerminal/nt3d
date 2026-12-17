@@ -6,6 +6,8 @@
 
 - `VolumeStyle.Scattering` (`VolumeScattering`, `MaxVolumeLightCells`) lights a composited volume from within, as light lights a cloud, smoke or fog: a directional light reaches each place through what of the volume lies between, so that the volume shades itself, is bright along its rim against the light and glows where it is thin; the sky's light comes from above and the ground's from below, shaded the same way; and `Forward` is how strongly light goes on in the direction it came. Light scattered many times over is approximated. How much light reaches each place is worked out on the CPU, on a grid of at most 96 cells a side, when the light's direction or the volume's density changes, and both renderers read it. The same grid lets rays leap through clear air without stepping. A volume from a `VolumeSource` cannot scatter light, and asking is `ErrVolume`.
 
+- `Geometry.VolumeNext` and `VolumeStyle.Blend` draw a volume part of the way toward another of its size, format and place: the moments of a field that changes, such as a simulation's steps or a scan's phases, glide from one to the next. Every sample is mixed before the transfer function is applied, in both renderers and in `Frame.PickVolume`, and so is the light of `Scattering`. Each volume is uploaded once, the next one as soon as a geometry has it. Neither may have a `VolumeSource`.
+- `Volume.PrepareLight` works out what `Scattering` needs of a volume ahead of the frame that draws it, on any goroutine.
 
 ### Fixed
 

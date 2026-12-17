@@ -13,7 +13,7 @@ import (
 // shared on purpose.
 func TestGeometryCloneCopiesEveryField(t *testing.T) {
 	// Pointer fields whose targets never change once made, and are shared.
-	shared := map[string]bool{"Displacement": true, "Clusters": true, "GaussianSHPalette": true, "Volume": true, "VolumeLabels": true}
+	shared := map[string]bool{"Displacement": true, "Clusters": true, "GaussianSHPalette": true, "Volume": true, "VolumeNext": true, "VolumeLabels": true}
 
 	var g Geometry
 	v := reflect.ValueOf(&g).Elem()

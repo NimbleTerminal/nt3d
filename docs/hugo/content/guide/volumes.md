@@ -150,6 +150,25 @@ Each sample sends on its color in the transfer function times the light that rea
 
 Light that scatters more than once, which is most of what leaves a thick cloud, is approximated by a few terms that each reach deeper than the last and favor a direction less. The whole volume shades itself, whatever `Clip` leaves of it. It is not shaded by other geometry and does not shade it. Its samples must be held: a volume from a `VolumeSource` cannot scatter light, and asking is `ErrVolume`. On a frame that works in linear light, set an exposure and a tone map (`PostProcess`): sunlit cloud is much brighter than the sky around it.
 
+## A field that changes
+
+A volume's samples are fixed. A field that changes, such as a simulation's steps or a heart through its beat, is a volume for each moment, and `VolumeNext` with `VolumeStyle.Blend` draws what lies between two of them:
+
+```go
+// t is the time, in steps of the simulation.
+step := int(t)
+err := scene.SetNodeGeometry(id, nt3d.Geometry{
+	Volume: steps[step], VolumeNext: steps[step+1],
+	VolumeStyle: nt3d.VolumeStyle{Blend: float32(t) - float32(step)},
+})
+```
+
+Every sample is the mean of the two volumes', by `Blend`, before the transfer function is applied, in both renderers and to `PickVolume`. What that looks like depends on what the samples are. Between two densities, one fades into the other. Between two distances from a surface, below zero outside it and above inside, the surface moves. Something that travels farther than its own size from one moment to the next fades out and in either way, so moments should be closer together than that.
+
+Both volumes are of one size, format and place. They must be held whole: one from a `VolumeSource`, or too large for the device's textures or the volume budget, is `ErrVolume`. Each is uploaded once, the next one from when a geometry has it, even at a `Blend` of 0; changing `Blend` uploads nothing. A sample that shows costs twice the texture reads while `Blend` is above 0.
+
+With [`Scattering`](#scattering), a new moment also needs its light, which takes tens of milliseconds. `Volume.PrepareLight` works it out on a goroutine of yours beforehand, for the style and the node's world transform you will draw it with. In a browser, where Go has one thread, it rests every few milliseconds so that frames go on.
+
 ## With other geometry
 
 - **Opaque surfaces** stop rays. A mesh in front of a volume hides it, one behind shows through all of it, and one inside shows through just the part in front of it. Cutout and transmissive surfaces count as opaque here. A volume writes no depth.

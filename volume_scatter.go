@@ -8,6 +8,7 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"time"
 
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
@@ -181,8 +182,9 @@ type volumeLights struct {
 // or nodes that light it differently.
 const keptVolumeLights = 4
 
-// light is the volume's light for a key, worked out if it is not kept.
-func (v *Volume) light(key volumeLightKey) *volumeLight {
+// light is the volume's light for a key, worked out if it is not kept, and
+// with rests if nothing waits for it: see parallelRows.
+func (v *Volume) light(key volumeLightKey, rest bool) *volumeLight {
 	c := &v.lights
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -198,11 +200,11 @@ func (v *Volume) light(key volumeLightKey) *volumeLight {
 	of := key
 	of.sun, of.up = nt3dmath.Vec3{}, nt3dmath.Vec3{}
 	if c.density == nil || c.of != of {
-		c.density, c.clear, c.dims = v.lightDensity(&key)
+		c.density, c.clear, c.dims = v.lightDensity(&key, rest)
 		c.of, c.air = of, nil
 	}
 	if c.air == nil || c.airUp != key.up {
-		c.air, c.airUp = v.lightAir(c.density, c.clear, c.dims, key.up), key.up
+		c.air, c.airUp = v.lightAir(c.density, c.clear, c.dims, key.up, rest), key.up
 	}
 	l := &volumeLight{id: nextRevision.Add(1), dims: c.dims, sun: make([]byte, 2*len(c.density)), air: c.air}
 	if key.sun != (nt3dmath.Vec3{}) {
@@ -221,7 +223,7 @@ func (v *Volume) light(key volumeLightKey) *volumeLight {
 // lightDensity is the volume's extinction over a local unit, averaged over
 // the samples in each cell of the light's grid, and how far each cell is from
 // any that shows.
-func (v *Volume) lightDensity(key *volumeLightKey) ([]float32, []uint16, [3]int) {
+func (v *Volume) lightDensity(key *volumeLightKey, rest bool) ([]float32, []uint16, [3]int) {
 	var dims [3]int
 	most := max(v.size[0], v.size[1], v.size[2])
 	for k := range dims {
@@ -253,7 +255,7 @@ func (v *Volume) lightDensity(key *volumeLightKey) ([]float32, []uint16, [3]int)
 	}
 	// The cells partition the samples: a cell's run from its share of the
 	// side to the next one's.
-	parallelRows(dims[2], func(z int) {
+	parallelRows(dims[2], rest, func(z int) {
 		k0, k1 := z*v.size[2]/dims[2], (z+1)*v.size[2]/dims[2]
 		for y := range dims[1] {
 			j0, j1 := y*v.size[1]/dims[1], (y+1)*v.size[1]/dims[1]
@@ -382,7 +384,7 @@ func clearAir(shows []bool, dims [3]int) []uint16 {
 // the light from above, and of that from below, that reaches a cell is the
 // mean of what gets through straight down and from four ways around, and
 // the same upward. One way alone would leave the shade in streaks along it.
-func (v *Volume) lightAir(density []float32, clear []uint16, dims [3]int, up nt3dmath.Vec3) *volumeAir {
+func (v *Volume) lightAir(density []float32, clear []uint16, dims [3]int, up nt3dmath.Vec3, rest bool) *volumeAir {
 	air := &volumeAir{id: nextRevision.Add(1), cells: make([]byte, 8*len(density))}
 	for at, n := range clear {
 		air.cells[8*at+4], air.cells[8*at+5] = byte(n), byte(n>>8)
@@ -402,14 +404,14 @@ func (v *Volume) lightAir(density []float32, clear []uint16, dims [3]int, up nt3
 		ways[k+1] = up.Scale(skyTilt).Add(round.Normalize().Scale(slant))
 	}
 	var depths [2 * len(ways)][]float32
-	parallelRows(len(depths), func(i int) {
+	parallelRows(len(depths), rest, func(i int) {
 		way := ways[i/2]
 		if i%2 == 1 {
 			way = way.Scale(-1)
 		}
 		depths[i] = v.lightDepth(density, dims, way)
 	})
-	parallelRows(dims[2], func(z int) {
+	parallelRows(dims[2], rest, func(z int) {
 		slab := dims[0] * dims[1]
 		for at := z * slab; at < (z+1)*slab; at++ {
 			for half := range 2 {
@@ -547,10 +549,15 @@ type casterScatter struct {
 	sun, sky, ground [3]float32
 	forward          float32
 	light            *volumeLight
+	// next is the light of the volume blended toward, by blend. stepping says
+	// a ray may not leap: two clear samples may then make one that shows.
+	next     *volumeLight
+	blend    float32
+	stepping bool
 }
 
 // setScatter prepares the draw's scattering for the frame.
-func (c *volumeCaster) setScatter(d *Draw, opacityLength float32) {
+func (c *volumeCaster) setScatter(d *Draw, opacityLength float32, rest bool) {
 	s := &c.style.Scattering
 	if !s.on() || c.mode != VolumeComposite || c.vol.source != nil {
 		return
@@ -575,7 +582,62 @@ func (c *volumeCaster) setScatter(d *Draw, opacityLength float32) {
 		c.scatter.sky, c.scatter.ground = tint(s.Sky, s.SkyIntensity), tint(s.Ground, s.GroundIntensity)
 		key.up = lightKeyDirection(c.toLocal.Direction(nt3dmath.Vec3{Z: 1}))
 	}
-	c.scatter.light = c.vol.light(key)
+	c.scatter.light = c.vol.light(key, rest)
+	if c.next != nil {
+		c.scatter.next, c.scatter.blend = c.next.light(key, rest), c.blend
+		// Whatever lies between two values that show nothing shows nothing,
+		// where all that do not are together in the table.
+		runs := 0
+		for i, a := range c.opacity {
+			if a == 0 && (i == 0 || c.opacity[i-1] > 0) {
+				runs++
+			}
+		}
+		c.scatter.stepping = runs > 1
+	}
+}
+
+// read readies the light for at and leap.
+func (s *casterScatter) read() {
+	s.light.read()
+	if s.next != nil {
+		s.next.read()
+	}
+}
+
+// pace is how many cells a step of a ray crosses, or 0 when it may not leap.
+func (s *casterScatter) pace(size [3]int, step nt3dmath.Vec3) float32 {
+	if s.stepping {
+		return 0
+	}
+	return s.light.pace(size, step)
+}
+
+// leap is how many whole steps a ray may skip: as many as both volumes let it.
+func (s *casterScatter) leap(size [3]int, p nt3dmath.Vec3, pace float32) int {
+	n := s.light.leap(size, p, pace)
+	if s.next != nil {
+		n = min(n, s.next.leap(size, p, pace))
+	}
+	return n
+}
+
+// PrepareLight works out, ahead of the frame that draws it, what a style's
+// Scattering needs of the volume when it is drawn by a node with a world
+// transform: some tens of milliseconds for millions of samples, that the
+// frame would otherwise wait for. It may be called on any goroutine, as for a
+// volume that will be blended toward while the one before it is on screen.
+// The volume keeps the last few it was asked for. A style without
+// Scattering, or that does not suit the volume, needs nothing. Where there is
+// one processor, as in a browser, it rests often, so that the rest of the
+// program goes on, and takes the longer for it.
+func (v *Volume) PrepareLight(style VolumeStyle, world nt3dmath.Mat4) {
+	if v == nil || v.id == 0 || !style.Scattering.on() || style.validate() != nil {
+		return
+	}
+	style.Blend = 0
+	f := Frame{Width: 1, Height: 1, Matrix: nt3dmath.Identity(), Forward: nt3dmath.Vec3{Z: -1}}
+	makeVolumeCaster(&f, &Draw{Geometry: Geometry{Volume: v, VolumeStyle: style}, World: world}, 1, 1, 1, true)
 }
 
 // lightKeyDirection is a unit direction rounded to about a hundredth of a
@@ -601,6 +663,11 @@ func (s *casterScatter) phases(dir nt3dmath.Vec3) (out [scatterOrders]float32) {
 // at is the light scattered toward the eye by a white sample at a place.
 func (s *casterScatter) at(size [3]int, phases *[scatterOrders]float32, p nt3dmath.Vec3) [3]float32 {
 	light := s.light.at(size, p)
+	if s.next != nil {
+		for k, next := range s.next.at(size, p) {
+			light[k] += (next - light[k]) * s.blend
+		}
+	}
 	direct, reach := float32(0), float32(1)
 	for _, phase := range phases {
 		direct += phase * float32(math.Exp(float64(-light[0]*reach)))
@@ -614,12 +681,20 @@ func (s *casterScatter) at(size [3]int, phases *[scatterOrders]float32, p nt3dma
 }
 
 // parallelRows calls do for 0..n-1, on several goroutines where there are
-// processors for them.
-func parallelRows(n int, do func(i int)) {
+// processors for them. Where there is one, and the work is to rest, it leaves
+// the processor to others for as long as it had it, every few milliseconds:
+// in a browser nothing else happens, not a key or a frame, until a goroutine
+// sleeps.
+func parallelRows(n int, rest bool, do func(i int)) {
 	workers := min(runtime.GOMAXPROCS(0), 8, n)
 	if workers < 2 {
+		begun := time.Now()
 		for i := range n {
 			do(i)
+			if took := time.Since(begun); rest && took > 3*time.Millisecond {
+				time.Sleep(took)
+				begun = time.Now()
+			}
 		}
 		return
 	}

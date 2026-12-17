@@ -79,6 +79,10 @@ type volumeCaster struct {
 	edgeScale       float32 // One over the gradient, of mapped values to a local unit, that is lit in full.
 	gradientOpacity float32
 	scatter         casterScatter
+	// next is the volume the samples are blended toward, by blend, when they
+	// are at all.
+	next  *Volume
+	blend float32
 	// style is the draw's, and toward the normal its Facing planes have.
 	style  *VolumeStyle
 	toward nt3dmath.Vec3
@@ -100,6 +104,12 @@ func newVolumeCaster(f *Frame, d *Draw, width, height int) (c volumeCaster, ok b
 // each of the picture's, as a supersampled one has: what is measured in
 // pixels, an outline's width, is measured in the picture's.
 func newVolumeCasterAt(f *Frame, d *Draw, width, height, pixels int) (c volumeCaster, ok bool) {
+	return makeVolumeCaster(f, d, width, height, pixels, false)
+}
+
+// makeVolumeCaster is newVolumeCasterAt, resting as it works the volume's
+// light out if it is to: see parallelRows.
+func makeVolumeCaster(f *Frame, d *Draw, width, height, pixels int, rest bool) (c volumeCaster, ok bool) {
 	v := d.Geometry.Volume
 	if v == nil || v.id == 0 || width < 1 || height < 1 {
 		return c, false
@@ -115,6 +125,9 @@ func newVolumeCasterAt(f *Frame, d *Draw, width, height, pixels int) (c volumeCa
 	}
 	if c.toLocal, ok = d.world().InverseAffine(); !ok {
 		return c, false
+	}
+	if next := d.Geometry.VolumeNext; style.Blend > 0 && !c.bricked && v.blendsToward(next) {
+		c.next, c.blend = next, style.Blend
 	}
 	c.toGrid = v.localToGrid
 	c.eye, c.perspective = f.Eye, f.Perspective
@@ -214,7 +227,7 @@ func newVolumeCasterAt(f *Frame, d *Draw, width, height, pixels int) (c volumeCa
 			c.lut[i][3] = stepOpacity(c.lut[i][3], c.stepLengths)
 		}
 	}
-	c.setScatter(d, opacityLength)
+	c.setScatter(d, opacityLength, rest)
 	if !validFloat(c.inverse[:]...) || !validFloat(c.toLocal[:]...) || !validFloat(c.step, c.scale, c.lo, c.stepLengths) || !(c.step > 0) {
 		return c, false
 	}
@@ -385,15 +398,19 @@ func (c *volumeCaster) march(m *brickMemo, px, py, depth float32) (out [4]float3
 		ray.count++
 	}
 	n := int(count)
+	next := c.next
+	if next == nil {
+		next = &noVolume
+	}
 	switch c.vol.format {
 	case VolumeUint8:
-		return castSamples(c, m, c.vol.u8, &ray, n, stride, weight, rest)
+		return castSamples(c, m, c.vol.u8, next.u8, &ray, n, stride, weight, rest)
 	case VolumeInt16:
-		return castSamples(c, m, c.vol.i16, &ray, n, stride, weight, rest)
+		return castSamples(c, m, c.vol.i16, next.i16, &ray, n, stride, weight, rest)
 	case VolumeUint16:
-		return castSamples(c, m, c.vol.u16, &ray, n, stride, weight, rest)
+		return castSamples(c, m, c.vol.u16, next.u16, &ray, n, stride, weight, rest)
 	}
-	return castSamples(c, m, c.vol.f32, &ray, n, stride, weight, rest)
+	return castSamples(c, m, c.vol.f32, next.f32, &ray, n, stride, weight, rest)
 }
 
 // casterSection is a section prepared for a frame: its plane, resolved, and
@@ -504,6 +521,9 @@ func (c *volumeCaster) working(encoded float32) float32 {
 	return encoded
 }
 
+// noVolume stands for no next volume.
+var noVolume Volume
+
 // castSamples walks a ray's stretch inside the field: n steps of stride
 // local units from start, each absorbing as weight whole steps do, then one
 // of rest. The sections the ray meets are laid over what is behind them as
@@ -512,7 +532,7 @@ func (c *volumeCaster) working(encoded float32) float32 {
 // has no depth of its own, in two: the maximum of what is in front of the
 // section is drawn over it, and that of what is behind shows through what
 // the two leave.
-func castSamples[T volumeSample](c *volumeCaster, m *brickMemo, data []T, ray *volumeRay, n int, stride, weight, rest float32) (out [4]float32) {
+func castSamples[T volumeSample](c *volumeCaster, m *brickMemo, data, next []T, ray *volumeRay, n int, stride, weight, rest float32) (out [4]float32) {
 	size := c.vol.size
 	start, along := ray.start, ray.along
 	most, seen := float32(-math.MaxFloat32), false
@@ -521,14 +541,22 @@ func castSamples[T volumeSample](c *volumeCaster, m *brickMemo, data []T, ray *v
 	if rest > 1e-4*c.step {
 		last++
 	}
-	next := 0 // The first section not yet reached.
+	// field is the samples at a place, mixed with the next volume's.
+	field := func(x, y, z float32) float32 {
+		s := trilinear(data, size, x, y, z)
+		if next != nil {
+			s += (trilinear(next, size, x, y, z) - s) * c.blend
+		}
+		return s
+	}
+	reached := 0 // The first section not yet reached.
 	var phases [scatterOrders]float32
 	pace := float32(0) // Cells of the light to a step, when a ray may leap through clear air.
 	if c.scatter.on {
 		phases = c.scatter.phases(ray.view.Scale(-1))
-		c.scatter.light.read()
+		c.scatter.read()
 		if !c.labelSolid {
-			pace = c.scatter.light.pace(size, along.Scale(stride))
+			pace = c.scatter.pace(size, along.Scale(stride))
 		}
 	}
 walk:
@@ -537,14 +565,14 @@ walk:
 		if i == n {
 			at, w = float32(n)*stride+rest/2, rest/c.step
 		}
-		for next < ray.count && ray.hits[next].at <= at {
+		for reached < ray.count && ray.hits[reached].at <= at {
 			// The maximum met since the last section, then the section.
 			if seen {
 				out, through = layOver(out, through, c.transfer(c.mapped(most)))
 				most, seen = -math.MaxFloat32, false
 			}
-			out, through = layOver(out, through, c.sectionColor(m, ray, &ray.hits[next]))
-			next++
+			out, through = layOver(out, through, c.sectionColor(m, ray, &ray.hits[reached]))
+			reached++
 			if through < volumeOpaque {
 				break walk
 			}
@@ -573,7 +601,7 @@ walk:
 				continue
 			}
 		} else {
-			s = trilinear(data, size, p.X, p.Y, p.Z)
+			s = field(p.X, p.Y, p.Z)
 		}
 		if c.mode == VolumeMIP {
 			most, seen = max(most, s), true
@@ -586,7 +614,7 @@ walk:
 			a = stepOpacity(c.opacity[entry]+(c.opacity[entry+1]-c.opacity[entry])*f, w*c.stepLengths)
 		}
 		if pace > 0 && a == 0 {
-			i += c.scatter.light.leap(size, p, pace)
+			i += c.scatter.leap(size, p, pace)
 			continue
 		}
 		if c.lit && a > 0 {
@@ -609,8 +637,8 @@ walk:
 						above = x
 					}
 				} else {
-					below = trilinear(data, size, p.X+axis.X*(lo-at), p.Y+axis.Y*(lo-at), p.Z+axis.Z*(lo-at))
-					above = trilinear(data, size, p.X+axis.X*(hi-at), p.Y+axis.Y*(hi-at), p.Z+axis.Z*(hi-at))
+					below = field(p.X+axis.X*(lo-at), p.Y+axis.Y*(lo-at), p.Z+axis.Z*(lo-at))
+					above = field(p.X+axis.X*(hi-at), p.Y+axis.Y*(hi-at), p.Z+axis.Z*(hi-at))
 				}
 				d := (above - below) / (hi - lo)
 				switch k {
@@ -659,8 +687,8 @@ walk:
 	if seen {
 		out, through = layOver(out, through, c.transfer(c.mapped(most)))
 	}
-	for ; next < ray.count && through >= volumeOpaque; next++ {
-		out, through = layOver(out, through, c.sectionColor(m, ray, &ray.hits[next]))
+	for ; reached < ray.count && through >= volumeOpaque; reached++ {
+		out, through = layOver(out, through, c.sectionColor(m, ray, &ray.hits[reached]))
 	}
 	out[3] = 1 - through
 	return out
@@ -680,7 +708,11 @@ func (c *volumeCaster) sample(m *brickMemo, p nt3dmath.Vec3) (float32, bool) {
 	if c.bricked {
 		return c.vol.brickSampleCoarse(m, c.absent, c.coarse, p.X, p.Y, p.Z)
 	}
-	return c.vol.sample(p.X, p.Y, p.Z), true
+	s := c.vol.sample(p.X, p.Y, p.Z)
+	if c.next != nil {
+		s += (c.next.sample(p.X, p.Y, p.Z) - s) * c.blend
+	}
+	return s, true
 }
 
 // mapped is where a sample falls in the transfer function's table, through

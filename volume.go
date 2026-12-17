@@ -632,6 +632,11 @@ type VolumeStyle struct {
 	// scale. Zero means half the smallest of the volume's spacings. See
 	// MaxVolumeSteps.
 	Step float32
+	// Blend is how far each sample is from Volume's toward the geometry's
+	// VolumeNext's, 0 to 1. Where the samples are densities the one fades
+	// into the other; where they are distances from a surface, the surface
+	// moves.
+	Blend float32
 	// Clip cuts the volume by planes, at most MaxVolumeClips of them.
 	Clip []VolumeClip
 	// Opacity, when it is not nil, gives the mapped value its opacity apart
@@ -696,6 +701,9 @@ func (s *VolumeStyle) validate() error {
 	}
 	if err := s.Lighting.validate(); err != nil {
 		return err
+	}
+	if !(s.Blend >= 0 && s.Blend <= 1) {
+		return fmt.Errorf("%w: a blend must be 0..1", ErrVolume)
 	}
 	if err := s.Scattering.validate(); err != nil {
 		return err
@@ -762,11 +770,19 @@ func (o VolumeOutline) validate() error {
 // zero reports whether a style holds nothing.
 func (s *VolumeStyle) zero() bool {
 	return s.Mode == 0 && s.Range == ([2]float32{}) && s.Transfer == nil && s.OpacityLength == 0 && s.Step == 0 && s.Clip == nil && s.SectionOpacity == 0 && s.Sections == nil && s.Box == (VolumeOutline{}) &&
-		s.Opacity == nil && s.SectionTransfer == nil && s.Lighting == (VolumeLighting{}) && s.Scattering == (VolumeScattering{}) && s.Labels == nil && s.Lines == nil
+		s.Opacity == nil && s.SectionTransfer == nil && s.Lighting == (VolumeLighting{}) && s.Scattering == (VolumeScattering{}) && s.Blend == 0 && s.Labels == nil && s.Lines == nil
 }
 
 // validateVolumeGeometry checks a geometry's volume and style, and that it
 // holds nothing else.
+// blendsToward reports whether a volume's samples can be mixed with next's. A
+// scene and a GPUSession refuse a pair that cannot; the software renderer, given
+// a frame made by hand, draws the volume alone.
+func (v *Volume) blendsToward(next *Volume) bool {
+	return next != nil && next.id != 0 && v.source == nil && next.source == nil &&
+		next.size == v.size && next.format == v.format && next.gridToLocal == v.gridToLocal
+}
+
 func validateVolumeGeometry(g *Geometry) error {
 	if g.Volume.id == 0 {
 		return fmt.Errorf("%w: a Volume is made by NewVolume", ErrVolume)
@@ -779,6 +795,17 @@ func validateVolumeGeometry(g *Geometry) error {
 	}
 	if l := g.VolumeLabels; l != nil && (l.id == 0 || l.size != g.Volume.size) {
 		return fmt.Errorf("%w: a volume's labels are made by NewVolumeLabels, of the volume's own size", ErrVolume)
+	}
+	if n := g.VolumeNext; n != nil {
+		v := g.Volume
+		if n.id == 0 || v.source != nil || n.source != nil {
+			return fmt.Errorf("%w: a volume blends toward one made by NewVolume, and neither from a VolumeSource", ErrVolume)
+		}
+		if n.size != v.size || n.format != v.format || n.gridToLocal != v.gridToLocal {
+			return fmt.Errorf("%w: a volume blends toward one of its own size, format and place", ErrVolume)
+		}
+	} else if g.VolumeStyle.Blend != 0 {
+		return fmt.Errorf("%w: a Blend without a VolumeNext to go toward", ErrVolume)
 	}
 	if g.Volume.Sourced() && g.VolumeStyle.Scattering.on() {
 		return fmt.Errorf("%w: a volume from a VolumeSource cannot scatter light, which would need all its samples", ErrVolume)

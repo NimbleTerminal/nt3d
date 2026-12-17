@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"log"
+	"math"
 
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
@@ -1294,6 +1295,49 @@ func ExampleVolumeScattering() {
 	west, _, _, _ := picture.At(22, 32).RGBA()
 	fmt.Println("the sunny side is the brighter:", east > west+west/4)
 	// Output: the sunny side is the brighter: true
+}
+
+// A ball that grows from one moment to the next. The samples are depths inside
+// it, so that halfway between the two there is a ball of the size between, and
+// not a faint one around a solid one.
+func ExampleVolumeStyle_blend() {
+	const n = 40
+	ball := func(radius float32) *nt3d.Volume {
+		depth := make([]float32, n*n*n)
+		for i := range depth {
+			p := nt3dmath.Vec3{X: float32(i%n) - n/2, Y: float32(i/n%n) - n/2, Z: float32(i/n/n) - n/2}
+			depth[i] = radius - float32(math.Sqrt(float64(p.Dot(p))))
+		}
+		volume, err := nt3d.NewVolume(nt3d.VolumeGrid{Size: [3]int{n, n, n}, Float32: depth})
+		if err != nil {
+			panic(err)
+		}
+		return volume
+	}
+	before, after := ball(8), ball(16)
+	scene := nt3d.NewScene()
+	_, err := scene.SetGeometry("ball", nt3d.Geometry{Volume: before, VolumeNext: after, VolumeStyle: nt3d.VolumeStyle{
+		Mode: nt3d.VolumeComposite, Blend: .5,
+		// Clear up to the surface, at 0, and solid from there.
+		Range:   [2]float32{-1, 1},
+		Opacity: []nt3d.VolumeOpacityStop{{Value: .5, Opacity: 0}, {Value: .55, Opacity: 1}},
+	}})
+	if err != nil {
+		panic(err)
+	}
+	// From the south, at the ball's middle.
+	frame, err := scene.Frame(nt3d.Camera{Elevation: 0, Azimuth: -90}.Fit(before.Bounds(), 1), 64, 64)
+	if err != nil {
+		panic(err)
+	}
+	hit, ok := frame.PickVolume(32, 32, nt3d.VolumePick{Find: nt3d.VolumeFindOpacity})
+	if !ok {
+		panic("no ball")
+	}
+	middle := nt3dmath.Vec3{X: n / 2, Y: n / 2, Z: n / 2}
+	out := hit.Position.Sub(middle)
+	fmt.Printf("its radius is %.0f\n", math.Sqrt(float64(out.Dot(out))))
+	// Output: its radius is 12
 }
 
 // A section at z = 3.5 shows the interpolated field between two sample
