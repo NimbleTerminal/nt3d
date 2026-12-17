@@ -64,6 +64,7 @@ type demo struct {
 	water             *waterScene
 	tiles             *tilesScene
 	volume            *volumeScene
+	sky               *skyScene
 	splats            splatStats
 }
 
@@ -127,15 +128,19 @@ const (
 	sceneCamPath
 	sceneTiles
 	sceneVolume
+	sceneSky
 )
 
 // terrainScene reports whether the terrain controls apply.
 func (d *demo) terrainScene() bool {
-	return d.animation == nil && d.dynamic == nil && d.meshes == nil && d.large == nil && d.fur == nil && d.mipmaps == nil && d.forest == nil && d.lights == nil && d.room == nil && d.particles == nil && d.cloud == nil && d.aabb == nil && d.water == nil && d.toon == nil && d.camPath == nil && d.tiles == nil && d.volume == nil
+	return d.animation == nil && d.dynamic == nil && d.meshes == nil && d.large == nil && d.fur == nil && d.mipmaps == nil && d.forest == nil && d.lights == nil && d.room == nil && d.particles == nil && d.cloud == nil && d.aabb == nil && d.water == nil && d.toon == nil && d.camPath == nil && d.tiles == nil && d.volume == nil && d.sky == nil
 }
 
 type quitMsg struct{}
 type phaseMsg time.Time
+
+// lateTick is how long to wait for a frame that a tick has found unfinished.
+const lateTick = 4 * time.Millisecond
 
 func phaseTick() tea.Cmd {
 	return tea.Tick(time.Second/30, func(t time.Time) tea.Msg { return phaseMsg(t) })
@@ -288,14 +293,17 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return d, phaseTick()
 		}
-		if !d.animate || (!d.procedural && !d.hooks && d.animation == nil && (d.meshes == nil || d.meshes.player == nil) && d.dynamic == nil && d.fur == nil && d.forest == nil && d.lights == nil && d.room == nil && d.particles == nil && d.aabb == nil && d.water == nil && d.toon == nil && d.camPath == nil && d.volume == nil) {
+		if !d.animate || (!d.procedural && !d.hooks && d.animation == nil && (d.meshes == nil || d.meshes.player == nil) && d.dynamic == nil && d.fur == nil && d.forest == nil && d.lights == nil && d.room == nil && d.particles == nil && d.aabb == nil && d.water == nil && d.toon == nil && d.camPath == nil && d.volume == nil && d.sky == nil) {
 			return d, phaseTick()
 		}
 		d.animationTime += elapsed
 		d.phase = math.Mod(d.phase+elapsed, 2*math.Pi)
 		// Let an in-flight frame finish; the next update catches up to wall time.
 		if d.view.Busy() {
-			return d, phaseTick()
+			// Soon after it lands, and not a whole tick later: a frame that
+			// takes a little longer than a tick would otherwise halve the
+			// rate.
+			return d, tea.Tick(lateTick, func(t time.Time) tea.Msg { return phaseMsg(t) })
 		}
 		var err error
 		switch {
@@ -325,6 +333,8 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			err = d.stepCamPath(elapsed)
 		case d.volume != nil:
 			err = d.stepVolume()
+		case d.sky != nil:
+			err = d.stepSky()
 		default:
 			err = d.updatePlasma()
 		}
@@ -371,6 +381,14 @@ func (d *demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		if d.room != nil {
 			if handled, err := d.roomKey(v.String()); handled {
+				if err != nil {
+					d.status = err.Error()
+				}
+				return d, d.view.Refresh()
+			}
+		}
+		if d.sky != nil {
+			if handled, err := d.skyKey(v.String()); handled {
 				if err != nil {
 					d.status = err.Error()
 				}
@@ -886,6 +904,9 @@ func (d *demo) decorate(f *nt3d.Frame) {
 	if d.tiles != nil {
 		d.captureTilesView(f)
 	}
+	if d.sky != nil {
+		d.chartSky(f)
+	}
 	if d.mipmaps != nil && d.mipmaps.mode == mipOnly {
 		f.Anisotropy = 1
 	}
@@ -933,6 +954,11 @@ func (d *demo) View() tea.View {
 	}
 	if d.volume != nil {
 		v.Content = d.zones.Scan(d.volumeView(v.Content))
+		v.AltScreen = true
+		return v
+	}
+	if d.sky != nil {
+		v.Content = d.zones.Scan(d.skyView(v.Content))
 		v.AltScreen = true
 		return v
 	}
@@ -1170,6 +1196,10 @@ func run(proceduralDefault bool, kind sceneMode) error {
 		if err = d.setupVolume(); err != nil {
 			return err
 		}
+	case sceneSky:
+		if err = d.setupSky(); err != nil {
+			return err
+		}
 	case sceneCamPath:
 		if err = d.setupCamPath(); err != nil {
 			return err
@@ -1280,11 +1310,13 @@ func run(proceduralDefault bool, kind sceneMode) error {
 		camPathDirectorCamera(&camera)
 	case sceneVolume:
 		volumeCamera(&camera)
+	case sceneSky:
+		skyCamera(&camera)
 	}
 	camera.AutoRotate = proceduralDefault
 	d.kittySession = ntpicture.NewTerminalSession(ntpicture.TerminalOptions{FrameEdits: frameCapability})
 	defer d.kittySession.Close()
-	options := []nt3dwidget.Option{nt3dwidget.WithTerminalSession(d.kittySession), nt3dwidget.WithCamera(camera), nt3dwidget.WithRenderMode(renderMode), nt3dwidget.WithKittyMedium(transport), nt3dwidget.WithZoneManager(d.zones), nt3dwidget.WithFrameDecorator(d.decorate)}
+	options := []nt3dwidget.Option{nt3dwidget.WithTerminalSession(d.kittySession), nt3dwidget.WithCamera(camera), nt3dwidget.WithZoomRange(d.zoomRange()), nt3dwidget.WithZoomStep(d.zoomStep()), nt3dwidget.WithImageFilter(d.imageFilter()), nt3dwidget.WithRenderMode(renderMode), nt3dwidget.WithKittyMedium(transport), nt3dwidget.WithZoneManager(d.zones), nt3dwidget.WithFrameDecorator(d.decorate)}
 	if renderer != nil {
 		options = append(options, nt3dwidget.WithRenderer(renderer))
 	}

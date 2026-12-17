@@ -28,12 +28,19 @@ move to Done with their commit; git history has the details.
   v0.16.0. Take the first applications' experience of `VolumeStyle`,
   `VolumeSource` and `VolumeBudget`, make what changes it asks for, and drop
   the notice.
+- [ ] **Clouds on the GPU** (`task sky`, `VolumeScattering`): the cloud's
+  moments are worked out on the CPU and blended (`Geometry.VolumeNext`); a
+  volume whose samples a host's compute shader writes, with its light worked
+  out on the GPU too, would change every frame, in a browser as well; detail finer than the
+  grid, added in the shader; jittered ray starts and frames mixed over time;
+  and a volume's shade on the geometry around it, and theirs on it.
 - [ ] **Volume follow-ups** (`Volume`, drawn whole or in bricks of one level of detail):
   a pyramid of brick levels chosen by distance, where today there is the
   full level and one coarse copy; a source that supplies its own coarse
   copy, so that a far brick need not be read in full to be drawn blurred;
   leaping empty bricks along a ray instead of stepping
-  through them; isosurfaces; mixing overlapping volumes, and transparent
+  through them, and clear air in a volume that does not scatter light, as
+  one that does already is; isosurfaces; mixing overlapping volumes, and transparent
   meshes inside one, sample by sample instead of whole; 16-bit labels, and
   labels in bricks; a gradient texture where on-demand gradients are too
   slow; clip planes for Gaussian splats and for the shadows of geometry with

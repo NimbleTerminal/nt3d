@@ -101,6 +101,7 @@ Every demo in the **[live browser gallery](https://nimbleterminal.github.io/nt3d
 | **[Camera paths ↗](https://nimbleterminal.github.io/nt3d/campath/)** | `task campath` | Declarative YAML camera paths: banked flythrough, focal-length pull orbit, switcher, and 3D frustum rig |
 | **[3D Tiles ↗](https://nimbleterminal.github.io/nt3d/tiles/)** | `task tiles` | A generated town streamed as a 3D Tiles tileset: three levels of detail and a park of Gaussian splats, or a tileset of your own by URL or path |
 | **[Volume ↗](https://nimbleterminal.github.io/nt3d/volume/)** | `task volume` | A dense scalar field ray marched as a maximum intensity projection or through a transfer function, around an opaque bar every ray stops at |
+| **[Sky ↗](https://nimbleterminal.github.io/nt3d/sky/)** | `task sky` | A cumulus that shades itself and glows at its rim, lit by the sun of a place and a time |
 | **[Lighting room ↗](https://nimbleterminal.github.io/nt3d/room/)** | `task room` | Toggle box-projected local probes and HDR irradiance lightmaps in a cutaway room |
 
 To run demos, inspect your own 3D files, or launch the native desktop window and browser host examples from a local checkout (using [Go Task](https://taskfile.dev)):

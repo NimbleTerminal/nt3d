@@ -42,6 +42,7 @@ var demoNames = []string{
 	"room",
 	"tiles",
 	"volume",
+	"sky",
 }
 
 // Names returns the ordered list of all interactive demo scene names.
@@ -112,6 +113,8 @@ func NewRunner(name string, samples fs.FS, files []string, up nt3dmesh.Up, yDown
 		kind = sceneTiles
 	case "volume":
 		kind = sceneVolume
+	case "sky":
+		kind = sceneSky
 	default:
 		return nil, fmt.Errorf("unknown demo %q (valid: %s)", name, strings.Join(demoNames, ", "))
 	}
@@ -181,6 +184,8 @@ func NewRunner(name string, samples fs.FS, files []string, up nt3dmesh.Up, yDown
 		err = d.setupTiles(nil)
 	case sceneVolume:
 		err = d.setupVolume()
+	case sceneSky:
+		err = d.setupSky()
 	default:
 		d.procedural = proceduralDefault
 		if d.procedural {
@@ -240,6 +245,8 @@ func NewRunner(name string, samples fs.FS, files []string, up nt3dmesh.Up, yDown
 		d.tilesCamera(&camera)
 	case sceneVolume:
 		volumeCamera(&camera)
+	case sceneSky:
+		skyCamera(&camera)
 	}
 	camera.AutoRotate = proceduralDefault
 
@@ -248,6 +255,8 @@ func NewRunner(name string, samples fs.FS, files []string, up nt3dmesh.Up, yDown
 		96,
 		32,
 		nt3dwidget.WithCamera(camera),
+		nt3dwidget.WithZoomRange(d.zoomRange()), nt3dwidget.WithZoomStep(d.zoomStep()),
+		nt3dwidget.WithImageFilter(d.imageFilter()),
 		nt3dwidget.WithRenderMode(nt3d.Software),
 		nt3dwidget.WithZoneManager(d.zones),
 		nt3dwidget.WithFrameDecorator(d.decorate),
@@ -602,6 +611,8 @@ func (r *Runner) HeaderAndStatus() (header, status string) {
 		raw = d.toonView(sentinel)
 	case d.volume != nil:
 		raw = d.volumeView(sentinel)
+	case d.sky != nil:
+		raw = d.skyView(sentinel)
 	case d.camPath != nil:
 		raw = d.camPathView(sentinel)
 	case d.mipmaps != nil:

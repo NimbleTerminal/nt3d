@@ -282,3 +282,15 @@ is documented in `examples/demos/internal/demo/roomassets/README.md`; they are
 not a GI bake or automatic scene capture. Static contact darkening belongs to
 the pedestal, while the moving sphere does not modify the bake. Replace the
 fixtures and UVs with external-tool exports to try real baked lighting.
+
+## Sky
+
+<img class="poster" src="../../posters/sky.png" alt="A cumulus in low evening sun, warm on the left and blue in its shade, over a hazy horizon, with a chart of the sun's path in the corner">
+
+`task sky`. A cumulus lit by the sun, where the sun is. [ntalmanac](https://pkg.go.dev/nimbleterminal.dev/ntalmanac/astro) gives its place in the sky for a time and a place on the Earth; the sky's colors, and how red and how strong the sunlight still is, are worked out from that height by scattering sunlight once through the air and the haze; and the cloud is a [volume](../volumes/#scattering) of nine million bytes that [scatters](../volumes/#scattering) that light, shading itself. Six minutes of the day pass each second; once dusk is down to a band of orange, the clock goes on to the next dawn.
+
+`a` stops and starts the clock, `[` and `]` move it a quarter of an hour, and `s` goes to the sun's next event: just after it rises, its highest, just before it sets, and the afterglow. `f` goes from Miami to Reykjavík, Quito, Sydney and McMurdo, each by its own standard time, and `d` from solstice to equinox, so that McMurdo has a midnight sun in December and none at all in June. `n` grows another cloud, and `e` holds it as it is or lets it go on changing. The status line says where, when, and how high the sun is.
+
+The chart in the corner is the whole sky, the zenith in its middle and the horizon its rim, with rings at 30° and 60° up: the sun's path over the day, as far as it has come the brighter; the sun, in the color of its light, hollow at the rim when it is down; and a wedge for what the camera sees. It is laid out as a map, east on the right, so that a sun to the left of the wedge lights the cloud from the left. `v` puts it away.
+
+The cloud is made in `examples/demos/internal/demo/cumulus.go`: seeded puffs heaped on a flat base, their surface pushed in and out by cellular noise. Each puff swells and shrinks in its own time, and the noise streams up through the surface, which makes it churn. A goroutine works out the cloud as it will be two seconds on (four in a browser, which has one thread for everything), as how deep each place lies inside it, and the renderer [blends](../volumes/#a-field-that-changes) from one moment to the next. The sky is `atmosphere.go` beside it.

@@ -4,7 +4,7 @@
 
 ### Widget
 
-- `nt3dwidget.WithZoomRange` keeps the wheel and the zoom keys between a nearest and a farthest distance from the camera's target.
+- `nt3dwidget.WithZoomRange` keeps the wheel and the zoom keys between a nearest and a farthest distance from the camera's target. `task sky` uses it, so that the cloud can neither be zoomed into nor lost.
 
 - `nt3dwidget.WithZoomStep` sets how far one notch of the wheel, or press of a zoom key, goes.
 
@@ -16,6 +16,7 @@
 
 - `Geometry.VolumeNext` and `VolumeStyle.Blend` draw a volume part of the way toward another of its size, format and place: the moments of a field that changes, such as a simulation's steps or a scan's phases, glide from one to the next. Every sample is mixed before the transfer function is applied, in both renderers and in `Frame.PickVolume`, and so is the light of `Scattering`. Each volume is uploaded once, the next one as soon as a geometry has it. Neither may have a `VolumeSource`.
 - `Volume.PrepareLight` works out what `Scattering` needs of a volume ahead of the frame that draws it, on any goroutine.
+- `task sky` is a cumulus lit by the sun of a place and a time, worked out by [`ntalmanac`](https://pkg.go.dev/nimbleterminal.dev/ntalmanac/astro), under a sky made from where the sun is, with a chart of the sun's path over the day in the corner. The cloud swells, shrinks and churns as the day passes; `e` holds it still.
 
 ### Fixed
 

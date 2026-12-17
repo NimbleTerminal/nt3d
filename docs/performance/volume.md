@@ -177,6 +177,34 @@ maximum projection 9 and 18 ms for the two grids where it was 7.5 and 15,
 a composited frame 15 and 28 ms where it was 14 and 25, and a style edit
 3.0 µs.
 
+## Scattered light
+
+`task sky`'s cumulus, 296×200×148 bytes of which about 4% is cloud, on 2026-12-16 on an Apple M5 Max (Metal, Go 1.27.5): the mean of 30 frames of `NewGPURenderer`, readback included, the camera turning half a degree a frame, before rays leapt through clear air and after.
+
+| Frame | Every step taken | Leaping |
+| --- | ---: | ---: |
+| 800×500 | 2.6 ms | 1.6 ms |
+| 1600×1000 | 7.1 ms | 2.8 ms |
+| 2560×1600 | 15.7 ms | 4.9 ms |
+| 2560×1600, the cloud filling it | 19.5 ms | 7.8 ms |
+
+The two pictures are the same to the last bit in software (`TestVolumeRaysLeapOnlyClearAir`). Making the grid of light anew costs a little over 1 ms when the sun moves, of which most is the sweep through it on one goroutine; with a few goroutines to each of its 96 slices it took 6, most of it waking them. A new density costs about 20 ms, once.
+
+### In a page
+
+`task sky` built for the browser, in headless Chrome on the same machine at 1348×900 and two pixels to a point, at midday with the sun moving: frames a second as the demo's own status line counts them.
+
+| | Before | After |
+| --- | ---: | ---: |
+| Left alone | 24 | 27 |
+| Orbiting | 27 | 36 |
+
+Go has one thread there. Working the sun's light out anew took 28 ms of WebAssembly and takes 11: a sweep without bounds to check, and the sun's depths in a texture of their own, a quarter of what was uploaded. The demo's own sky took 36 ms and takes 9, worked out for 41 bearings from the sun and mixed for the rest. What is left of a frame is mostly the picture's way through the terminal. A demo's clock also no longer waits for its next tick when it finds a frame unfinished, which had turned a frame of a little over a thirtieth of a second into two.
+
+### A cloud that changes
+
+The same demo once its cloud churns (`Geometry.VolumeNext`), on the same machine. A moment of it, nine million samples, takes 17 ms to work out natively and its light 18, on a goroutine; one thread of WebAssembly takes about 460 ms and 300, in pieces of a few milliseconds with rests between. A 1600×1000 frame, orbiting, takes 11.2 ms with the cloud changing and 11.3 with it held, sky, sun and readback included. In headless Chrome, no task held the page for 50 ms either way; left alone the page made as many GPU submissions a second as before, and orbiting 45 to the 53 before.
+
 ## Not measured here
 
 Phones and integrated GPUs, where eight texture reads a sample for 16-bit

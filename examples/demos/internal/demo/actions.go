@@ -31,9 +31,21 @@ var (
 	}
 )
 
+// first is the scene's controls, fit, and fog, unless the scene has another use
+// for fog's key.
+func (k keys) first() []key.Binding {
+	first := append(append([]key.Binding{}, k.scene...), fitKey)
+	for _, binding := range k.scene {
+		if binding.Help().Key == fogKey.Help().Key {
+			return first
+		}
+	}
+	return append(first, fogKey)
+}
+
 // ShortHelp is the compact bar: the scene's controls, fit, and backends.
 func (k keys) ShortHelp() []key.Binding {
-	return append(append(append([]key.Binding{}, k.scene...), fitKey, fogKey), backendKeys...)
+	return append(k.first(), backendKeys...)
 }
 
 // FullHelp adds the camera's controls.
@@ -58,7 +70,7 @@ func (k keys) FullHelp() [][]key.Binding {
 		// too: the projection key stays on the keyboard.
 		view = viewKeys[:len(viewKeys)-1]
 	}
-	return [][]key.Binding{append(append([]key.Binding{}, k.scene...), fitKey, fogKey), backendKeys, view}
+	return [][]key.Binding{k.first(), backendKeys, view}
 }
 
 // sceneKeys are the keys the current scene answers to.
@@ -93,6 +105,8 @@ func (d *demo) sceneKeys() (string, keys) {
 	case d.volume != nil:
 		// The keys that fit the touch bar's message; [ ] , . n and a are keys only.
 		return "volume", keys{[]key.Binding{bind("m", "m", "mode"), bind("t", "t", "transfer"), bind("x", "x", "cut"), bind("l", "l", "light"), bind("s", "s", "labels"), bind("p", "p", "pick"), bind("f", "f", "field"), bind("b", "b", "bricks")}}
+	case d.sky != nil:
+		return "sky", keys{[]key.Binding{bind("[", "[", "earlier"), bind("]", "]", "later"), bind("s", "s", "sun event"), bind("f", "f", "place"), bind("d", "d", "season"), bind("n", "n", "cloud"), bind("e", "e", "cloud changes"), bind("v", "v", "sun chart"), bind("a", "a", "time")}}
 	case d.toon != nil:
 		return "toon", keys{[]key.Binding{bind("t", "t", "toon"), bind("n", "n", "bands"), bind("b", "b", "outlines"), bind("s", "s", "shadows"), bind("a", "a", "breeze")}}
 	case d.camPath != nil:
