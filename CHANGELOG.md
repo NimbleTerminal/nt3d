@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Widget
+
+- `nt3dwidget.WithZoomRange` keeps the wheel and the zoom keys between a nearest and a farthest distance from the camera's target.
+
+- `nt3dwidget.WithZoomStep` sets how far one notch of the wheel, or press of a zoom key, goes.
+
+- The wheel zooms only when it turns up or down. Scrolling sideways zoomed out, so zooming in on a trackpad, which always strays sideways a little, shook.
+
 ### Volumes, experimental
 
 - `VolumeStyle.Scattering` (`VolumeScattering`, `MaxVolumeLightCells`) lights a composited volume from within, as light lights a cloud, smoke or fog: a directional light reaches each place through what of the volume lies between, so that the volume shades itself, is bright along its rim against the light and glows where it is thin; the sky's light comes from above and the ground's from below, shaded the same way; and `Forward` is how strongly light goes on in the direction it came. Light scattered many times over is approximated. How much light reaches each place is worked out on the CPU, on a grid of at most 96 cells a side, when the light's direction or the volume's density changes, and both renderers read it. The same grid lets rays leap through clear air without stepping. A volume from a `VolumeSource` cannot scatter light, and asking is `ErrVolume`.

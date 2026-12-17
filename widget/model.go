@@ -61,6 +61,8 @@ type Model struct {
 	forceGlyph                        bool
 	disableDefaultKeyBindings         bool
 	keys                              KeyMap
+	nearest, farthest                 float64 // Zoom limits, or 0 for none.
+	zoomStep                          float64 // Or 0 for a tenth.
 	wire                              string
 	zones                             *zone.Manager
 	ownZones                          bool
@@ -162,6 +164,28 @@ func WithRenderMode(mode nt3d.RenderMode) Option {
 // controls (enabled by default). Mouse orbit, zoom, and picking remain active.
 func WithDefaultKeyBindings(enabled bool) Option {
 	return func(m *Model) { m.disableDefaultKeyBindings = !enabled }
+}
+
+// WithZoomRange keeps the wheel and the zoom keys from bringing the camera
+// nearer its target than nearest, or taking it farther than farthest, in world
+// units of Camera.Distance. A limit that is not above zero is none. They limit
+// what the user does and nothing else: a camera that WithCamera, SetCamera or
+// Fit puts beyond them stays there, and can be zoomed back.
+func WithZoomRange(nearest, farthest float64) Option {
+	return func(m *Model) { m.nearest, m.farthest = max(nearest, 0), max(farthest, 0) }
+}
+
+// WithZoomStep sets how much of the camera's distance one notch of the wheel,
+// or press of a zoom key, takes away, and a notch back restores: .1, a tenth,
+// unless set. A step that is not between 0 and 1 is the usual one. A trackpad
+// sends many notches to a swipe, so a small step is smoother there.
+func WithZoomStep(step float64) Option {
+	return func(m *Model) {
+		m.zoomStep = 0
+		if step > 0 && step < 1 {
+			m.zoomStep = step
+		}
+	}
 }
 
 // WithRenderer transfers lifecycle ownership to the widget.

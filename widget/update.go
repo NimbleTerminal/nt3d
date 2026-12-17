@@ -145,9 +145,9 @@ func (m *Model) Update(msg tea.Msg) (model tea.Model, cmd tea.Cmd) {
 		case keyMatches(m.keys.OrbitDown, k):
 			m.camera = m.camera.Orbit(0, -5)
 		case keyMatches(m.keys.ZoomIn, k):
-			m.camera = m.camera.Zoom(.9)
+			m.zoom(true)
 		case keyMatches(m.keys.ZoomOut, k):
-			m.camera = m.camera.Zoom(1 / .9)
+			m.zoom(false)
 		case keyMatches(m.keys.Fit, k):
 			return m, m.Fit()
 		case keyMatches(m.keys.AutoRotate, k):

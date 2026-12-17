@@ -63,11 +63,19 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 		if !inside {
 			return nil
 		}
-		factor := .9
-		if event.Button != tea.MouseWheelUp {
-			factor = 1 / .9
+		before := m.camera
+		switch event.Button {
+		case tea.MouseWheelUp:
+			m.zoom(true)
+		case tea.MouseWheelDown:
+			m.zoom(false)
+		default:
+			// Sideways, as two fingers on a trackpad always stray a little.
+			return nil
 		}
-		m.camera = m.camera.Zoom(factor)
+		if m.camera == before {
+			return nil // As far as it goes.
+		}
 	case tea.MouseMotionMsg:
 		if !m.drag {
 			return nil
@@ -98,4 +106,23 @@ func (m *Model) togglePicture() tea.Cmd {
 		return m.pic.SetMode(picture.PictureGlyph)
 	}
 	return m.pic.SetMode(picture.PictureAuto)
+}
+
+// zoom moves the camera a step in or out, as far as WithZoomRange lets it go
+// that way.
+func (m *Model) zoom(in bool) {
+	factor := .9
+	if m.zoomStep > 0 {
+		factor = 1 - m.zoomStep
+	}
+	if !in {
+		factor = 1 / factor
+	}
+	switch d := m.camera.Distance; {
+	case factor < 1 && m.nearest > 0 && d*factor < m.nearest:
+		factor = min(m.nearest/d, 1)
+	case factor > 1 && m.farthest > 0 && d*factor > m.farthest:
+		factor = max(m.farthest/d, 1)
+	}
+	m.camera = m.camera.Zoom(factor)
 }

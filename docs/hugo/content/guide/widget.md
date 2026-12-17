@@ -27,7 +27,7 @@ The widget draws only the 3D view. Headers, footers, and quitting belong to your
 | `o` | switch between perspective and orthographic (`ToggleProjection()`) |
 | `g` | switch between Kitty graphics and glyphs (`ForceGlyph()`, `SetForceGlyph(bool)`) |
 
-Dragging and shift-dragging move the scene so it follows the cursor. A click sends your program a `PickMsg` saying what was hit; see [Picking](../picking/).
+Dragging and shift-dragging move the scene so it follows the cursor. `nt3dwidget.WithZoomRange(nearest, farthest)` keeps the wheel and the zoom keys between two distances from the camera's target; a camera your program sets is not held to them. `WithZoomStep(share)` is how much of that distance each notch takes, a tenth unless set. A click sends your program a `PickMsg` saying what was hit; see [Picking](../picking/).
 
 Keyboard shortcuts come from `nt3dwidget.DefaultKeyMap()`, where each action (`OrbitLeft`, `OrbitRight`, `OrbitUp`, `OrbitDown`, `ZoomIn`, `ZoomOut`, `Fit`, `AutoRotate`, `Projection`, `Glyph`) holds a slice of key strings matching Bubble Tea's `KeyPressMsg.String()`. Pass `nt3dwidget.WithKeyMap(keys)` to `New` (or call `SetKeyMap(keys)` later; `KeyMap()` returns a copy) to unbind colliding letters or rebind actions, or pass `nt3dwidget.WithDefaultKeyBindings(false)` to turn off built-in keyboard shortcuts altogether while keeping mouse orbit, pan, zoom, and picking active. Host programs can also trigger camera fit, projection toggle, auto-rotate, and glyph forcing directly through `Fit()`, `ToggleProjection()`, `SetAutoRotate`, and `SetForceGlyph`.
 

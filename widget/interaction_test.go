@@ -69,9 +69,108 @@ func TestKeysOrbitAndZoomAPlacedCamera(t *testing.T) {
 	}
 }
 
-func readyWidgetForMouse(t *testing.T, cam nt3d.Camera) *Model {
+// WithZoomRange stops the wheel and the keys at its limits, exactly, and not
+// the program: a camera set beyond one stays, and is zoomed back and no
+// farther. A limit of zero is none.
+func TestZoomRangeStopsTheWheelAndTheKeys(t *testing.T) {
+	cam := nt3d.DefaultCamera()
+	cam.Distance = 5
+	m := readyWidgetForMouse(t, cam, WithZoomRange(2, 12))
+	defer m.Close()
+	m.View()
+	press := func(key rune) { m.Update(tea.KeyPressMsg{Code: key, Text: string(key)}) }
+	wheel := func(button tea.MouseButton) { m.Update(tea.MouseWheelMsg{X: 15, Y: 5, Button: button}) }
+	for name, in := range map[string][2]func(){
+		"keys":  {func() { press('+') }, func() { press('-') }},
+		"wheel": {func() { wheel(tea.MouseWheelUp) }, func() { wheel(tea.MouseWheelDown) }},
+	} {
+		for range 60 {
+			in[0]()
+		}
+		if d := m.Camera().Distance; d < 2-1e-9 || d > 2+1e-9 {
+			t.Errorf("%s: in as far as it goes is %v away; want 2", name, d)
+		}
+		for range 60 {
+			in[1]()
+		}
+		if d := m.Camera().Distance; d < 12-1e-9 || d > 12+1e-9 {
+			t.Errorf("%s: out as far as it goes is %v away; want 12", name, d)
+		}
+	}
+	cam.Distance = 40
+	m.SetCamera(cam)
+	press('-')
+	if d := m.Camera().Distance; d != 40 {
+		t.Errorf("a camera set beyond the range went out from 40 to %v", d)
+	}
+	press('+')
+	if d := m.Camera().Distance; d != 40*.9 {
+		t.Errorf("a camera set beyond the range came back from 40 to %v; want a step in", d)
+	}
+	WithZoomRange(0, 0)(m)
+	for range 60 {
+		press('-')
+	}
+	if d := m.Camera().Distance; d < 1000 {
+		t.Errorf("without limits, 60 steps out went only to %v", d)
+	}
+}
+
+// Scrolling sideways, as a trackpad does a little of whenever it scrolls at
+// all, does not zoom: it once zoomed out, so that a swipe in shook. And the
+// wheel at the end of its range draws nothing new.
+func TestWheelSidewaysDoesNotZoom(t *testing.T) {
+	cam := nt3d.DefaultCamera()
+	cam.Distance = 5
+	m := readyWidgetForMouse(t, cam, WithZoomRange(2, 12))
+	defer m.Close()
+	m.View()
+	wheel := func(button tea.MouseButton) tea.Cmd {
+		_, cmd := m.Update(tea.MouseWheelMsg{X: 15, Y: 5, Button: button})
+		return cmd
+	}
+	for _, button := range []tea.MouseButton{tea.MouseWheelLeft, tea.MouseWheelRight} {
+		if wheel(button); m.Camera() != cam {
+			t.Errorf("wheel button %v moved the camera from 5 to %v away", button, m.Camera().Distance)
+		}
+	}
+	last := m.Camera().Distance
+	for range 40 {
+		wheel(tea.MouseWheelUp)
+		wheel(tea.MouseWheelRight)
+		if d := m.Camera().Distance; d > last {
+			t.Fatalf("a swipe in that strays sideways went out from %v to %v", last, d)
+		} else {
+			last = d
+		}
+	}
+	if cmd := wheel(tea.MouseWheelUp); cmd != nil {
+		t.Error("the wheel at the end of its range drew another picture")
+	}
+}
+
+// WithZoomStep is how far one notch goes, and a notch back undoes it.
+func TestZoomStep(t *testing.T) {
+	cam := nt3d.DefaultCamera()
+	cam.Distance = 5
+	for step, want := range map[float64]float64{.05: 4.75, .25: 3.75, 0: 4.5, 1: 4.5, -3: 4.5} {
+		m := readyWidgetForMouse(t, cam, WithZoomStep(step))
+		m.View()
+		m.Update(tea.MouseWheelMsg{X: 15, Y: 5, Button: tea.MouseWheelUp})
+		if d := m.Camera().Distance; d < want-1e-9 || d > want+1e-9 {
+			t.Errorf("a step of %v goes from 5 to %v; want %v", step, d, want)
+		}
+		m.Update(tea.KeyPressMsg{Code: '-', Text: "-"})
+		if d := m.Camera().Distance; d < 5-1e-9 || d > 5+1e-9 {
+			t.Errorf("a step of %v and one back goes to %v; want 5", step, d)
+		}
+		m.Close()
+	}
+}
+
+func readyWidgetForMouse(t *testing.T, cam nt3d.Camera, options ...Option) *Model {
 	t.Helper()
-	m := New(nt3d.NewScene(), 30, 10, WithRenderMode(Software), WithCamera(cam))
+	m := New(nt3d.NewScene(), 30, 10, append([]Option{WithRenderMode(Software), WithCamera(cam)}, options...)...)
 	_ = m.View()
 	deadline := time.Now().Add(time.Second)
 	for m.zones.Get(m.zoneID).IsZero() {
