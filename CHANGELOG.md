@@ -21,6 +21,7 @@
 ### Fixed
 
 - A `GPUSession` no longer panics when a few hundred labels or fewer change at once on a volume drawn in bricks.
+- On a phone, the gallery's demos open the keyboard only at the Keyboard button. Every tap and drag on the picture opened it.
 
 ## v0.16.0 (2026-12-16)
 

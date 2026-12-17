@@ -16,6 +16,20 @@ async function main() {
   // shows them as touch controls that send the keys back.
   const terminal = new BoobaTerminal('terminal-container', { allowOSC7501Actions: true });
   await terminal.init();
+  // On a phone or tablet, whatever takes text opens the on-screen keyboard over
+  // the demo when it has the focus. The terminal takes it whenever a finger
+  // leaves the canvas; here only the Keyboard button gives it.
+  const touchOnly = matchMedia('(hover: none) and (pointer: coarse)').matches;
+  const container = document.getElementById('terminal-container');
+  container.addEventListener('touchend', event => {
+    if (!(event.target instanceof HTMLCanvasElement)) return;
+    event.preventDefault(); // Nor by the mouse events that would follow.
+    event.stopPropagation();
+  }, { capture: true, passive: false });
+  const leave = () => { if (container.contains(document.activeElement)) document.activeElement.blur(); };
+  // A keyboard that was put away may have left the focus behind, and opens
+  // again only when it is given anew.
+  const openKeyboard = () => { leave(); terminal.focus(); };
   const bar = document.getElementById('actions');
   if (bar) {
     // The demos read ordinary VT keyboard input.
@@ -26,10 +40,12 @@ async function main() {
     // The fit addon skips a fit while it is still settling a resize, as at
     // startup when the bar first appears, so fit again once that has passed.
     const fit = () => terminal.fitAddon?.fit();
-    installActionBar(terminal.actions, { parent: bar, openKeyboard: () => terminal.focus(), onLayout: () => { fit(); setTimeout(fit, 150); } });
+    installActionBar(terminal.actions, { parent: bar, openKeyboard, onLayout: () => { fit(); setTimeout(fit, 150); } });
   }
   terminal.connectWasm();
-  terminal.focus();
+  // The terminal took the focus as it opened, and does so again in a moment.
+  if (touchOnly) setTimeout(leave, 0);
+  else terminal.focus();
   status.hidden = true;
 }
 main().catch(fail);
