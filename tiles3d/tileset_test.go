@@ -4,7 +4,9 @@ package nt3dtiles3d
 
 import (
 	"errors"
+	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -200,5 +202,63 @@ func TestASkewedSpheresBoxHoldsItsSurface(t *testing.T) {
 		if math.Abs(got-want) > 1e-9 {
 			t.Errorf("the box reaches %g along axis %d, and the sphere %g", got, axis, want)
 		}
+	}
+}
+
+func TestSplitCredits(t *testing.T) {
+	if got := SplitCredits(" ; a;;b ;"); !slices.Equal(got, []string{"a", "b"}) {
+		t.Fatalf("split %q: want [a b]", got)
+	}
+	if got := SplitCredits("a;a"); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("repeat %q: want [a]", got)
+	}
+	if got := SplitCredits("a\u0007b ; c\n d"); !slices.Equal(got, []string{"a b", "c d"}) {
+		t.Fatalf("printable %q: want each part cleaned", got)
+	}
+	var many []string
+	for i := range 40 {
+		many = append(many, fmt.Sprintf("part %d", i))
+	}
+	if got := SplitCredits(strings.Join(many, ";")); !slices.Equal(got, many[:maxCredits]) {
+		t.Fatalf("40 parts: got %d, want the first %d in order", len(got), maxCredits)
+	}
+	got := SplitCredits(strings.Repeat("x", 600))
+	if len(got) != 1 || !strings.HasSuffix(got[0], "…") || len(got[0]) > maxCreditLength+len("…") {
+		t.Fatalf("600-byte part: got %d parts, want one cut to %d bytes and marked", len(got), maxCreditLength)
+	}
+	if got := SplitCredits(""); got != nil {
+		t.Fatalf("empty: got %q, want nil", got)
+	}
+	if got := SplitCredits(" ; ;"); got != nil {
+		t.Fatalf("only separators: got %q, want nil", got)
+	}
+}
+
+func TestAssetCreditsSplit(t *testing.T) {
+	parse := func(asset string) Asset {
+		t.Helper()
+		ts, err := ParseTileset([]byte(`{"asset":`+asset+`,"geometricError":1,"root":{"boundingVolume":{"sphere":[0,0,0,1]},"geometricError":0}}`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ts.Asset
+	}
+	a := parse(`{"version":"1.1","copyright":"X; Y","extras":{"attribution":"Z; W"}}`)
+	if got := a.Credits(); !slices.Equal(got, []string{"X", "Y", "Z; W"}) {
+		t.Fatalf("credits %q: want the copyright split, the attribution not", got)
+	}
+	// A copyright longer than one credit may be is kept whole, part by part.
+	p1, p2 := strings.Repeat("a", 300), strings.Repeat("b", 236)
+	a = parse(`{"version":"1.1","copyright":"` + p1 + `;` + p2 + `"}`)
+	if len(a.Copyright) != 537 {
+		t.Fatalf("copyright is %d bytes, want 537 kept whole", len(a.Copyright))
+	}
+	if got := a.Credits(); !slices.Equal(got, []string{p1, p2}) {
+		t.Fatalf("credits %d parts, want both whole", len(got))
+	}
+	// The copyright itself is bounded.
+	a = parse(`{"version":"1.1","copyright":"` + strings.Repeat("c", 20<<10) + `"}`)
+	if len(a.Copyright) > maxCopyrightLength+len("…") {
+		t.Fatalf("copyright is %d bytes, want at most %d", len(a.Copyright), maxCopyrightLength)
 	}
 }

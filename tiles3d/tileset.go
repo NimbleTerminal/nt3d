@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"nimbleterminal.dev/nt3d/geo"
@@ -117,8 +118,10 @@ type Asset struct {
 	// TilesetVersion is the application's version of this tileset.
 	TilesetVersion string
 	// Copyright and Attribution are who must be credited when the tileset is
-	// shown, as printable text: the asset's copyright, and its
-	// extras.attribution, a string or a list of them.
+	// shown, as printable text: the asset's copyright, kept up to 16 KiB and
+	// split on ";" into credits when shown (see SplitCredits and Credits),
+	// and its extras.attribution, a string or a list of them, whose entries
+	// are never split.
 	Copyright   string
 	Attribution []string
 	// Extras is the asset's extras object as written, or nil.
@@ -153,9 +156,10 @@ func (t *Tileset) Center() (nt3dgeo.Geodetic, error) {
 }
 
 // Credits returns the lines to show for a tileset on screen: its copyright
-// and its attributions, without repeats.
+// split into credits on semicolons, then its attributions, which are not
+// split, without repeats.
 func (a Asset) Credits() []string {
-	var out []string
+	out := SplitCredits(a.Copyright)
 	add := func(s string) {
 		for _, have := range out {
 			if have == s {
@@ -166,7 +170,6 @@ func (a Asset) Credits() []string {
 			out = append(out, s)
 		}
 	}
-	add(a.Copyright)
 	for _, s := range a.Attribution {
 		add(s)
 	}
@@ -295,7 +298,7 @@ func ParseTileset(data []byte, o *Options) (*Tileset, error) {
 		Asset: Asset{
 			Version:        raw.Asset.Version,
 			TilesetVersion: printable(raw.Asset.TilesetVersion, 64),
-			Copyright:      printable(raw.Asset.Copyright, maxCreditLength),
+			Copyright:      printable(raw.Asset.Copyright, maxCopyrightLength),
 			Attribution:    attribution(raw.Asset.Extras),
 			Extras:         append(json.RawMessage(nil), raw.Asset.Extras...),
 		},
@@ -440,7 +443,30 @@ const (
 	maxURILength    = 4096
 	maxCreditLength = 512
 	maxCredits      = 32
+	// maxCopyrightLength bounds the copyright an Asset keeps, which holds
+	// several credits.
+	maxCopyrightLength = 16 << 10
 )
+
+// SplitCredits splits a credit string, such as a tileset's or a glTF's
+// copyright, into the credits it holds: it splits on ";", trims each part,
+// makes each printable and at most 512 bytes, and drops empty parts and
+// repeats. It keeps at most 32 parts, in their order, and returns nil when
+// there are none.
+func SplitCredits(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ";") {
+		part = printable(part, maxCreditLength)
+		if part == "" || slices.Contains(out, part) {
+			continue
+		}
+		if len(out) == maxCredits {
+			break
+		}
+		out = append(out, part)
+	}
+	return out
+}
 
 // attribution reads extras.attribution: a string, or a list of strings.
 func attribution(extras json.RawMessage) []string {
