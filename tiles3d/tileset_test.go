@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -231,6 +232,22 @@ func TestSplitCredits(t *testing.T) {
 	}
 	if got := SplitCredits(" ; ;"); got != nil {
 		t.Fatalf("only separators: got %q, want nil", got)
+	}
+}
+
+// A megabyte of separators is not split into every part before 32 are kept.
+func TestSplitCreditsDoesNotSplitEverything(t *testing.T) {
+	var head strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&head, "part %d;", i)
+	}
+	huge := head.String() + strings.Repeat("ab;", 1<<20/3)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	SplitCredits(huge)
+	runtime.ReadMemStats(&after)
+	if got := after.TotalAlloc - before.TotalAlloc; got > 64<<10 {
+		t.Fatalf("splitting a megabyte allocated %d bytes, want few: the first 32 credits are all that is kept", got)
 	}
 }
 

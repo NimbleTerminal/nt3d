@@ -4,9 +4,11 @@
 
 ### 3D Tiles
 
-- 3D Tiles: credits come from the content on screen. `Tileset.Credits()` of `nt3d/tiles3d/scene` lists each glTF's `asset.copyright`, split on `;` and ranked by how many shown tiles carry it (ties by text), as CesiumJS does. A tileset's own `asset.copyright` is shown only while none of its shown tiles carries a credit; `extras.attribution` is always shown, whole, for a tileset with a tile shown. At most 256 credits are returned. `Tile.Credits` is the tile's own credits, or its tileset's copyright when it has none, then the tileset's attribution.
+- 3D Tiles: credits come from the content on screen. `Tileset.Credits()` of `nt3d/tiles3d/scene` lists each glTF's `asset.copyright`, split on `;` and ranked by how many shown tiles carry it (ties by text), as CesiumJS does. A tileset's own `asset.copyright` is shown while none of its own shown tiles carries a credit; a tileset with no tile of its own shown, such as a root over external tilesets, shows it only while no shown tile at all carries one, so a dataset-wide credit does not sit beside the more particular credits of the tiles in view. Before anything is shown the root's copyright stands. `extras.attribution` is always shown, whole, for the root and for each nested tileset with a tile shown. At most 256 credits are returned, and the cap drops the tiles' credits before any attribution. `Tile.Credits` is the tile's own credits, or its tileset's copyright when it has none, then the tileset's attribution.
 
 - Credits are split on `;`, each part cut at 512 bytes on its own, so a long credit line is no longer cut as a whole: `Asset.Credits()` splits the tileset's copyright, and the new `nt3dtiles3d.SplitCredits` splits any credit string.
+
+- `nt3dtiles3d.Asset.Copyright` now holds up to 16 KiB (it was 512 bytes), so a copyright of several credits is kept whole until `SplitCredits` cuts each credit at 512 bytes.
 
 - `nt3dmesh.Model.Copyright` keeps the glTF `asset.copyright` as written, and the glTF decoder sets it.
 

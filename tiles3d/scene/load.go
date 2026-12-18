@@ -311,6 +311,10 @@ func (ts *Tileset) apply(r result) {
 	t.contentCredits = nil
 	for _, m := range r.models {
 		t.contentCredits = appendCredits(t.contentCredits, m.credits)
+		if len(t.contentCredits) > maxCredits {
+			t.contentCredits = t.contentCredits[:maxCredits]
+			break
+		}
 	}
 	t.record = ts.describe(t, r.models, features, r.bytes, splats)
 	// The record rides on the tile's node and on every node under it, so a

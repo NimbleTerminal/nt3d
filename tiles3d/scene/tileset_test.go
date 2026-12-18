@@ -5,6 +5,7 @@ package nt3dtiles3dscene
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -949,7 +950,8 @@ func TestTileInfoCredits(t *testing.T) {
 }
 
 // However many credits the tiles on screen carry, Credits returns at most
-// 256 of them.
+// 256 of them, and the tileset's attribution, which is always shown, is among
+// them: it is the credits of the tiles that give way.
 func TestCreditsCap(t *testing.T) {
 	data := map[string][]byte{}
 	var children []string
@@ -961,7 +963,7 @@ func TestCreditsCap(t *testing.T) {
 		children = append(children, fmt.Sprintf(`{"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":0,"content":{"uri":"t%d.glb"}}`, i))
 		data[fmt.Sprintf("city/t%d.glb", i)] = triangleBy(0, 0, 0, strings.Join(parts, ";"), "", "")
 	}
-	data["city/tileset.json"] = []byte(`{"asset":{"version":"1.1","copyright":"Doc"},"geometricError":100,"root":{
+	data["city/tileset.json"] = []byte(`{"asset":{"version":"1.1","copyright":"Doc","extras":{"attribution":["Attr 1","Attr 2"]}},"geometricError":100,"root":{
 		"transform":` + matrix(stamford.ToECEF()) + `,
 		"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":10,"refine":"REPLACE",
 		"children":[` + strings.Join(children, ",") + `]}}`)
@@ -980,5 +982,62 @@ func TestCreditsCap(t *testing.T) {
 			t.Fatalf("credit %q repeats", c)
 		}
 		seen[c] = true
+	}
+	for _, want := range []string{"Attr 1", "Attr 2"} {
+		if !seen[want] {
+			t.Fatalf("attribution %q is not among the %d credits", want, len(got))
+		}
+	}
+}
+
+// splitCity is a root with no content, whose copyright is "World; Vancouver",
+// over external tilesets named by name, each with its own copyright and one
+// glb, as ntmaps lays a dataset out. glb gives the copyright each glb states.
+func splitCity(names, copyrights, glbs []string) map[string][]byte {
+	var children []string
+	data := map[string][]byte{}
+	for i, name := range names {
+		children = append(children, fmt.Sprintf(`{"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":0,"content":{"uri":"%s/tileset.json"}}`, name))
+		data["city/"+name+"/tileset.json"] = []byte(fmt.Sprintf(`{"asset":{"version":"1.1","copyright":%q},"geometricError":10,"root":{
+			"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":0,"content":{"uri":"tile.glb"}}}`, copyrights[i]))
+		data["city/"+name+"/tile.glb"] = triangleBy(float32(i), 0, 0, glbs[i], "", "")
+	}
+	data["city/tileset.json"] = []byte(`{"asset":{"version":"1.1","copyright":"World; Vancouver"},"geometricError":100,"root":{
+		"transform":` + matrix(stamford.ToECEF()) + `,
+		"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":10,"refine":"ADD",
+		"children":[` + strings.Join(children, ",") + `]}}`)
+	return data
+}
+
+// A root with no content of its own, over external tilesets, is credited only
+// while no tile shown carries a credit: with a view of credited tiles the
+// dataset-wide copyright of the root and the copyrights of the tilesets give
+// way to the tiles' own, and with uncredited tiles they stand.
+func TestCreditsContentlessRoot(t *testing.T) {
+	ts := open(t, nt3d.NewScene(), newFiles(splitCity([]string{"kansas"}, []string{"Inner"}, []string{"OSM; Kansas"})), "city/tileset.json", Options{})
+	settle(t, ts, nearBy)
+	if s := ts.Stats(); s.Selected != 1 {
+		t.Fatalf("%d tiles drawn, want 1", s.Selected)
+	}
+	wantCredits(t, ts.Credits(), "Kansas", "OSM") // one tile each: by text
+
+	ts = open(t, nt3d.NewScene(), newFiles(splitCity([]string{"kansas"}, []string{"Inner"}, []string{""})), "city/tileset.json", Options{})
+	wantCredits(t, ts.Credits(), "World", "Vancouver")
+	settle(t, ts, nearBy)
+	wantCredits(t, ts.Credits(), "World", "Vancouver", "Inner")
+}
+
+// Tilesets nested in a root are credited in the order they were loaded (one
+// worker, so that is the order they are written in).
+func TestCreditsNestedTilesetsInLoadOrder(t *testing.T) {
+	ts := open(t, nt3d.NewScene(), newFiles(splitCity([]string{"a", "b"}, []string{"First", "Second"}, []string{"", ""})), "city/tileset.json", Options{Workers: 1})
+	settle(t, ts, nearBy)
+	if s := ts.Stats(); s.Selected != 2 {
+		t.Fatalf("%d tiles drawn, want 2", s.Selected)
+	}
+	got := ts.Credits()
+	first, second := slices.Index(got, "First"), slices.Index(got, "Second")
+	if first < 0 || second < 0 || first > second {
+		t.Fatalf("credits %q, want First before Second", got)
 	}
 }

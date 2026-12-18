@@ -455,7 +455,7 @@ const (
 // there are none.
 func SplitCredits(s string) []string {
 	var out []string
-	for _, part := range strings.Split(s, ";") {
+	for part := range strings.SplitSeq(s, ";") {
 		part = printable(part, maxCreditLength)
 		if part == "" || slices.Contains(out, part) {
 			continue

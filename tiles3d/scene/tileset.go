@@ -646,9 +646,13 @@ func (ts *Tileset) Stats() Stats { return ts.stats }
 // glTF content of the tiles shown, split at semicolons, most tiles first
 // and by text among equals; then, for the tileset and each nested tileset
 // with a tile shown, in the order they were loaded, its asset copyright
-// (only while none of its tiles shown has a content copyright) and its
-// extras.attribution entries. The tileset's own are always included, and its
-// copyright stands for the scene before a tile is shown.
+// and its extras.attribution entries. A tileset's copyright is shown only
+// while none of its own tiles shown carries a content copyright; one with
+// no tile of its own shown, such as a root over nested tilesets, only while
+// no tile shown at all does, which includes the time before anything is
+// shown. The attribution of the tileset and of each nested tileset with a
+// tile shown is always included, and the 256 cap drops content copyrights
+// before it drops either.
 func (ts *Tileset) Credits() []string { return append([]string(nil), ts.credits...) }
 
 // Bounds returns the root tile's bounds in the tileset's frame (Frame), as an
@@ -861,6 +865,7 @@ func (ts *Tileset) creditsOf(drawn []*tile) []string {
 	count := map[string]int{}
 	type seen struct{ drawn, credited bool }
 	docs := map[*document]*seen{ts.root.doc: {}}
+	anyCredited := false
 	for _, t := range drawn {
 		d := docs[t.doc]
 		if d == nil {
@@ -871,34 +876,49 @@ func (ts *Tileset) creditsOf(drawn []*tile) []string {
 		for _, c := range t.contentCredits {
 			count[c]++
 			d.credited = true
+			anyCredited = true
 		}
 	}
-	out := make([]string, 0, len(count))
+	content := make([]string, 0, len(count))
 	for c := range count {
-		out = append(out, c)
+		content = append(content, c)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if count[out[i]] != count[out[j]] {
-			return count[out[i]] > count[out[j]]
+	sort.Slice(content, func(i, j int) bool {
+		if count[content[i]] != count[content[j]] {
+			return count[content[i]] > count[content[j]]
 		}
-		return out[i] < out[j]
+		return content[i] < content[j]
 	})
 	ordered := make([]*document, 0, len(docs))
 	for d := range docs {
 		ordered = append(ordered, d)
 	}
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].seq < ordered[j].seq })
+	var extra []string
 	for _, d := range ordered {
 		// The root is credited whether or not a tile of its own is shown:
 		// it stands for the tileset.
 		if d != ts.root.doc && !docs[d].drawn {
 			continue
 		}
-		if !docs[d].credited {
-			out = appendCredits(out, d.copyright)
+		// A document with tiles shown yields its copyright to their own
+		// credits; one with none (a root over nested tilesets, say) yields
+		// to the credits of any tile shown, which are more particular.
+		covered := docs[d].credited
+		if !docs[d].drawn {
+			covered = anyCredited
 		}
-		out = appendCredits(out, d.attribution)
+		if !covered {
+			extra = appendCredits(extra, d.copyright)
+		}
+		extra = appendCredits(extra, d.attribution)
 	}
+	// What the tiles carry gives way to the tilesets' own fallbacks and
+	// attributions, which are always shown, when there are too many.
+	if room := max(maxCredits-len(extra), 0); len(content) > room {
+		content = content[:room]
+	}
+	out := appendCredits(content, extra)
 	if len(out) > maxCredits {
 		out = out[:maxCredits]
 	}
