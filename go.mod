@@ -3,9 +3,9 @@ module nimbleterminal.dev/nt3d
 go 1.26.8
 
 require (
-	charm.land/bubbletea/v2 v2.3.0
+	charm.land/bubbletea/v2 v2.4.1
 	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94
-	github.com/charmbracelet/x/ansi v0.12.0
+	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/gogpu/gpucontext v0.32.1
 	github.com/gogpu/gputypes v0.9.2
 	github.com/gogpu/wgpu v0.35.7

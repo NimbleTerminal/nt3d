@@ -8,7 +8,7 @@ require (
 )
 
 require (
-	github.com/charmbracelet/x/ansi v0.12.0 // indirect
+	github.com/charmbracelet/x/ansi v0.12.1 // indirect
 	github.com/clipperhouse/displaywidth v0.11.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/go-webgpu/goffi v0.6.9-0.20261213231421-384c00c72a45 // indirect

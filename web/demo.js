@@ -7,15 +7,19 @@ function fail(error) {
 async function main() {
   const base = new URL('./', location.href);
   const { BoobaTerminal, installActionBar } = await import(new URL('booba/booba.js', base).href);
-  const go = new Go();
-  const response = await fetch(new URL('app.wasm', base));
-  if (!response.ok) throw new Error(`WASM download returned ${response.status}`);
-  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
-  go.run(instance).catch(fail);
   // The demo publishes its keys as Terminal Actions (OSC 7501); the bar
   // shows them as touch controls that send the keys back.
   const terminal = new BoobaTerminal('terminal-container', { allowOSC7501Actions: true });
-  await terminal.init();
+  // The terminal is made ready while the demo downloads, and before the demo
+  // starts: its first questions are about the terminal's cells and graphics.
+  const download = async () => {
+    const response = await fetch(new URL('app.wasm', base));
+    if (!response.ok) throw new Error(`WASM download returned ${response.status}`);
+    return WebAssembly.compile(await response.arrayBuffer());
+  };
+  const [, module] = await Promise.all([terminal.init(), download()]);
+  const go = new Go();
+  go.run(await WebAssembly.instantiate(module, go.importObject)).catch(fail);
   // On a phone or tablet, whatever takes text opens the on-screen keyboard over
   // the demo when it has the focus. The terminal takes it whenever a finger
   // leaves the canvas; here only the Keyboard button gives it.

@@ -18,6 +18,10 @@
 - `Volume.PrepareLight` works out what `Scattering` needs of a volume ahead of the frame that draws it, on any goroutine.
 - `task sky` is a cumulus lit by the sun of a place and a time, worked out by [`ntalmanac`](https://pkg.go.dev/nimbleterminal.dev/ntalmanac/astro), under a sky made from where the sun is, with a chart of the sun's path over the day in the corner. The cloud swells, shrinks and churns as the day passes; `e` holds it still.
 
+### Changed
+
+- Upgraded `charm.land/bubbletea/v2` to v2.4.1 and `charmbracelet/x/ansi` to v0.12.1, and the demos' `booba` to v0.15.0, whose terminal (`ntwebterm` v0.6.3) reads one row of the screen for a mouse movement where it read all of them several times: in a page, a demo that is being turned spends no time there, where it spent an eighth of every second. The gallery's pages make the terminal ready while a demo downloads, and start about a quarter sooner. The `gogpu` modules stay where they were: their newer releases need Go 1.27.
+
 ### Fixed
 
 - A `GPUSession` no longer panics when a few hundred labels or fewer change at once on a volume drawn in bricks.
