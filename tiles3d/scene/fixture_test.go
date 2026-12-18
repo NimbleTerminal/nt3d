@@ -58,8 +58,17 @@ func floatBytes(values ...float32) []byte {
 // (east, north, up) in the tile's Z-up space, written in glTF's Y-up as
 // (east, up, -north). node and root add JSON to the node and the document.
 func triangle(east, north, up float32, node, root string) []byte {
+	return triangleBy(east, north, up, "", node, root)
+}
+
+// triangleBy is triangle whose glTF asset states copyright, when it is not "".
+func triangleBy(east, north, up float32, copyright, node, root string) []byte {
 	buffer := floatBytes(east, up, -north, east+1, up, -north, east, up+1, -north)
-	return glb(fmt.Sprintf(`{"asset":{"version":"2.0"},%s"buffers":[{"byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"nodes":[{"mesh":0%s}],"scenes":[{"nodes":[0]}],"scene":0}`, root, node), buffer)
+	asset := `{"version":"2.0"}`
+	if copyright != "" {
+		asset = fmt.Sprintf(`{"version":"2.0","copyright":%q}`, copyright)
+	}
+	return glb(fmt.Sprintf(`{"asset":%s,%s"buffers":[{"byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"nodes":[{"mesh":0%s}],"scenes":[{"nodes":[0]}],"scene":0}`, asset, root, node), buffer)
 }
 
 // splats is a glb of n Gaussian splats in a row along east.

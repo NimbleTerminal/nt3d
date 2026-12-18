@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### 3D Tiles
+
+- 3D Tiles: credits come from the content on screen. `Tileset.Credits()` of `nt3d/tiles3d/scene` lists each glTF's `asset.copyright`, split on `;` and ranked by how many shown tiles carry it (ties by text), as CesiumJS does. A tileset's own `asset.copyright` is shown only while none of its shown tiles carries a credit; `extras.attribution` is always shown, whole, for a tileset with a tile shown. At most 256 credits are returned. `Tile.Credits` is the tile's own credits, or its tileset's copyright when it has none, then the tileset's attribution.
+
+- Credits are split on `;`, each part cut at 512 bytes on its own, so a long credit line is no longer cut as a whole: `Asset.Credits()` splits the tileset's copyright, and the new `nt3dtiles3d.SplitCredits` splits any credit string.
+
+- `nt3dmesh.Model.Copyright` keeps the glTF `asset.copyright` as written, and the glTF decoder sets it.
+
 ## v0.16.1 (2026-12-18)
 
 A volume can be lit from within, as a cloud is, and blended toward another,

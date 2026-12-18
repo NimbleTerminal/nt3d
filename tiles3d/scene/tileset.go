@@ -156,8 +156,10 @@ type Tile struct {
 	Coord    nt3dtiles3d.Coord
 	// GeometricError is the tile's own, in meters.
 	GeometricError float64
-	// Credits are who the tile's tileset must be credited to, as text safe
-	// to show.
+	// Credits are who the tile must be credited to, as text safe to show:
+	// the copyright of its glTF content, split at semicolons, or the
+	// copyright of its tileset when its content states none; then the
+	// tileset's attribution. There are no repeats.
 	Credits []string
 	// TilesetMetadata is the metadata of the tileset the tile is in;
 	// Metadata the tile's own; Contents each content's, and Groups each
@@ -274,6 +276,9 @@ type Tileset struct {
 	stats    Stats
 	resident int64
 	credits  []string
+	// documents counts the tileset files met, to number them in the order
+	// they were loaded.
+	documents int
 }
 
 // viewKey is a camera, a picture size, where the tileset stood, and the
@@ -288,7 +293,6 @@ type viewKey struct {
 // document is one tileset file: the root's, or one nested as content.
 type document struct {
 	uri      string
-	credits  []string
 	metadata *nt3dtiles3d.Entity
 	groups   []nt3dtiles3d.Entity
 	depth    int
@@ -296,6 +300,19 @@ type document struct {
 	// 3D Tiles 1.1 has it. Version 1.0 writes the error in meters whatever
 	// the transform.
 	scalesError bool
+	// seq numbers the document in the order it was loaded: the root's is 0.
+	seq int
+	// copyright holds the parts of the tileset's asset.copyright, and
+	// attribution its extras.attribution entries, which are never split.
+	copyright, attribution []string
+}
+
+// newDocument is the document for a tileset file parsed, nested depth deep.
+func (ts *Tileset) newDocument(uri string, parsed *nt3dtiles3d.Tileset, depth int) *document {
+	doc := &document{uri: uri, seq: ts.documents, copyright: nt3dtiles3d.SplitCredits(parsed.Asset.Copyright), attribution: parsed.Asset.Attribution,
+		metadata: parsed.Metadata, groups: parsed.Groups, depth: depth, scalesError: parsed.Asset.Version != "1.0"}
+	ts.documents++
+	return doc
 }
 
 // errorScale is what a tile of doc placed by toECEF multiplies its written
@@ -327,6 +344,11 @@ type tile struct {
 	box            nt3dmath.OBBd // in the scene's frame
 	boxless        bool          // the bounds could not be placed: never culled, always near
 	geometricError float64
+	// contentCredits are the credits of the tile's loaded contents, in
+	// content order and without repeats: each glTF's copyright, split at
+	// semicolons. Empty when none states one, and while the tile is not
+	// loaded.
+	contentCredits []string
 	// written is the error as the file has it, before any scale.
 	written float64
 	refine  nt3dtiles3d.Refine
@@ -425,9 +447,9 @@ func Open(ctx context.Context, scene *nt3d.Scene, fetch nt3dtiles3d.Fetcher, uri
 	ts := &Tileset{scene: scene, fetch: fetch, o: o, fromECEF: fromECEF, local: local, group: group, loaded: map[*tile]struct{}{}, coarsen: 1, levelCap: -1}
 	ts.ctx, ts.cancel = context.WithCancel(context.Background())
 	ts.results = make(chan result, o.workers())
-	doc := &document{uri: uri, credits: parsed.Asset.Credits(), metadata: parsed.Metadata, groups: parsed.Groups, scalesError: parsed.Asset.Version != "1.0"}
+	doc := ts.newDocument(uri, parsed, 0)
 	ts.root = ts.explicit(parsed.Root, nil, doc, nt3dmath.IdentityD(), nt3dtiles3d.RefineReplace, 0)
-	ts.credits = doc.credits
+	ts.credits = ts.creditsOf(nil)
 	return ts, nil
 }
 
@@ -619,9 +641,14 @@ func (ts *Tileset) Node() nt3d.NodeID { return ts.group }
 // Stats returns what the tileset was doing as of the last Update.
 func (ts *Tileset) Stats() Stats { return ts.stats }
 
-// Credits returns who must be credited for what is on screen: the tileset's
-// own credits and those of every nested tileset with a tile shown, without
-// repeats, as text safe to show.
+// Credits returns who must be credited for what is on screen, as text safe
+// to show, without repeats and at most 256: first the copyrights of the
+// glTF content of the tiles shown, split at semicolons, most tiles first
+// and by text among equals; then, for the tileset and each nested tileset
+// with a tile shown, in the order they were loaded, its asset copyright
+// (only while none of its tiles shown has a content copyright) and its
+// extras.attribution entries. The tileset's own are always included, and its
+// copyright stands for the scene before a tile is shown.
 func (ts *Tileset) Credits() []string { return append([]string(nil), ts.credits...) }
 
 // Bounds returns the root tile's bounds in the tileset's frame (Frame), as an
@@ -797,7 +824,7 @@ func (ts *Tileset) selectTiles(camera nt3d.Camera, width, height int) {
 	for _, t := range ts.draw {
 		t.drawn = ts.frame
 	}
-	credits := append([]string(nil), ts.root.doc.credits...)
+	var drawn []*tile
 	for t := range ts.loaded {
 		show := t.drawn == ts.frame
 		if show != t.visible {
@@ -806,14 +833,10 @@ func (ts *Tileset) selectTiles(camera nt3d.Camera, width, height int) {
 			}
 		}
 		if show {
-			for _, c := range t.doc.credits {
-				if !contains(credits, c) {
-					credits = append(credits, c)
-				}
-			}
+			drawn = append(drawn, t)
 		}
 	}
-	ts.credits = credits
+	ts.credits = ts.creditsOf(drawn)
 	ts.dispatch()
 	ts.evict()
 	ts.stats.Selected = len(ts.draw)
@@ -826,6 +849,70 @@ func (ts *Tileset) selectTiles(camera nt3d.Camera, width, height int) {
 	for t := range ts.loaded {
 		ts.stats.SplatsResident += t.record.Splats
 	}
+}
+
+// maxCredits is how many credits Credits returns at most.
+const maxCredits = 256
+
+// creditsOf is what Credits returns when drawn are the tiles shown.
+func (ts *Tileset) creditsOf(drawn []*tile) []string {
+	// Counting is by tile, so the order the tiles come in does not matter;
+	// documents are put in order of loading below.
+	count := map[string]int{}
+	type seen struct{ drawn, credited bool }
+	docs := map[*document]*seen{ts.root.doc: {}}
+	for _, t := range drawn {
+		d := docs[t.doc]
+		if d == nil {
+			d = &seen{}
+			docs[t.doc] = d
+		}
+		d.drawn = true
+		for _, c := range t.contentCredits {
+			count[c]++
+			d.credited = true
+		}
+	}
+	out := make([]string, 0, len(count))
+	for c := range count {
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if count[out[i]] != count[out[j]] {
+			return count[out[i]] > count[out[j]]
+		}
+		return out[i] < out[j]
+	})
+	ordered := make([]*document, 0, len(docs))
+	for d := range docs {
+		ordered = append(ordered, d)
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].seq < ordered[j].seq })
+	for _, d := range ordered {
+		// The root is credited whether or not a tile of its own is shown:
+		// it stands for the tileset.
+		if d != ts.root.doc && !docs[d].drawn {
+			continue
+		}
+		if !docs[d].credited {
+			out = appendCredits(out, d.copyright)
+		}
+		out = appendCredits(out, d.attribution)
+	}
+	if len(out) > maxCredits {
+		out = out[:maxCredits]
+	}
+	return out
+}
+
+// appendCredits adds each of add to list that it does not have.
+func appendCredits(list, add []string) []string {
+	for _, c := range add {
+		if !contains(list, c) {
+			list = append(list, c)
+		}
+	}
+	return list
 }
 
 func contains(list []string, s string) bool {
@@ -1044,5 +1131,6 @@ func (ts *Tileset) unload(t *tile) {
 	ts.resident -= t.record.Bytes
 	delete(ts.loaded, t)
 	t.state, t.node, t.visible, t.record, t.partial = idle, 0, false, nil, false
+	t.contentCredits = nil
 	t.clearFailures()
 }

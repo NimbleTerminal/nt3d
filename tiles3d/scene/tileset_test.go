@@ -855,3 +855,130 @@ func TestAtCenterDrawsAroundTheTileset(t *testing.T) {
 		t.Fatalf("the frame is at %+v, want %+v", got, want)
 	}
 }
+
+// creditedCity is a tileset of a root that is replaced, up close, by a west
+// and an east tile, with the glTF copyrights given for the three. Its asset
+// copyright is "Doc" and its extras.attribution "Attr".
+func creditedCity(root, west, east string) map[string][]byte {
+	return map[string][]byte{
+		"city/tileset.json": []byte(`{"asset":{"version":"1.1","copyright":"Doc","extras":{"attribution":"Attr"}},"geometricError":100,"root":{
+			"transform":` + matrix(stamford.ToECEF()) + `,
+			"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":10,"refine":"REPLACE",
+			"content":{"uri":"root.glb"},
+			"children":[
+				{"boundingVolume":{"box":[-25,0,5, 25,0,0, 0,50,0, 0,0,5]},"geometricError":0,"content":{"uri":"tiles/west.glb"}},
+				{"boundingVolume":{"box":[25,0,5, 25,0,0, 0,50,0, 0,0,5]},"geometricError":0,"content":{"uri":"tiles/east.glb"}}]}}`),
+		"city/root.glb":       triangleBy(0, 0, 0, root, "", ""),
+		"city/tiles/west.glb": triangleBy(-25, 0, 0, west, "", ""),
+		"city/tiles/east.glb": triangleBy(25, 0, 0, east, "", ""),
+	}
+}
+
+func wantCredits(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if !same(got, want) {
+		t.Fatalf("credits %q, want %q", got, want)
+	}
+}
+
+// What is on screen is credited by the glTF copyrights of its tiles, split
+// at semicolons and ranked by how many drawn tiles carry them, then by
+// text; the tileset's own copyright stands aside.
+func TestCreditsFromContent(t *testing.T) {
+	ts := open(t, nt3d.NewScene(), newFiles(creditedCity("", "A; B", "B; C")), "city/tileset.json", Options{})
+	settle(t, ts, nearBy)
+	wantCredits(t, ts.Credits(), "B", "A", "C", "Attr")
+}
+
+// A tileset's own copyright credits what is on screen when no drawn tile
+// carries a credit of its own, and before any tile is drawn.
+func TestCreditsFallBackToTileset(t *testing.T) {
+	ts := open(t, nt3d.NewScene(), newFiles(creditedCity("", "", "")), "city/tileset.json", Options{})
+	wantCredits(t, ts.Credits(), "Doc", "Attr")
+	settle(t, ts, nearBy)
+	wantCredits(t, ts.Credits(), "Doc", "Attr")
+}
+
+// One credited tile is enough to keep the tileset's copyright from
+// crediting the uncredited ones beside it.
+func TestCreditsMixedDocument(t *testing.T) {
+	ts := open(t, nt3d.NewScene(), newFiles(creditedCity("", "A", "")), "city/tileset.json", Options{})
+	settle(t, ts, nearBy)
+	wantCredits(t, ts.Credits(), "A", "Attr")
+}
+
+// Only the tiles drawn count: a credit of a tile that is loaded but not
+// drawn goes with it, and the fallback returns.
+func TestCreditsFollowWhatIsDrawn(t *testing.T) {
+	ts := open(t, nt3d.NewScene(), newFiles(creditedCity("", "A", "A")), "city/tileset.json", Options{})
+	settle(t, ts, nearBy)
+	wantCredits(t, ts.Credits(), "A", "Attr")
+	settle(t, ts, farAway)
+	wantCredits(t, ts.Credits(), "Doc", "Attr")
+}
+
+// Each tileset is credited on its own: a nested one with tiles drawn and
+// none credited adds its copyright to the credited tiles of the one above.
+func TestCreditsNestedFallback(t *testing.T) {
+	data := map[string][]byte{
+		"city/tileset.json": []byte(`{"asset":{"version":"1.1","copyright":"Doc","extras":{"attribution":"Attr"}},"geometricError":100,"root":{
+			"transform":` + matrix(stamford.ToECEF()) + `,
+			"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":10,"refine":"ADD",
+			"content":{"uri":"root.glb"},
+			"children":[{"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":0,"content":{"uri":"inner/tileset.json"}}]}}`),
+		"city/root.glb": triangleBy(0, 0, 0, "A", "", ""),
+		"city/inner/tileset.json": []byte(`{"asset":{"version":"1.1","copyright":"Inner"},"geometricError":10,"root":{
+			"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":0,"content":{"uri":"inner.glb"}}}`),
+		"city/inner/inner.glb": triangle(10, 0, 0, "", ""),
+	}
+	ts := open(t, nt3d.NewScene(), newFiles(data), "city/tileset.json", Options{})
+	settle(t, ts, nearBy)
+	wantCredits(t, ts.Credits(), "A", "Attr", "Inner")
+}
+
+// A tile's record credits it by its own content, or by its tileset's
+// copyright when it has none, and always by the tileset's attribution.
+func TestTileInfoCredits(t *testing.T) {
+	got := map[string][]string{}
+	ts := open(t, nt3d.NewScene(), newFiles(creditedCity("", "A; B", "")), "city/tileset.json", Options{OnTileLoaded: func(tile *Tile) {
+		got[tile.URIs[0]] = tile.Credits
+	}})
+	settle(t, ts, nearBy)
+	wantCredits(t, got["city/tiles/west.glb"], "A", "B", "Attr")
+	wantCredits(t, got["city/tiles/east.glb"], "Doc", "Attr")
+}
+
+// However many credits the tiles on screen carry, Credits returns at most
+// 256 of them.
+func TestCreditsCap(t *testing.T) {
+	data := map[string][]byte{}
+	var children []string
+	for i := range 20 {
+		var parts []string
+		for j := range 32 {
+			parts = append(parts, fmt.Sprintf("tile %02d part %02d", i, j))
+		}
+		children = append(children, fmt.Sprintf(`{"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":0,"content":{"uri":"t%d.glb"}}`, i))
+		data[fmt.Sprintf("city/t%d.glb", i)] = triangleBy(0, 0, 0, strings.Join(parts, ";"), "", "")
+	}
+	data["city/tileset.json"] = []byte(`{"asset":{"version":"1.1","copyright":"Doc"},"geometricError":100,"root":{
+		"transform":` + matrix(stamford.ToECEF()) + `,
+		"boundingVolume":{"box":[0,0,5, 50,0,0, 0,50,0, 0,0,5]},"geometricError":10,"refine":"REPLACE",
+		"children":[` + strings.Join(children, ",") + `]}}`)
+	ts := open(t, nt3d.NewScene(), newFiles(data), "city/tileset.json", Options{})
+	settle(t, ts, nearBy)
+	if s := ts.Stats(); s.Selected != 20 {
+		t.Fatalf("%d tiles drawn, want 20", s.Selected)
+	}
+	got := ts.Credits()
+	if len(got) != 256 {
+		t.Fatalf("%d credits, want 256", len(got))
+	}
+	seen := map[string]bool{}
+	for _, c := range got {
+		if seen[c] {
+			t.Fatalf("credit %q repeats", c)
+		}
+		seen[c] = true
+	}
+}

@@ -37,6 +37,8 @@ type model struct {
 	asset      *nt3d.SceneAsset
 	structural *nt3dmesh.StructuralMetadata
 	center     nt3dmath.Vec3d
+	// credits are the parts of the glTF's copyright.
+	credits []string
 }
 
 // nested is a content that turned out to be a tileset.
@@ -189,7 +191,7 @@ func (ts *Tileset) decode(ctx context.Context, uri string, data []byte) (m *mode
 	}
 	// The glb's positions are relative to the b3dm's center and to the
 	// model's own origin, both in the tile's Z-up space.
-	return &model{asset: decoded.Asset, structural: decoded.Structural, center: center.Add(decoded.Origin)}, nil, beside, nil
+	return &model{asset: decoded.Asset, structural: decoded.Structural, center: center.Add(decoded.Origin), credits: nt3dtiles3d.SplitCredits(decoded.Copyright)}, nil, beside, nil
 }
 
 // apply brings a finished load into the scene. It runs on the scene's
@@ -274,7 +276,7 @@ func (ts *Tileset) apply(r result) {
 		// The nested tileset's root continues this tile: in its space, and
 		// refining as it does unless it says otherwise.
 		ts.expand(t)
-		doc := &document{uri: n.uri, credits: n.tileset.Asset.Credits(), metadata: n.tileset.Metadata, groups: n.tileset.Groups, depth: t.doc.depth + 1, scalesError: n.tileset.Asset.Version != "1.0"}
+		doc := ts.newDocument(n.uri, n.tileset, t.doc.depth+1)
 		t.children = append(t.children, ts.explicit(n.tileset.Root, t, doc, t.toECEF, t.refine, t.level+1))
 		t.external = true
 	}
@@ -306,6 +308,10 @@ func (ts *Tileset) apply(r result) {
 		t.clearFailures()
 	}
 	t.node, t.visible = node, false
+	t.contentCredits = nil
+	for _, m := range r.models {
+		t.contentCredits = appendCredits(t.contentCredits, m.credits)
+	}
 	t.record = ts.describe(t, r.models, features, r.bytes, splats)
 	// The record rides on the tile's node and on every node under it, so a
 	// draw or a pick of any part of the tile says which tile it is.
@@ -427,7 +433,7 @@ func (ts *Tileset) describe(t *tile, models []model, features *nt3dmesh.Instance
 		Implicit:        t.implicit != nil,
 		Coord:           t.coord,
 		GeometricError:  t.geometricError,
-		Credits:         append([]string(nil), t.doc.credits...),
+		Credits:         tileCredits(t),
 		TilesetMetadata: t.doc.metadata,
 		Structural:      make([]*nt3dmesh.StructuralMetadata, len(t.uris)),
 		features:        features,
@@ -457,4 +463,15 @@ func (ts *Tileset) describe(t *tile, models []model, features *nt3dmesh.Instance
 		record.Subtree = t.subtree.Metadata
 	}
 	return record
+}
+
+// tileCredits is who a loaded tile is credited to: its content's copyright,
+// or its tileset's when the content states none; then the tileset's
+// attribution.
+func tileCredits(t *tile) []string {
+	own := t.contentCredits
+	if len(own) == 0 {
+		own = t.doc.copyright
+	}
+	return appendCredits(appendCredits(nil, own), t.doc.attribution)
 }
