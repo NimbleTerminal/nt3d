@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## v0.16.1 (2026-12-18)
+
+A volume can be lit from within, as a cloud is, and blended toward another,
+so that a field that changes glides from moment to moment; `task sky` shows
+both, a cumulus that churns under the sun of a place and a time. A widget's
+program can limit how far its wheel zooms. Nothing that compiled against
+v0.16.0 stops compiling, and a `GPUSession` no longer panics when a few
+labels change on a volume drawn in bricks.
 
 ### Widget
 

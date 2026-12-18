@@ -168,6 +168,11 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **Volumes that scatter light and change** (v0.16.1), experimental
+  (`VolumeStyle.Scattering`, `Geometry.VolumeNext`, `task sky`): a composited
+  volume lit from within by a sun, the sky and the ground, on a grid of light
+  that also lets rays leap through clear air; and a volume blended toward
+  another, so that a field's moments glide from one to the next.
 - **Volume rendering** (v0.16.0), experimental
   (`Volume`, `VolumeStyle`, `task volume`): dense 3D
   scalar fields of 8-bit, 16-bit and float samples, kept as stored and placed by an
