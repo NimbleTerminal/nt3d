@@ -1082,3 +1082,22 @@ func TestDoubleSidedGLTFWithoutCopyingFaces(t *testing.T) {
 		t.Fatalf("TwoSided variant did not draw back face: %v", got)
 	}
 }
+
+// The glTF asset's copyright reaches the model as written, with no trimming
+// or splitting; a model without one has none.
+func TestDecodeCopyright(t *testing.T) {
+	for _, tc := range []struct{ name, copyright string }{
+		{"written", "A; B"},
+		{"absent", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := gltfDoc(upTriangle)
+			doc.Asset.Copyright = tc.copyright
+			m, err := Decode(glb(t, doc), nil)
+			check(t, err)
+			if m.Copyright != tc.copyright {
+				t.Fatalf("Copyright = %q, want %q", m.Copyright, tc.copyright)
+			}
+		})
+	}
+}

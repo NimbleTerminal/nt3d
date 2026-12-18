@@ -107,6 +107,7 @@ func Decode(data []byte, o *nt3dmesh.Options) (*nt3dmesh.Model, error) {
 	if err := d.decodeContainer(data); err != nil {
 		return nil, err
 	}
+	d.m.Copyright = d.doc.Asset.Copyright
 	if err := d.extensions(); err != nil {
 		return nil, err
 	}

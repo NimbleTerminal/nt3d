@@ -416,6 +416,11 @@ type Model struct {
 	// transform. It is zero for other models. The glTF decoder sets it.
 	Origin   nt3dmath.Vec3d
 	Warnings []string // Problems passed over, such as a missing texture.
+	// Copyright is the glTF asset's copyright, exactly as written (not
+	// trimmed or split, so a file that credits several parties on one line
+	// keeps them so). It is empty when the file states none and for formats
+	// other than glTF.
+	Copyright string
 	// Structural carries per-feature IDs and property tables/textures/attributes
 	// decoded from glTF EXT_mesh_features and EXT_structural_metadata; nil when
 	// the model declares neither extension.
