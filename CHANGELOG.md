@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## v0.16.2 (2026-12-20)
+
+A streamed 3D Tiles tileset now takes its credits from the tiles on screen,
+splitting `asset.copyright` on semicolons and ranking each glTF's credits by
+how many shown tiles carry them, as CesiumJS does, before falling back to a
+tileset's own copyright. Nothing that compiled against v0.16.1 stops
+compiling; `Asset.Credits()`, `Tile.Credits`, and `Tileset.Credits()` now
+return semicolon-separated copyrights split into parts rather than as one
+line.
 
 ### 3D Tiles
 
