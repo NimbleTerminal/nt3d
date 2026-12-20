@@ -18,6 +18,7 @@ func FuzzParseTileset(f *testing.F) {
 	f.Add([]byte(explicitTileset))
 	f.Add([]byte(`{"asset": {"version": "1.1"}, "geometricError": 64, "root": {"boundingVolume": {"region": [-1.3,0.7,-1.2,0.8,0,400]}, "geometricError": 32, "content": {"uri": "{level}/{x}/{y}.glb"}, "implicitTiling": {"subdivisionScheme": "QUADTREE", "subtreeLevels": 2, "availableLevels": 5, "subtrees": {"uri": "{level}.subtree"}}}}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
+		_ = SplitCredits(string(data))
 		ts, err := ParseTileset(data, &Options{MaxBytes: 1 << 16, MaxTiles: 256, MaxDepth: 32})
 		if err != nil {
 			return

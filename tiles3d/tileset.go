@@ -460,10 +460,10 @@ func SplitCredits(s string) []string {
 		if part == "" || slices.Contains(out, part) {
 			continue
 		}
+		out = append(out, part)
 		if len(out) == maxCredits {
 			break
 		}
-		out = append(out, part)
 	}
 	return out
 }

@@ -55,6 +55,18 @@ func ExampleParseTileset() {
 	// city/tiles/east.glb: error 0 m, REPLACE, centered at 1364839 -4619825 4166319
 }
 
+// A copyright line from a tileset or a glTF often names several sources
+// joined by semicolons; SplitCredits cleans and separates them without
+// repeats.
+func ExampleSplitCredits() {
+	for _, credit := range nt3dtiles3d.SplitCredits(" © City Survey ; © OpenStreetMap contributors ; © City Survey ") {
+		fmt.Println(credit)
+	}
+	// Output:
+	// © City Survey
+	// © OpenStreetMap contributors
+}
+
 // An implicit tree writes no tiles out. A subtree file says which exist, and
 // each tile's bounds, error, and content URI follow from its coordinates.
 func ExampleParseSubtree() {

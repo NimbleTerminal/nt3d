@@ -235,19 +235,25 @@ func TestSplitCredits(t *testing.T) {
 	}
 }
 
-// A megabyte of separators is not split into every part before 32 are kept.
+// A megabyte of separators is not split into every part before 32 are kept,
+// even when the rest repeats credits already kept.
 func TestSplitCreditsDoesNotSplitEverything(t *testing.T) {
 	var head strings.Builder
-	for i := range 40 {
+	for i := range 32 {
 		fmt.Fprintf(&head, "part %d;", i)
 	}
-	huge := head.String() + strings.Repeat("ab;", 1<<20/3)
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	SplitCredits(huge)
-	runtime.ReadMemStats(&after)
-	if got := after.TotalAlloc - before.TotalAlloc; got > 64<<10 {
-		t.Fatalf("splitting a megabyte allocated %d bytes, want few: the first 32 credits are all that is kept", got)
+	for _, tail := range []string{
+		strings.Repeat("ab;", 1<<20/3),
+		strings.Repeat("part 0;", 1<<20/7),
+	} {
+		huge := head.String() + tail
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		SplitCredits(huge)
+		runtime.ReadMemStats(&after)
+		if got := after.TotalAlloc - before.TotalAlloc; got > 64<<10 {
+			t.Fatalf("splitting a megabyte allocated %d bytes, want few: the first 32 credits are all that is kept", got)
+		}
 	}
 }
 
