@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## v0.16.2 (2026-12-20)
+
+A merged mesh can now draw several repeating surfaces in one batch through
+layered 2D array textures (`NewTextureArray`, `NewNormalMapArray`,
+`NewORMMapArray`), with each vertex naming its layer in `Geometry.Layer` and
+`Material.Layers` scaling surface multipliers per layer without atlas mipmap
+bleed or UV-wrap seams. A streamed 3D Tiles tileset now takes its credits
+from the tiles on screen, splitting `asset.copyright` on semicolons and
+ranking each glTF's credits by how many shown tiles carry them, as CesiumJS
+does, before falling back to a tileset's own copyright. Nothing that
+compiled against v0.16.1 stops compiling; `Asset.Credits()`, `Tile.Credits`,
+and `Tileset.Credits()` now return semicolon-separated copyrights split into
+parts rather than as one line.
 
 ### Materials and textures
 
@@ -9,16 +21,6 @@
 - `Geometry.Layer` (`[]uint16`, or `nil` for layer `0`) selects a 0-based texture layer per vertex across `Material.Texture`, `Material.Normal.Map`, `Material.PBR.ORMMap`, and `Material.Emission.Map` on WebGPU (native, browser, TinyGo, and iOS) and software alike. Single-layer maps mixed onto a layered material sample layer `0`; all multi-layer maps (and any `Material.Layers` table) must agree on the layer count, and out-of-range vertex layers are rejected by validation. `Repeat`, `UV`, `NormalUV`, `Tint`, cutouts, shadows, outlines, crease lines, `MergeGeometry`, `SharedGeometry`, LOD tiers, `SetReleaseCPU`, `Frame.Stats`, and CPU/GPU picking all preserve per-vertex layers.
 
 - `Material.Layers` (`*LayerTable`, constructed via `NewLayerTable([]LayerStyle)`) optionally scales surface multipliers per layer in both WGSL and software (`nil` applies `Material`'s own scalars unchanged). `LayerStyle` carries the five dimensionless per-surface multipliers paired with the four layerable maps — `NormalStrength` / `NoNormal` (for `Normal.Map`), `OcclusionStrength` / `NoOcclusion`, `Roughness` / `NoRoughness`, and `Metallic` / `NoMetallic` (for `PBR.ORMMap`), and `EmissionIntensity` / `NoEmission` (for `Emission.Map`), where zero means `1` and `No*` sets `0` — because albedo and emissive color tints already vary per layer in the sRGB map layers (or per vertex via `Tint`), while shading model, alpha mode, cutout threshold, double-sidedness, transmission, clearcoat, sheen, and toon bands select pipeline/pass state or whole-material appearance rather than per-layer map scales.
-
-## v0.16.2 (2026-12-20)
-
-A streamed 3D Tiles tileset now takes its credits from the tiles on screen,
-splitting `asset.copyright` on semicolons and ranking each glTF's credits by
-how many shown tiles carry them, as CesiumJS does, before falling back to a
-tileset's own copyright. Nothing that compiled against v0.16.1 stops
-compiling; `Asset.Credits()`, `Tile.Credits`, and `Tileset.Credits()` now
-return semicolon-separated copyrights split into parts rather than as one
-line.
 
 ### 3D Tiles
 
