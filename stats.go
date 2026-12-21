@@ -55,6 +55,19 @@ type FrameStats struct {
 	// 0-based tier index; tiers 7 and coarser are folded into index 7. Non-LOD
 	// instances do not contribute to these counts.
 	LODTierInstances [8]int
+	// OcclusionTested is the number of draw bounds and sub-mesh cluster bounds
+	// tested against the hierarchical depth pyramid when FrameOptions.Occlude is
+	// enabled (0 otherwise).
+	OcclusionTested int
+	// OccludedDraws is the number of whole in-frustum draws hidden from the
+	// camera by FrameOptions.Occlude (0 otherwise).
+	OccludedDraws int
+	// OccludedClusters is the number of sub-mesh triangle clusters (and
+	// unclustered draws) hidden from the camera by FrameOptions.Occlude.
+	OccludedClusters int
+	// OccludedTriangles is the number of in-frustum triangles skipped in the
+	// camera pass by FrameOptions.Occlude (Triangles reports those still drawn).
+	OccludedTriangles int
 }
 
 // hasPrimitives reports whether g holds something to draw. GPU boxes count:
@@ -107,8 +120,12 @@ func (f Frame) statsWithDrawn(drawn []bool, scratch *StatsScratch, precomputedSp
 		return FrameStats{}
 	}
 	stats := FrameStats{
-		Instances: len(f.Draws),
-		Lines:     len(f.DynamicLines) / 2,
+		Instances:         len(f.Draws),
+		Lines:             len(f.DynamicLines) / 2,
+		OcclusionTested:   f.occludedStats.occlusionTested,
+		OccludedDraws:     f.occludedStats.occludedDraws,
+		OccludedClusters:  f.occludedStats.occludedClusters,
+		OccludedTriangles: f.occludedStats.occludedTriangles,
 	}
 	if scratch.batches != nil {
 		clear(scratch.batches)
@@ -117,6 +134,9 @@ func (f Frame) statsWithDrawn(drawn []bool, scratch *StatsScratch, precomputedSp
 	hasAlphaPoints := false
 	for i := range f.Draws {
 		d := &f.Draws[i]
+		if d.state.cameraOccluded {
+			continue
+		}
 		if !d.Hidden {
 			stats.VisibleInstances++
 		}

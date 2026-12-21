@@ -46,6 +46,22 @@ func (pass *softwareMeshPass) drawMesh(m, world, normals *nt3dmath.Mat4, g *Geom
 	}
 }
 
+func (pass *softwareMeshPass) drawMeshSpans(m, world, normals *nt3dmath.Mat4, d *Draw, g *Geometry, vertices []Vertex, material *Material, side int) {
+	if d == nil || !d.state.hasVisSpans {
+		pass.drawMesh(m, world, normals, g, vertices, material, side)
+		return
+	}
+	isMapped := mapped(*g)
+	for _, sp := range d.state.visSpans {
+		start := int(sp.firstTri) * 3
+		end := min(len(g.Indices), int(sp.firstTri+sp.triCount)*3)
+		for i := start; i+2 < end; i += 3 {
+			index := [3]uint32(g.Indices[i : i+3])
+			pass.drawTriangle(m, world, normals, vertices, index, g.UV, g.NormalUV, g.LightMapUV, g.Tangents, g.Layer, material, side, g.Outline, isMapped)
+		}
+	}
+}
+
 // drawTriangle draws a local-space triangle: m takes it to clip space, and normals
 // takes its normals to world space, where the light is. A triangle that
 // crosses the near plane is cut there, as the GPU does, not discarded.

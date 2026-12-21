@@ -78,6 +78,7 @@ func TransformGeometry(g Geometry, m nt3dmath.Mat4) (Geometry, error) {
 		bounds.Include(m.Point(b.Min.Add(b.Size)))
 		g.Boxes[i].Min, g.Boxes[i].Size = bounds.Min, bounds.Max.Sub(bounds.Min)
 	}
+	g.Occluders = transformOccluders(g.Occluders, m)
 	g.Bounds = GeometryBounds(g)
 	return g, g.Validate()
 }
@@ -246,6 +247,7 @@ func MergeGeometry(gs ...Geometry) (Geometry, error) {
 		out.Boxes = append(out.Boxes, g.Boxes...)
 		out.Lines = append(out.Lines, g.Lines...)
 		out.Arrows = append(out.Arrows, g.Arrows...)
+		out.Occluders = append(out.Occluders, cloneOccluders(g.Occluders)...)
 	}
 	out.Bounds = GeometryBounds(out)
 	return out, out.Validate()

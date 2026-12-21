@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Conservative sub-node occlusion culling (`FrameOptions.Occlude`, `FrameOptions.OcclusionScratch`, `Occluder`, `Geometry.Occluders`, `Frame.Occluded()`, and `FrameStats.{OcclusionTested, OccludedDraws, OccludedClusters, OccludedTriangles}`): when `FrameOptions.Occlude` is enabled on `Scene.FrameInto` or `Scene.StillFrameInto`, `nt3d` rasterizes near opaque occluders into a reusable `128×72` hierarchical depth pyramid on the current frame's view-projection matrix (zero latency across fast camera motion, sharp turns, camera cuts, and stateless `StillFrameInto`, with zero steady-state allocations when `OcclusionScratch` is supplied) and skips both whole occluded draws and hidden sub-mesh triangle clusters across WebGPU (native, browser, TinyGo, and iOS), software, wireframe, and picking alike. Indexed meshes are partitioned in place into contiguous ~128-triangle clusters (retaining original `Indices` order and `Hit` primitive indices, and surviving `GPUSession.SetReleaseCPU`), with adjacent visible clusters coalesced into merged `FirstVertex` spans so merged multi-building tiles shed hidden geometry without multiplying draw batches. Opaque geometries may optionally supply coarse solid convex `Geometry.Occluders` (`Occluder.Box` or an extruded convex XY `Occluder.Footprint` prism `[MinZ, MaxZ]`, preserved across `Clone`, `TransformGeometry` yaw/scale/translation, and `MergeGeometry`, and rejected by `Validate` and `Scene.ApplyMaterial` on cutout, edge-on, transparent, transmissive, and holdout materials); when `Occluders` is empty, `nt3d` falls back automatically to opaque `Boxes` and silhouette-free opaque mesh clusters, and exits immediately at high wide views where no occluder spans a few grid cells. Camera-occluded shadow casters whose bounds can shadow visible receivers remain in the shadow map pass while skipping camera, SSAO, outline, crease, blend, and pick passes, and omitted camera-occluded draws preserve their light-space `fitShadow` bounds so directional, spot, and point shadow maps never shift or swim.
+
 ## v0.16.2 (2026-12-20)
 
 A merged mesh can now draw several repeating surfaces in one batch through

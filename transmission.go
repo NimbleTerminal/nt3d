@@ -26,7 +26,7 @@ func opticalParams(m *Material, p PointStyle) (o [8]float32) {
 func needsSceneSnapshot(f Frame, drawn []bool) bool {
 	for i := range f.Draws {
 		d := &f.Draws[i]
-		if !drawn[i] {
+		if !drawn[i] || d.state.cameraOccluded {
 			continue
 		}
 		if d.transmitting() || d.blendedPoints() && d.Geometry.PointStyle.SoftDistance > 0 || d.volume() {

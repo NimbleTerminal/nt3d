@@ -537,6 +537,9 @@ func validateMaterialForStoredMesh(sg *sceneGeometry, m *Material) error {
 	if m == nil {
 		return nil
 	}
+	if err := validateOccludersMaterial(len(sg.Occluders) > 0 || len(sg.occluders) > 0, m); err != nil {
+		return err
+	}
 	if !sg.cpuReleased() || len(sg.Indices) > 0 {
 		return validateMaterialForMesh(sg.Geometry, m)
 	}
@@ -629,6 +632,9 @@ func validateMaterialForMesh(g Geometry, m *Material) error {
 		return fmt.Errorf("nt3d: emissive map requires a color texture and vertex UVs")
 	}
 	if err := validateLayerOutline(g.Outline, m); err != nil {
+		return err
+	}
+	if err := validateOccludersMaterial(len(g.Occluders) > 0, m); err != nil {
 		return err
 	}
 	g.Material = m

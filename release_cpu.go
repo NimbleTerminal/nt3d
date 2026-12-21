@@ -172,7 +172,11 @@ func initCPUGeometryStore(sg *sceneGeometry, shared bool) *cpuGeometryStore {
 		int64(len(g.GaussianSHLabels))*int64(unsafe.Sizeof(uint16(0))) +
 		int64(len(g.Boxes))*int64(unsafe.Sizeof(Box{})) +
 		int64(len(g.Lines))*int64(unsafe.Sizeof(Vertex{})) +
-		int64(len(g.Arrows))*int64(unsafe.Sizeof(Arrow{}))
+		int64(len(g.Arrows))*int64(unsafe.Sizeof(Arrow{})) +
+		int64(len(g.Occluders))*int64(unsafe.Sizeof(Occluder{}))
+	for _, occ := range g.Occluders {
+		bytes += int64(len(occ.Footprint)) * int64(unsafe.Sizeof([2]float32{}))
+	}
 	maxLayer := sg.meshCert.maxLayer
 	if len(g.Layer) > 0 && !sg.meshCert.certifies(g) {
 		maxLayer = maxVertexLayer(g.Layer)
@@ -286,6 +290,7 @@ func zeroGeometrySlices(sg *sceneGeometry) int64 {
 	sg.Boxes = nil
 	sg.Lines = nil
 	sg.Arrows = nil
+	sg.Occluders = nil
 	sg.meshCert = meshCertificate{
 		certifiedSplit: sg.meshCert.certifiedSplit,
 		splitOutlines:  sg.meshCert.splitOutlines,
@@ -424,6 +429,9 @@ func (d *Draw) hasPrimitives() bool {
 func (d *Draw) volume() bool { return d.Geometry.Volume != nil }
 func (d *Draw) triangles() int {
 	tris := d.boxCount() * 12
+	if d.state.hasVisSpans {
+		return tris + d.state.visTriangles
+	}
 	if idx := d.indexCount(); idx > 0 {
 		tris += idx / 3
 	} else {

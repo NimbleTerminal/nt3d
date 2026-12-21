@@ -75,6 +75,9 @@ func creaseNeedsMaterialBindDraw(d *Draw) bool {
 func (g *gpuRenderer) prepareOutlines(dev *wgpu.Device, f Frame, activeDraws []int) error {
 	for _, i := range activeDraws {
 		d := &f.Draws[i]
+		if !g.warming && d.state.cameraOccluded {
+			continue
+		}
 		geom := &d.Geometry
 		if d.capped() {
 			kind := capPipeline
@@ -316,6 +319,9 @@ func (g *gpuRenderer) prepareCreases(dev *wgpu.Device, f Frame) error {
 	skipReleased := g.shared != nil && g.shared.skipReleasedCPU.Load()
 	for _, d := range g.draws {
 		fd := &f.Draws[d.index]
+		if !g.warming && fd.state.cameraOccluded {
+			continue
+		}
 		geom := &fd.Geometry
 		if !fd.creased() {
 			continue
@@ -511,7 +517,7 @@ func (g *gpuRenderer) drawCap(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) 
 	}
 	g.setScenePipeline(pass, g.outlinePipelines[capPipeline])
 	pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
-	pass.Draw(gputypes.DrawArgs{VertexCount: d.geom.batches[slotMesh].count, InstanceCount: d.count})
+	g.drawMeshSpansGPU(pass, fd, d, d.geom.batches[slotMesh].count, 0)
 }
 
 func (g *gpuRenderer) drawOutline(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) {
@@ -535,5 +541,5 @@ func (g *gpuRenderer) drawOutline(pass *wgpu.RenderPassEncoder, f Frame, d gpuDr
 	}
 	g.setScenePipeline(pass, g.outlinePipelines[kind])
 	pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
-	pass.Draw(gputypes.DrawArgs{VertexCount: d.geom.batches[slotMesh].count, InstanceCount: d.count})
+	g.drawMeshSpansGPU(pass, fd, d, d.geom.batches[slotMesh].count, 0)
 }

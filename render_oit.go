@@ -148,7 +148,7 @@ func (g *gpuRenderer) prepareOIT(dev *wgpu.Device, f Frame, drawn []bool) error 
 	for i := range f.Draws {
 		fd := &f.Draws[i]
 		geom := &fd.Geometry
-		if !drawn[i] || !fd.transparent() {
+		if !drawn[i] || (!g.warming && fd.state.cameraOccluded) || !fd.transparent() {
 			continue
 		}
 		if mapped(*geom) {
@@ -400,7 +400,7 @@ func (g *gpuRenderer) encodeOITPass(f Frame, encoder *wgpu.CommandEncoder, depth
 	for _, d := range g.draws {
 		fd := &f.Draws[d.index]
 		geom := &fd.Geometry
-		if !fd.transparent() {
+		if fd.state.cameraOccluded || !fd.transparent() {
 			continue
 		}
 		if geom.hasOutline() && fd.indexCount() > 0 {
@@ -416,7 +416,7 @@ func (g *gpuRenderer) encodeOITPass(f Frame, encoder *wgpu.CommandEncoder, depth
 			} else if d.geom.batches[slotMesh].count > 0 {
 				g.setScenePipeline(pass, outlinePipes[0])
 				pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
-				pass.Draw(gputypes.DrawArgs{VertexCount: d.geom.batches[slotMesh].count, InstanceCount: d.count})
+				g.drawMeshSpansGPU(pass, fd, d, d.geom.batches[slotMesh].count, 0)
 			}
 		}
 		if mapped(*geom) {
@@ -431,7 +431,7 @@ func (g *gpuRenderer) encodeOITPass(f Frame, encoder *wgpu.CommandEncoder, depth
 		} else if b := d.geom.batches[slotMesh]; b.count > 0 {
 			g.setScenePipeline(pass, meshPipe)
 			pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
-			pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count})
+			g.drawMeshSpansGPU(pass, fd, d, b.count, 0)
 		}
 		g.drawCreaseOIT(pass, f, d, creasePipes)
 	}

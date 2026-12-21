@@ -62,6 +62,10 @@ func fitShadow(f *Frame, drawn []bool, size int) (v shadowView, ok bool) {
 			}
 		}
 	}
+	if f.shadowFit.matches(f.Lighting.Lights[light]) && f.shadowFit.dirBounds.IsValid() {
+		bounds.Include(f.shadowFit.dirBounds.Min)
+		bounds.Include(f.shadowFit.dirBounds.Max)
+	}
 	if !bounds.IsValid() {
 		return v, false
 	}
@@ -395,6 +399,10 @@ func fitSpotShadow(f *Frame, drawn []bool, index, size int) (v shadowView, ok bo
 			}
 		}
 	}
+	if f.shadowFit.matches(light) && f.shadowFit.spotFound && f.shadowFit.spotMaxZ > maxZ {
+		maxZ = f.shadowFit.spotMaxZ
+		found = true
+	}
 	if !found || maxZ <= 1e-4 {
 		return v, false
 	}
@@ -469,6 +477,10 @@ func fitShadows(f *Frame, drawn []bool, size int) []shadowView {
 				}
 			}
 		}
+	}
+	if f.shadowFit.matches(light) && f.shadowFit.pointFound {
+		found = true
+		far = max(far, f.shadowFit.pointFar)
 	}
 	if !found {
 		return nil

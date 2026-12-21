@@ -66,6 +66,7 @@ func (g Geometry) Clone() Geometry {
 	g.LightMapUV = slices.Clone(g.LightMapUV)
 	g.Tangents = slices.Clone(g.Tangents)
 	g.Layer = slices.Clone(g.Layer)
+	g.Occluders = cloneOccluders(g.Occluders)
 	g.Material = cloneMaterial(g.Material)
 	g.VolumeStyle.Transfer = slices.Clone(g.VolumeStyle.Transfer)
 	g.VolumeStyle.Clip = slices.Clone(g.VolumeStyle.Clip)

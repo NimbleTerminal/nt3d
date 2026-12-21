@@ -179,6 +179,8 @@ type Frame struct {
 	extraUploads  []lodUploadItem
 	omittedHidden int
 	omittedCulled int
+	occludedStats occlusionStats
+	shadowFit     omittedShadowFit
 }
 
 // Omitted returns the counts of geometry draws omitted from f.Draws by
@@ -187,6 +189,14 @@ type Frame struct {
 // frames report (0, 0).
 func (f Frame) Omitted() (hidden, culled int) {
 	return f.omittedHidden, f.omittedCulled
+}
+
+// Occluded returns the count of whole in-frustum visible draws hidden from the
+// camera by conservative occlusion culling when Scene.FrameInto or
+// Scene.StillFrameInto is called with FrameOptions.Occlude enabled. Frames
+// built without Occlude report 0.
+func (f Frame) Occluded() int {
+	return f.occludedStats.occludedDraws
 }
 
 // DefaultSplatBudget is the splat budget a frame gets when it names none.
@@ -228,6 +238,15 @@ type FrameOptions struct {
 	// Draw in Frame.Draws; leave SkipCulled false when counting off-screen draws
 	// or encoding a second view with a different frustum from the same Frame.
 	SkipCulled bool
+	// Occlude conservatively skips geometry and sub-mesh triangle clusters hidden
+	// behind nearer opaque occluders (Geometry.Occluders, opaque boxes, and near
+	// opaque mesh clusters) from camera's viewpoint, while preserving off-camera
+	// shadow casters that can shadow visible receivers. Off by default.
+	Occlude bool
+	// OcclusionScratch optionally supplies reusable CPU hierarchical depth
+	// buffers and scratch slices for Occlude so steady-state frame construction
+	// allocates zero heap memory.
+	OcclusionScratch *OcclusionScratch
 }
 
 // drawIndex returns the index into f.Draws at draw-order position pos.
@@ -340,10 +359,13 @@ func (s *Scene) frameInto(dst []Draw, camera Camera, width, height int, opts Fra
 		for _, n := range nodes {
 			out = s.appendNodeDraw(out, &f, &relCam, frameOrigin, opts, lodBias, lodBand, lodEpoch, invW, invH, n, true, still)
 		}
-		if reuseDst && len(out) < len(dst) && len(out) <= cap(dst) && (len(out) == 0 || &out[:1][0] == &dst[:1][0]) {
-			clear(dst[len(out):len(dst)])
-		}
 		f.Draws = out
+		if opts.Occlude {
+			applyFrameOcclusion(&f, opts)
+		}
+		if reuseDst && len(f.Draws) < len(dst) && len(f.Draws) <= cap(dst) && (len(f.Draws) == 0 || &f.Draws[:1][0] == &dst[:1][0]) {
+			clear(dst[len(f.Draws):len(dst)])
+		}
 		return f, nil
 	}
 
@@ -364,10 +386,13 @@ func (s *Scene) frameInto(dst []Draw, camera Camera, width, height int, opts Fra
 		}
 		out = s.appendNodeDraw(out, &f, &relCam, frameOrigin, opts, lodBias, lodBand, lodEpoch, invW, invH, n, s.visible(id), still)
 	}
-	if reusedSame && len(out) < len(dst) {
-		clear(dst[len(out):len(dst)])
-	}
 	f.Draws = out
+	if opts.Occlude {
+		applyFrameOcclusion(&f, opts)
+	}
+	if reusedSame && len(f.Draws) < len(dst) {
+		clear(dst[len(f.Draws):len(dst)])
+	}
 	return f, nil
 }
 

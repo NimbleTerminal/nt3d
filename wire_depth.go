@@ -47,6 +47,11 @@ func newWireDepth(f Frame, cols, rows int) *wireDepth {
 	d := &wireDepth{cols: cols, rows: rows, w: w, h: h, projective: f.Matrix[3] != 0 || f.Matrix[7] != 0 || f.Matrix[11] != 0,
 		depth: make([]float32, w*h), normal: make([]nt3dmath.Vec3, w*h), owner: make([]int32, w*h), far: make([]float32, cols*rows),
 		area: make([]float32, len(f.Draws)), faces: make([]int, len(f.Draws)), drawn: f.drawn(1)}
+	for i := range f.Draws {
+		if f.Draws[i].state.cameraOccluded {
+			d.drawn[i] = false
+		}
+	}
 	inf := float32(math.Inf(1))
 	for i := range d.depth {
 		d.depth[i], d.owner[i] = inf, -1

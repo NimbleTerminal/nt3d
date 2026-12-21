@@ -481,6 +481,9 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 	var needMeshDouble, needTexDouble, needCutDouble, needArrayTexDouble, needArrayCutDouble, needPointIndexed bool
 	for _, d := range g.draws {
 		fd := &f.Draws[d.index]
+		if fd.state.cameraOccluded {
+			continue
+		}
 		geom := &fd.Geometry
 		if d.set.gpuPoints != nil && d.set.gpuPoints.indexed && !fd.blendedPoints() {
 			needPointIndexed = true
@@ -539,7 +542,7 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 			// mesh is drawn by a hook shader of its own, which the pick
 			// pass does not have: it is neither reported nor occludes.
 			fd := &f.Draws[d.index]
-			if geom.Billboard != nil || fd.transparent() || geom.Displacement != nil || pickCulled(f, d, pixels[k]) {
+			if fd.state.cameraOccluded || geom.Billboard != nil || fd.transparent() || geom.Displacement != nil || pickCulled(f, d, pixels[k]) {
 				continue
 			}
 			if d.set.gpuBoxes != nil {
@@ -568,7 +571,7 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 					setPipeline(p.mesh)
 				}
 				pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
-				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: first})
+				g.drawMeshSpansGPU(pass, fd, d, b.count, first)
 			}
 			if b := d.geom.batches[slotTextured]; b.count > 0 && mapped(*geom) {
 				isLayered := geom.Material.layered()
@@ -605,7 +608,7 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 					}
 					pass.SetBindGroup(0, d.set.binds[slotTextured], nil)
 					pass.SetBindGroup(2, matBind, nil)
-					pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: first})
+					g.drawMeshSpansGPU(pass, fd, d, b.count, first)
 				}
 			}
 			if b := d.geom.batches[slotBox]; b.count > 0 {

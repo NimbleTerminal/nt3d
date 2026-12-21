@@ -135,6 +135,7 @@ func clipGeometry(g Geometry, b nt3dmath.AABB) Geometry {
 	out.LightMapUV = nil
 	out.Tangents = nil
 	out.Layer = nil
+	out.Occluders = nil
 	out.Arrows = nil
 	out.Points, out.Vertices, out.Indices, out.Boxes, out.Lines = nil, nil, nil, nil, nil
 	out.GaussianSH, out.GaussianSHLabels = nil, nil

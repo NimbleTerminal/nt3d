@@ -884,6 +884,13 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []i
 			g.groupsScratch = append(g.groupsScratch, grp)
 			continue
 		}
+		if st.hasVisSpans {
+			grp := allocGroup(key, i, slot, false)
+			grp.closed = true
+			g.groupOfScratch[slot] = grp
+			g.groupsScratch = append(g.groupsScratch, grp)
+			continue
+		}
 		var matShader *MaterialShader
 		var cutoff float32
 		if geom.Material != nil {
@@ -904,6 +911,9 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []i
 		}
 		if d.capped() {
 			flags |= 1 << 9 // drawCap draws a group's caps, or none of them.
+		}
+		if st.cameraOccluded {
+			flags |= 1 << 10 // Shadow-only draws never batch with camera-drawn instances.
 		}
 		k := geomGroupKey{
 			geometry:     key,

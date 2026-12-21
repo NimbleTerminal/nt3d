@@ -1499,3 +1499,63 @@ func ExampleNewLayerTable() {
 	fmt.Println("batches:", frame.Stats().Batches, "seam pixel:", rgba(img, 32, 32) == highInk, "upper face:", rgba(img, 32, 16) == stone)
 	// Output: batches: 1 seam pixel: true upper face: true
 }
+
+// FrameOptions.Occlude conservatively skips geometry and sub-mesh triangle
+// clusters hidden behind nearer opaque occluders from the camera's viewpoint,
+// reusing OcclusionScratch across frames and reporting savings in Frame.Stats.
+func ExampleFrameOptions_occlude() {
+	mat := &nt3d.Material{Shading: nt3d.ShadePBR, PBR: nt3d.PBRStyle{Roughness: 0.75}}
+	frontWall, err := nt3d.BuildCuboid(nt3d.Cuboid{
+		Size:     nt3dmath.Vec3{X: 16, Y: 4, Z: 20},
+		Color:    color.RGBA{R: 185, G: 175, B: 165, A: 255},
+		Material: mat,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	frontWall.Occluders = []nt3d.Occluder{{
+		Footprint: [][2]float32{{-8, -2}, {8, -2}, {8, 2}, {-8, 2}},
+		MinZ:      -10,
+		MaxZ:      10,
+	}}
+
+	rearBlock, err := nt3d.BuildCuboid(nt3d.Cuboid{
+		Size:     nt3dmath.Vec3{X: 4, Y: 4, Z: 8},
+		Color:    color.RGBA{R: 130, G: 150, B: 175, A: 255},
+		Material: mat,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	scene := nt3d.NewScene()
+	frontID, _ := scene.SetGeometry("front-tower", frontWall)
+	_ = scene.SetTransform(frontID, nt3dmath.Translation(nt3dmath.Vec3{Z: 10}))
+	for i, pos := range []nt3dmath.Vec3{{X: -3, Y: 12, Z: 4}, {X: 3, Y: 14, Z: 4}} {
+		id, _ := scene.SetGeometry(fmt.Sprintf("rear-%d", i), rearBlock)
+		_ = scene.SetTransform(id, nt3dmath.Translation(pos))
+	}
+
+	cam := nt3d.Camera{
+		Projection: nt3d.Perspective,
+		Target:     nt3dmath.Vec3{Z: 8},
+		Distance:   14,
+		Azimuth:    -90,
+		Elevation:  -12,
+		FOV:        55,
+	}
+	var draws []nt3d.Draw
+	var scratch nt3d.OcclusionScratch
+	frame, err := scene.StillFrameInto(draws, cam, 128, 72, nt3d.FrameOptions{
+		SkipHidden:       true,
+		SkipCulled:       true,
+		Occlude:          true,
+		OcclusionScratch: &scratch,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	stats := frame.Stats()
+	fmt.Println("drawn:", stats.DrawnInstances, "occluded draws:", frame.Occluded(), "saved tris:", stats.OccludedTriangles)
+	// Output: drawn: 1 occluded draws: 2 saved tris: 24
+}

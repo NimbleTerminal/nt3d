@@ -1627,6 +1627,9 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 			if i == slotUI {
 				for _, d := range g.draws {
 					fd := &f.Draws[d.index]
+					if fd.state.cameraOccluded {
+						continue
+					}
 					if !fd.transparent() && !fd.holdout() {
 						g.drawOutline(pass, f, d)
 					}
@@ -1634,11 +1637,17 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 				}
 				for _, d := range g.draws {
 					fd := &f.Draws[d.index]
+					if fd.state.cameraOccluded {
+						continue
+					}
 					if !fd.transparent() && !fd.transmitting() && !fd.holdout() {
 						g.drawCrease(pass, f, d)
 					}
 				}
 				for _, d := range g.draws {
+					if f.Draws[d.index].state.cameraOccluded {
+						continue
+					}
 					if d.geom.batches[slotDrop].count > 0 {
 						g.setScenePipeline(pass, g.dropScenePipeline())
 						pass.SetBindGroup(0, d.set.binds[slotDrop], nil)
@@ -1661,7 +1670,7 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 					for _, d := range g.draws {
 						fd := &f.Draws[d.index]
 						geom := &fd.Geometry
-						if !fd.transmitting() {
+						if fd.state.cameraOccluded || !fd.transmitting() {
 							continue
 						}
 						transmitted = true
@@ -1678,12 +1687,13 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 						} else if b := d.geom.batches[slotMesh]; b.count > 0 {
 							g.setScenePipeline(pass, g.meshScenePipeline(double))
 							pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
-							pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count})
+							g.drawMeshSpansGPU(pass, fd, d, b.count, 0)
 						}
 					}
 					if transmitted {
 						for _, d := range g.draws {
-							if f.Draws[d.index].transmitting() {
+							fd := &f.Draws[d.index]
+							if !fd.state.cameraOccluded && fd.transmitting() {
 								g.drawCrease(pass, f, d)
 							}
 						}
@@ -1741,12 +1751,14 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 					}
 				}
 				for _, d := range g.draws {
-					if f.Draws[d.index].holdout() {
+					fd := &f.Draws[d.index]
+					if !fd.state.cameraOccluded && fd.holdout() {
 						g.drawOutline(pass, f, d)
 					}
 				}
 				for _, d := range g.draws {
-					if f.Draws[d.index].holdout() {
+					fd := &f.Draws[d.index]
+					if !fd.state.cameraOccluded && fd.holdout() {
 						g.drawCrease(pass, f, d)
 					}
 				}
@@ -1769,6 +1781,9 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 			}
 			for _, d := range g.draws {
 				fd := &f.Draws[d.index]
+				if fd.state.cameraOccluded {
+					continue
+				}
 				geom := &fd.Geometry
 				for _, i := range geometrySlots {
 					if i == slotPoint && d.set.gpuPoints != nil && !fd.blendedPoints() {
@@ -1828,7 +1843,7 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 						}
 						setPipe(pipe)
 						pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
-						pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count})
+						g.drawMeshSpansGPU(pass, fd, d, b.count, 0)
 					default:
 						g.drawBatch(pass, i, b, d.set.binds[i])
 						curPipe = nil
@@ -1860,7 +1875,7 @@ func (g *gpuRenderer) drawBlended(pass *wgpu.RenderPassEncoder, f Frame, d gpuDr
 			} else if b := d.geom.batches[slotMesh]; b.count > 0 {
 				g.setScenePipeline(pass, g.blendPipeline(side))
 				pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
-				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count})
+				g.drawMeshSpansGPU(pass, fd, d, b.count, 0)
 			}
 		}
 		if !f.OIT {
@@ -2257,9 +2272,36 @@ func (g *gpuRenderer) uploadIdentity(dev *wgpu.Device) error {
 	return err
 }
 
+func (g *gpuRenderer) drawMeshSpansGPU(pass *wgpu.RenderPassEncoder, fd *Draw, d gpuDraw, totalCount, firstOffset uint32) {
+	if !fd.state.hasVisSpans {
+		pass.Draw(gputypes.DrawArgs{VertexCount: totalCount, InstanceCount: d.count, FirstVertex: firstOffset})
+		return
+	}
+	for _, sp := range fd.state.visSpans {
+		pass.Draw(gputypes.DrawArgs{
+			VertexCount:   sp.triCount * 3,
+			InstanceCount: d.count,
+			FirstVertex:   firstOffset + sp.firstTri*3,
+		})
+	}
+}
+
 // drawTextured draws a run's textured triangles with the pipeline set.
 func (g *gpuRenderer) drawTextured(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) {
-	g.drawTexturedOffset(pass, f, d, 0)
+	fd := &f.Draws[d.index]
+	geom := &fd.Geometry
+	pass.SetBindGroup(0, d.set.binds[slotTextured], nil)
+	matBind := d.matBind
+	if matBind == nil {
+		matBind = g.materialBinds[g.materialKey(geom.Material, f.anisotropy())]
+	}
+	pass.SetBindGroup(2, matBind, nil)
+	if hasShaderHook(*geom) {
+		if bind := g.hookBindFor(geom, f.anisotropy()); bind != nil {
+			pass.SetBindGroup(3, bind, nil)
+		}
+	}
+	g.drawMeshSpansGPU(pass, fd, d, d.geom.batches[slotTextured].count, 0)
 }
 
 // The high four vertex bits select a shadow face. Ordinary draws use zero.

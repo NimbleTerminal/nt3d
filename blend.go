@@ -36,7 +36,7 @@ func (f Frame) blendOrder(drawn []bool) []int {
 		i := f.drawIndex(pos)
 		d := &f.Draws[i]
 		g := &d.Geometry
-		if !drawn[i] || !d.transparent() && !d.blendedPoints() && !d.volume() {
+		if !drawn[i] || d.state.cameraOccluded || !d.transparent() && !d.blendedPoints() && !d.volume() {
 			continue
 		}
 		b := blendBounds(g)
@@ -211,7 +211,7 @@ func hasOITWork(f Frame, drawn []bool) bool {
 		return false
 	}
 	for i := range f.Draws {
-		if drawn[i] && f.Draws[i].transparent() {
+		if drawn[i] && !f.Draws[i].state.cameraOccluded && f.Draws[i].transparent() {
 			return true
 		}
 	}

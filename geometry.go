@@ -87,6 +87,12 @@ type geometryState struct {
 	maxPointRadius    float32
 	certifiedWorld    nt3dmath.Mat4
 	hasCertifiedWorld bool
+	meshClusters      *meshClusterSet
+	occluders         []storedOccluder
+	visSpans          []triSpan
+	visTriangles      int
+	hasVisSpans       bool
+	cameraOccluded    bool
 }
 
 // noState is the state of geometry no scene vouches for.
@@ -170,6 +176,11 @@ type Geometry struct {
 	Bounds     nt3dmath.AABB
 	DropShadow DropShadow
 	Outline    OutlineStyle
+	// Occluders optionally supplies conservative solid convex volumes (axis-aligned
+	// boxes or extruded convex XY footprint prisms) enclosed inside or on opaque
+	// geometry, used when FrameOptions.Occlude is enabled. Cutout, transparent,
+	// transmissive, and holdout geometries cannot carry occluders.
+	Occluders []Occluder
 	// GPUBoxes optionally draws boxes from caller-owned GPU buffers, through
 	// a GPUSession only (see GPUBoxes). A geometry with them holds nothing
 	// else, and its bounds include GPUBoxes.Bounds.
@@ -391,6 +402,9 @@ func validateGeometryCert(g Geometry, certifiedMesh bool) error {
 		return err
 	}
 	if err := validateLayerOutline(g.Outline, g.Material); err != nil {
+		return err
+	}
+	if err := validateOccluders(g.Occluders, g.Material); err != nil {
 		return err
 	}
 	if !certifiedMesh && len(g.Layer) > 0 {

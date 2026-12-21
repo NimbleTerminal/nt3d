@@ -379,7 +379,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 	for pos := range f.Draws {
 		gi := f.drawIndex(pos)
 		g := f.Draws[gi].Geometry
-		if !drawn[gi] {
+		if !drawn[gi] || f.Draws[gi].state.cameraOccluded {
 			continue
 		}
 		world := f.Draws[gi].world()
@@ -405,11 +405,11 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 				faceSide = bothFaces
 			}
 			mesh.clip = f.Draws[gi].Clip
-			mesh.drawMesh(&local.Matrix, &world, &normals, &g, verts, g.Material, faceSide)
+			mesh.drawMeshSpans(&local.Matrix, &world, &normals, &f.Draws[gi], &g, verts, g.Material, faceSide)
 			if f.Draws[gi].capped() {
 				// The backs of its faces, where a cut shows them, as its cap.
 				mesh.cap = f.Draws[gi].ClipCap.Color
-				mesh.drawMesh(&local.Matrix, &world, &normals, &g, verts, nil, capFaces)
+				mesh.drawMeshSpans(&local.Matrix, &world, &normals, &f.Draws[gi], &g, verts, nil, capFaces)
 			}
 		}
 		mesh.clip = clip
@@ -447,7 +447,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 	// geometry so nearer surfaces hide them regardless of scene order.
 	drawOutline := func(gi int, side int) {
 		g := &f.Draws[gi].Geometry
-		if !drawn[gi] || !g.hasOutline() {
+		if !drawn[gi] || f.Draws[gi].state.cameraOccluded || !g.hasOutline() {
 			return
 		}
 		world := f.Draws[gi].world()
@@ -474,7 +474,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		}
 
 		mesh.clip = f.Draws[gi].Clip
-		mesh.drawMesh(&m, &world, &normals, g, verts, &material, side)
+		mesh.drawMeshSpans(&m, &world, &normals, &f.Draws[gi], g, verts, &material, side)
 	}
 	for pos := range f.Draws {
 		gi := f.drawIndex(pos)
@@ -490,7 +490,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 	// mesh in OIT or sorted slice order.
 	drawCrease := func(gi int) {
 		g := &f.Draws[gi].Geometry
-		if !drawn[gi] || !creased(g) {
+		if !drawn[gi] || f.Draws[gi].state.cameraOccluded || !creased(g) {
 			return
 		}
 		world := f.Draws[gi].world()
@@ -608,7 +608,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 
 	for pos := range f.Draws {
 		gi := f.drawIndex(pos)
-		if !drawn[gi] {
+		if !drawn[gi] || f.Draws[gi].state.cameraOccluded {
 			continue
 		}
 		center, radius, strength, ok := dropDisc(&f.Draws[gi].Geometry, &f.Draws[gi].state, f.Draws[gi].world())
@@ -639,7 +639,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		for pos := range f.Draws {
 			gi := f.drawIndex(pos)
 			g := &f.Draws[gi].Geometry
-			if !drawn[gi] || !transmitting(g) {
+			if !drawn[gi] || f.Draws[gi].state.cameraOccluded || !transmitting(g) {
 				continue
 			}
 			world := f.Draws[gi].world()
@@ -652,7 +652,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 				faceSide = bothFaces
 			}
 			mesh.clip = f.Draws[gi].Clip
-			mesh.drawMesh(&m, &world, &normals, g, verts, g.Material, faceSide)
+			mesh.drawMeshSpans(&m, &world, &normals, &f.Draws[gi], g, verts, g.Material, faceSide)
 		}
 		for pos := range f.Draws {
 			gi := f.drawIndex(pos)
@@ -672,7 +672,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		for pos := range f.Draws {
 			gi := f.drawIndex(pos)
 			g := &f.Draws[gi].Geometry
-			if !drawn[gi] || !transparent(g) {
+			if !drawn[gi] || f.Draws[gi].state.cameraOccluded || !transparent(g) {
 				continue
 			}
 			drawOutline(gi, outlineTransparent)
@@ -683,7 +683,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			normals := inverse.Transpose()
 			for _, side := range []int{backFaces, frontFaces} {
 				mesh.clip = f.Draws[gi].Clip
-				mesh.drawMesh(&m, &world, &normals, g, verts, g.Material, side)
+				mesh.drawMeshSpans(&m, &world, &normals, &f.Draws[gi], g, verts, g.Material, side)
 			}
 			drawCrease(gi)
 		}
@@ -777,7 +777,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 				normals := inverse.Transpose()
 				for _, side := range []int{backFaces, frontFaces} {
 					mesh.clip = f.Draws[gi].Clip
-					mesh.drawMesh(&m, &world, &normals, g, verts, g.Material, side)
+					mesh.drawMeshSpans(&m, &world, &normals, &f.Draws[gi], g, verts, g.Material, side)
 				}
 				if !f.OIT {
 					drawCrease(gi)
