@@ -259,20 +259,22 @@ func TestGPUPointLayoutsMatchTheShaders(t *testing.T) {
 // @builtin(front_facing) alongside user-defined @location varyings, so every
 // inter-stage struct in the scene shader keeps at most 15 @location fields.
 func TestWGSLInterStageLocationsFitBrowserLimit(t *testing.T) {
-	layout := parseWGSLLayout(sceneShaderSource() + "\n" + pickShader)
-	for _, name := range []string{"Out", "ShadowOut", "PickOut", "SkyOut"} {
-		body, ok := layout.structs[name]
-		if !ok {
-			t.Fatalf("missing WGSL struct %s", name)
-		}
-		locations := 0
-		for _, field := range splitFields(body) {
-			if strings.Contains(field, "@location(") {
-				locations++
+	for _, src := range []string{sceneShaderSource() + "\n" + pickShader, layeredSceneShaderSource()} {
+		layout := parseWGSLLayout(src)
+		for _, name := range []string{"Out", "ShadowOut", "PickOut", "SkyOut"} {
+			body, ok := layout.structs[name]
+			if !ok {
+				t.Fatalf("missing WGSL struct %s", name)
 			}
-		}
-		if locations > 15 {
-			t.Errorf("WGSL struct %s declares %d @location varyings; at most 15 fit beside @builtin(front_facing) under WebGPU's 16-variable limit", name, locations)
+			locations := 0
+			for _, field := range splitFields(body) {
+				if strings.Contains(field, "@location(") {
+					locations++
+				}
+			}
+			if locations > 15 {
+				t.Errorf("WGSL struct %s declares %d @location varyings; at most 15 fit beside @builtin(front_facing) under WebGPU's 16-variable limit", name, locations)
+			}
 		}
 	}
 }

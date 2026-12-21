@@ -282,9 +282,13 @@ func cutAt(g *Geometry, tri int, u, w float32) bool {
 	if m == nil || !m.cutout() || m.Texture == nil || !m.Texture.valid() {
 		return false
 	}
+	i := 3 * tri
+	var layer int
+	if i < len(g.Indices) {
+		layer = vertexLayer(g.Layer, g.Indices[i])
+	}
 	var uv UV
 	if len(g.UV) > 0 {
-		i := 3 * tri
 		if i+2 >= len(g.Indices) {
 			return false
 		}
@@ -299,7 +303,7 @@ func cutAt(g *Geometry, tri int, u, w float32) bool {
 	// Sampled full size and compared against the threshold itself, so a
 	// click goes through where the picture does. A far-off pixel is drawn
 	// from a coarser level, so a pick there can differ at a strand's edge.
-	return m.Texture.sampleLinear(uv, m.Repeat, 0, false)[3] < m.threshold()
+	return m.Texture.sampleLinearLayer(layer, uv, m.Repeat, 0, false)[3] < m.threshold()
 }
 func rayBox(r nt3dmath.Ray, b Box) (float32, bool) {
 	lo, hi := float32(0), float32(math.Inf(1))

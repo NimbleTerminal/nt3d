@@ -221,9 +221,13 @@ func sheenBRDF(nh, nl, nv, invAlpha float32) float32 {
 // units so transmissive surfaces can refract behind diffuse before adding
 // Fresnel reflections and GGX specular highlights.
 func pbrShade(base [3]float32, rig *lightRig, f *Frame, m *Material, orm [3]float32, n, p, geometric, view nt3dmath.Vec3) (diffuseOut, specularOut [3]float32) {
-	roughness := max(minPBRRoughness, min(1, m.PBR.Roughness*orm[1]))
-	metallic := max(0, min(1, m.PBR.Metallic*orm[2]))
-	ao := min(1+(orm[0]-1)*occlusionStrength(m), 1-rig.screenOcclusion)
+	return pbrShadeLayer(base, rig, f, m, orm, 1, 1, 1, n, p, geometric, view)
+}
+
+func pbrShadeLayer(base [3]float32, rig *lightRig, f *Frame, m *Material, orm [3]float32, occMul, roughMul, metalMul float32, n, p, geometric, view nt3dmath.Vec3) (diffuseOut, specularOut [3]float32) {
+	roughness := max(minPBRRoughness, min(1, m.PBR.Roughness*roughMul*orm[1]))
+	metallic := max(0, min(1, m.PBR.Metallic*metalMul*orm[2]))
+	ao := min(1+(orm[0]-1)*(occlusionStrength(m)*occMul), 1-rig.screenOcclusion)
 	alpha := roughness * roughness
 	a2 := alpha * alpha
 

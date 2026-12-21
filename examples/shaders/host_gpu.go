@@ -3,6 +3,7 @@
 package main
 
 import (
+	"image"
 	"image/color"
 
 	"github.com/gogpu/wgpu"
@@ -14,12 +15,13 @@ import (
 
 // hostGPUExtras holds scratch buffers used during the "cloud" demo so browser
 // WGSL compilers also verify GPUPointRecordWGSL, GPUBoxRecordWGSL, indirect
-// clamp shaders, indexed GPU point pipelines, and GPU pick shaders.
+// clamp shaders, indexed GPU point pipelines, GPU pick shaders, and layered
+// 2D texture-array scene/shadow/pick/OIT/hook shaders.
 type hostGPUExtras struct {
 	buffers []*wgpu.Buffer
 	module  *wgpu.ShaderModule
 	scene   *nt3d.Scene
-	drawn   bool
+	frames  int
 }
 
 const hostRecordVerifyWGSL = nt3d.GPUPointRecordWGSL + "\n" + nt3d.GPUBoxRecordWGSL + `
@@ -124,21 +126,155 @@ func newHostGPUExtras(dev *wgpu.Device) (*hostGPUExtras, error) {
 		ex.release()
 		return nil, err
 	}
+	if err := addLayeredShaderExtras(ex.scene); err != nil {
+		ex.release()
+		return nil, err
+	}
 	return ex, nil
 }
 
-func (ex *hostGPUExtras) encodeOnce(session *nt3d.GPUSession, f *nt3dhost.Frame) error {
-	if ex == nil || ex.drawn {
+func addLayeredShaderExtras(scene *nt3d.Scene) error {
+	scene.SetLook(nt3d.Look{
+		Lighting: nt3d.Lighting{
+			Lights: []nt3d.Light{{
+				Kind:      nt3d.DirectionalLight,
+				Direction: nt3dmath.Vec3{X: -0.4, Y: -0.5, Z: -0.7},
+				Color:     color.RGBA{R: 255, G: 255, B: 255, A: 255},
+				Intensity: 1.4,
+				Shadows:   true,
+			}},
+		},
+	})
+	solid := func(c color.NRGBA) image.Image {
+		img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+		for y := 0; y < 4; y++ {
+			for x := 0; x < 4; x++ {
+				img.SetNRGBA(x, y, c)
+			}
+		}
+		return img
+	}
+	albedo, err := nt3d.NewTextureArray([]image.Image{
+		solid(color.NRGBA{R: 200, G: 95, B: 70, A: 255}),
+		solid(color.NRGBA{R: 80, G: 110, B: 150, A: 220}),
+	}, nt3d.TextureOptions{GPUMipmaps: true})
+	if err != nil {
+		return err
+	}
+	normals, err := nt3d.NewNormalMapArray([]image.Image{
+		solid(color.NRGBA{R: 128, G: 128, B: 255, A: 255}),
+		solid(color.NRGBA{R: 150, G: 128, B: 245, A: 255}),
+	}, nt3d.TextureOptions{})
+	if err != nil {
+		return err
+	}
+	orm, err := nt3d.NewORMMapArray([]image.Image{
+		solid(color.NRGBA{R: 255, G: 180, B: 25, A: 255}),
+		solid(color.NRGBA{R: 230, G: 110, B: 90, A: 255}),
+	}, nt3d.TextureOptions{})
+	if err != nil {
+		return err
+	}
+	layers, err := nt3d.NewLayerTable([]nt3d.LayerStyle{
+		{Roughness: 0.9},
+		{Roughness: 0.5, NoNormal: true},
+	})
+	if err != nil {
+		return err
+	}
+	hook, err := nt3d.NewMaterialShader(
+		`fn nt3dMaterial(in: NT3DMaterialInput) -> vec4<f32> { return vec4<f32>(in.color.rgb * 0.95, in.color.a); }`,
+		func(in nt3d.MaterialColorInput) [4]float32 {
+			return [4]float32{in.Color[0] * 0.95, in.Color[1] * 0.95, in.Color[2] * 0.95, in.Color[3]}
+		},
+	)
+	if err != nil {
+		return err
+	}
+	quadMesh := func(z float32, mat *nt3d.Material) nt3d.Geometry {
+		white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+		n := nt3dmath.Vec3{Z: 1}
+		return nt3d.Geometry{
+			Vertices: []nt3d.Vertex{
+				{Position: nt3dmath.Vec3{X: -0.6, Y: -0.3, Z: z}, Normal: n, Color: white},
+				{Position: nt3dmath.Vec3{X: 0, Y: -0.3, Z: z}, Normal: n, Color: white},
+				{Position: nt3dmath.Vec3{X: 0, Y: 0.3, Z: z}, Normal: n, Color: white},
+				{Position: nt3dmath.Vec3{X: -0.6, Y: 0.3, Z: z}, Normal: n, Color: white},
+				{Position: nt3dmath.Vec3{X: 0, Y: -0.3, Z: z}, Normal: n, Color: white},
+				{Position: nt3dmath.Vec3{X: 0.6, Y: -0.3, Z: z}, Normal: n, Color: white},
+				{Position: nt3dmath.Vec3{X: 0.6, Y: 0.3, Z: z}, Normal: n, Color: white},
+				{Position: nt3dmath.Vec3{X: 0, Y: 0.3, Z: z}, Normal: n, Color: white},
+			},
+			Indices: []uint32{0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7},
+			UV: []nt3d.UV{
+				{U: 0, V: 1}, {U: 1, V: 1}, {U: 1, V: 0}, {U: 0, V: 0},
+				{U: 0, V: 1}, {U: 1, V: 1}, {U: 1, V: 0}, {U: 0, V: 0},
+			},
+			Layer:    []uint16{0, 0, 0, 0, 1, 1, 1, 1},
+			Material: mat,
+		}
+	}
+	cutoutMesh := quadMesh(-0.2, &nt3d.Material{
+		Shading: nt3d.ShadePBR,
+		Alpha:   nt3d.AlphaCutout,
+		Texture: albedo,
+		Repeat:  true,
+		Normal:  nt3d.NormalStyle{Map: normals},
+		PBR:     nt3d.PBRStyle{Roughness: 1, Metallic: 0.4, ORMMap: orm, ORMRepeat: true},
+		Layers:  layers,
+	})
+	cutoutMesh.Outline = nt3d.OutlineStyle{Width: 1.5, Color: color.RGBA{R: 20, G: 20, B: 25, A: 255}, Crease: 35}
+	if _, err := scene.SetGeometry("layered_cutout", cutoutMesh); err != nil {
+		return err
+	}
+	if _, err := scene.SetGeometry("layered_hook", quadMesh(-0.35, &nt3d.Material{
+		Shading: nt3d.ShadePBR,
+		Texture: albedo,
+		Repeat:  true,
+		PBR:     nt3d.PBRStyle{Roughness: 0.8},
+		Layers:  layers,
+		Shader:  hook,
+	})); err != nil {
+		return err
+	}
+	if _, err := scene.SetGeometry("layered_blend", quadMesh(0.1, &nt3d.Material{
+		Shading: nt3d.ShadePBR,
+		Alpha:   nt3d.AlphaTransparent,
+		Texture: albedo,
+		Repeat:  true,
+		Normal:  nt3d.NormalStyle{Map: normals},
+		PBR:     nt3d.PBRStyle{Roughness: 0.7, ORMMap: orm, ORMRepeat: true},
+		Layers:  layers,
+	})); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (ex *hostGPUExtras) done() bool {
+	return ex == nil || ex.frames >= 2
+}
+
+func (ex *hostGPUExtras) encodeNext(session *nt3d.GPUSession, f *nt3dhost.Frame) error {
+	if ex.done() {
 		return nil
 	}
-	ex.drawn = true
+	step := ex.frames
+	ex.frames++
+	if step > 0 {
+		_ = session.MarkSubmitted()
+		_ = session.PollPick()
+	}
 	frame, err := ex.scene.Frame(nt3d.DefaultCamera(), f.Size.Width, f.Size.Height)
 	if err != nil {
 		return err
 	}
+	frame.OIT = step == 1
 	target := nt3d.GPUTarget{Color: f.Target, Format: f.Format, Width: f.Size.Width, Height: f.Size.Height}
-	if _, err := session.RequestPick(nt3d.GPUTarget{Width: f.Size.Width, Height: f.Size.Height}, f.Size.Width/2, f.Size.Height/2); err != nil {
-		return err
+	if step == 0 {
+		if _, err := session.RequestPick(nt3d.GPUTarget{Width: f.Size.Width, Height: f.Size.Height}, f.Size.Width/2, f.Size.Height/2); err != nil {
+			return err
+		}
 	}
 	return session.Encode(frame, f.Encoder, target)
 }

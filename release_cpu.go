@@ -141,6 +141,8 @@ type cpuGeometryStore struct {
 	hasNormalUV   bool
 	hasLightMapUV bool
 	hasTangents   bool
+	hasLayer      bool
+	maxLayer      uint16
 }
 
 func newCPUGeometryStore(sg *sceneGeometry) *cpuGeometryStore {
@@ -164,12 +166,17 @@ func initCPUGeometryStore(sg *sceneGeometry, shared bool) *cpuGeometryStore {
 		int64(len(g.Indices))*int64(unsafe.Sizeof(uint32(0))) +
 		int64(len(g.UV)+len(g.NormalUV)+len(g.LightMapUV))*int64(unsafe.Sizeof(UV{})) +
 		int64(len(g.Tangents))*int64(unsafe.Sizeof(Tangent{})) +
+		int64(len(g.Layer))*int64(unsafe.Sizeof(uint16(0))) +
 		int64(len(g.Points))*int64(unsafe.Sizeof(Point{})) +
 		int64(len(g.GaussianSH))*int64(unsafe.Sizeof(nt3dsh.RGB{})) +
 		int64(len(g.GaussianSHLabels))*int64(unsafe.Sizeof(uint16(0))) +
 		int64(len(g.Boxes))*int64(unsafe.Sizeof(Box{})) +
 		int64(len(g.Lines))*int64(unsafe.Sizeof(Vertex{})) +
 		int64(len(g.Arrows))*int64(unsafe.Sizeof(Arrow{}))
+	maxLayer := sg.meshCert.maxLayer
+	if len(g.Layer) > 0 && !sg.meshCert.certifies(g) {
+		maxLayer = maxVertexLayer(g.Layer)
+	}
 	sg.cpuShared = shared
 	sg.cpuSlot = 0
 	store := &cpuGeometryStore{
@@ -186,6 +193,8 @@ func initCPUGeometryStore(sg *sceneGeometry, shared bool) *cpuGeometryStore {
 		hasNormalUV:   len(g.NormalUV) > 0,
 		hasLightMapUV: len(g.LightMapUV) == len(g.Vertices) && len(g.Vertices) > 0,
 		hasTangents:   len(g.Tangents) > 0,
+		hasLayer:      len(g.Layer) > 0,
+		maxLayer:      maxLayer,
 	}
 	store.keepCPU.Store(g.KeepCPU)
 	sg.cpu = store
@@ -262,12 +271,14 @@ func zeroGeometrySlices(sg *sceneGeometry) int64 {
 		// subsequent SetNodeVertices / SetNodeVerticesWithTangents calls keep
 		// working after GPU upload frees Vertices and Tangents.
 		retained = int64(len(sg.Indices))*int64(unsafe.Sizeof(uint32(0))) +
-			int64(len(sg.UV)+len(sg.NormalUV)+len(sg.LightMapUV))*int64(unsafe.Sizeof(UV{}))
+			int64(len(sg.UV)+len(sg.NormalUV)+len(sg.LightMapUV))*int64(unsafe.Sizeof(UV{})) +
+			int64(len(sg.Layer))*int64(unsafe.Sizeof(uint16(0)))
 	} else {
 		sg.Indices = nil
 		sg.UV = nil
 		sg.NormalUV = nil
 		sg.LightMapUV = nil
+		sg.Layer = nil
 	}
 	sg.Points = nil
 	sg.GaussianSH = nil
@@ -493,11 +504,14 @@ func (t *Texture) releaseCPU(shared *gpuShared) {
 	for _, lv := range t.hdr {
 		bytes += int64(len(lv.pix)) * 4
 	}
+	bytes += t.extraLayerMipBytesLocked()
 	t.cpuOwner.Store(shared)
 	t.cpuReleased.Store(true)
 	t.pixels = nil
 	t.mips = nil
 	t.cutMips = nil
+	t.layerMips = nil
+	t.layerCutMips = nil
 	t.hdr = nil
 	t.cpuMu.Unlock()
 	id := t.ensureID()
@@ -527,6 +541,7 @@ func (t *Texture) heldCPUBytes() int64 {
 	for _, lv := range t.hdr {
 		bytes += int64(len(lv.pix)) * 4
 	}
+	bytes += t.extraLayerMipBytesLocked()
 	return bytes
 }
 
@@ -618,6 +633,9 @@ func validateReleasedFrameGeometry(g Geometry, st *geometryState) error {
 	}
 	if err := checkMaterial(g.Material, st.cpu.hasUV); err != nil {
 		return err
+	}
+	if st.cpu.hasLayer && int(st.cpu.maxLayer) >= g.Material.layerCount() {
+		return fmt.Errorf("nt3d: vertex layer %d out of range for %d material layers", st.cpu.maxLayer, g.Material.layerCount())
 	}
 	if err := validPointStyle(g.PointStyle); err != nil {
 		return err

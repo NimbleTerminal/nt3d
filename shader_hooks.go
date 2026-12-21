@@ -341,8 +341,8 @@ func (s *MaterialShader) WithTexture(tex *Texture, repeat bool) (*MaterialShader
 	}
 	if tex == nil {
 		repeat = false
-	} else if !tex.valid() || tex.data || len(tex.hdr) > 0 {
-		return nil, errors.New("nt3d: material shader texture requires a color texture")
+	} else if !tex.valid() || tex.data || len(tex.hdr) > 0 || tex.Layers() > 1 {
+		return nil, errors.New("nt3d: material shader texture requires a single-layer color texture")
 	}
 	if s.texture == tex && s.repeat == repeat {
 		return s, nil
@@ -366,7 +366,7 @@ func (s *MaterialShader) valid() bool {
 	if s == nil || s.shader == "" || s.fn == nil || !validFloat(s.time) || !validShaderParamArray(&s.params) {
 		return false
 	}
-	return s.texture == nil || (s.texture.valid() && !s.texture.data && len(s.texture.hdr) == 0)
+	return s.texture == nil || (s.texture.valid() && !s.texture.data && len(s.texture.hdr) == 0 && s.texture.Layers() == 1)
 }
 
 func packShaderParams(params [][4]float32) ([MaxShaderParameters][4]float32, error) {

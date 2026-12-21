@@ -1352,3 +1352,87 @@ func ExampleVolumeStyle_section() {
 	fmt.Println(style.Clip[0].Offset)
 	// Output: 4.5
 }
+
+// A city tile's walls and roofs can be merged into one mesh when its textures
+// live in a layered Texture: each vertex names the layer it samples, each layer
+// can scale the material's surface scalars, and the tile draws in one batch
+// without mipmaps bleeding across neighboring tiles as an atlas would.
+func ExampleNewTextureArray() {
+	fill := func(c color.NRGBA) image.Image {
+		img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+		for y := 0; y < 4; y++ {
+			for x := 0; x < 4; x++ {
+				img.SetNRGBA(x, y, c)
+			}
+		}
+		return img
+	}
+	albedo, err := nt3d.NewTextureArray([]image.Image{
+		fill(color.NRGBA{R: 190, G: 85, B: 60, A: 255}), // Layer 0: brick wall
+		fill(color.NRGBA{R: 70, G: 95, B: 130, A: 255}), // Layer 1: slate roof
+	}, nt3d.TextureOptions{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	layers, err := nt3d.NewLayerTable([]nt3d.LayerStyle{
+		{Roughness: 0.9},
+		{Roughness: 0.45},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+	n := nt3dmath.Vec3{Z: 1}
+	tile := nt3d.Geometry{
+		Vertices: []nt3d.Vertex{
+			{Position: nt3dmath.Vec3{X: -1, Y: -0.5}, Normal: n, Color: white},
+			{Position: nt3dmath.Vec3{X: 0, Y: -0.5}, Normal: n, Color: white},
+			{Position: nt3dmath.Vec3{X: 0, Y: 0.5}, Normal: n, Color: white},
+			{Position: nt3dmath.Vec3{X: -1, Y: 0.5}, Normal: n, Color: white},
+			{Position: nt3dmath.Vec3{X: 0, Y: -0.5}, Normal: n, Color: white},
+			{Position: nt3dmath.Vec3{X: 1, Y: -0.5}, Normal: n, Color: white},
+			{Position: nt3dmath.Vec3{X: 1, Y: 0.5}, Normal: n, Color: white},
+			{Position: nt3dmath.Vec3{X: 0, Y: 0.5}, Normal: n, Color: white},
+		},
+		Indices: []uint32{0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7},
+		UV: []nt3d.UV{
+			{U: 0, V: 3}, {U: 3, V: 3}, {U: 3, V: 0}, {U: 0, V: 0},
+			{U: 0, V: 3}, {U: 3, V: 3}, {U: 3, V: 0}, {U: 0, V: 0},
+		},
+		Layer: []uint16{0, 0, 0, 0, 1, 1, 1, 1},
+		Material: &nt3d.Material{
+			Shading: nt3d.ShadePBR,
+			Texture: albedo,
+			Repeat:  true,
+			PBR:     nt3d.PBRStyle{Roughness: 1},
+			Layers:  layers,
+		},
+	}
+
+	scene := nt3d.NewScene()
+	if _, err := scene.SetGeometry("tile", tile); err != nil {
+		log.Fatal(err)
+	}
+	cam := nt3d.Camera{
+		Projection: nt3d.Orthographic,
+		Pose:       nt3dmath.Translation(nt3dmath.Vec3{Z: 3}),
+		Xmag:       1,
+		Ymag:       0.5,
+		Near:       0.1,
+		Far:        10,
+	}
+	frame, err := scene.StillFrame(cam, 32, 16)
+	if err != nil {
+		log.Fatal(err)
+	}
+	sw := nt3d.NewSoftwareRenderer()
+	defer sw.Close()
+	img, err := sw.Render(frame)
+	if err != nil {
+		log.Fatal(err)
+	}
+	wall, roof := rgba(img, 8, 8), rgba(img, 24, 8)
+	fmt.Println("layers:", albedo.Layers(), "batches:", frame.Stats().Batches, "wall redder:", wall.R > roof.R, "roof bluer:", roof.B > wall.B)
+	// Output: layers: 2 batches: 1 wall redder: true roof bluer: true
+}

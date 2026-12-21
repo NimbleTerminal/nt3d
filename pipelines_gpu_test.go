@@ -38,6 +38,8 @@ func scenePipelineCount(s *GPUSession) int {
 		count(set.meshDoublePipeline, set.holdoutPipeline, set.holdoutDoublePipeline, set.dropPipeline)
 		count(set.texturePipeline, set.textureDoublePipeline, set.cutoutPipeline, set.cutoutDoublePipeline)
 		count(set.textureBlends[:]...)
+		count(set.arrayTexturePipeline, set.arrayTextureDoublePipeline, set.arrayCutoutPipeline, set.arrayCutoutDoublePipeline)
+		count(set.arrayTextureBlends[:]...)
 		count(set.spritePipelines[:]...)
 		count(set.gpuPointIndexedPipeline)
 		count(set.gpuPointAddIndexed[:]...)
@@ -250,7 +252,10 @@ fn nt3dMaterial(in: NT3DMaterialInput) -> vec4<f32> {
 	if set.cutoutPipeline != nil || set.textureBlends != [2]*wgpu.RenderPipeline{} || set.spritePipelines != [3]*wgpu.RenderPipeline{} {
 		t.Fatal("drawing an opaque textured mesh compiled cutout, blend, or sprite pipelines")
 	}
-	if sTex.g.shared.shadowPipelines != [12]*wgpu.RenderPipeline{} {
+	if sTex.g.shared.shadowPipelines != [18]*wgpu.RenderPipeline{} {
 		t.Fatal("drawing an unshadowed textured mesh compiled shadow pipelines")
+	}
+	if sTex.g.shared.arrayShader != nil {
+		t.Fatal("drawing a single-layer textured mesh compiled the layered texture shader")
 	}
 }

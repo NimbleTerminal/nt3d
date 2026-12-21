@@ -125,6 +125,7 @@ const hookUniformSize = 2 * (1 + MaxShaderParameters) * 16
 type hookProgramKey struct {
 	displace string
 	material string
+	layered  bool
 }
 
 type hookPipelineKind int
@@ -207,6 +208,7 @@ type gpuHookProgram struct {
 	used    uint64 // gpuShared.hookClock when a frame last asked for it.
 	pinned  bool   // Explicit GPUSession.Warm keeps the program compiled across idle stretches.
 	shader  *wgpu.ShaderModule
+	layered bool
 	samples [2]gpuHookSampleSet
 	shadows [4]*wgpu.RenderPipeline
 }
@@ -255,6 +257,7 @@ func hookProgramKeyFor(geom *Geometry) (hookProgramKey, bool) {
 	if geom.Material != nil && geom.Material.Shader != nil {
 		key.material = geom.Material.Shader.shader
 	}
+	key.layered = geom.Material.layered()
 	return key, true
 }
 
@@ -289,10 +292,9 @@ func encodeHookUniforms(dst []byte, k hookUniformKey) []byte {
 	return dst
 }
 
-func meshOnlySceneShader() string {
+func stripPointOnlyWGSL(s string) string {
 	const beginMarker = "// BEGIN_POINT_ONLY"
 	const endMarker = "// END_POINT_ONLY"
-	s := sceneShader
 	var b strings.Builder
 	b.Grow(len(s))
 	for {
@@ -312,7 +314,15 @@ func meshOnlySceneShader() string {
 	return b.String()
 }
 
+func meshOnlySceneShader() string {
+	return stripPointOnlyWGSL(sceneShader)
+}
+
 func hookShaderSource(displaceSrc, materialSrc string) string {
+	return hookShaderSourceLayered(displaceSrc, materialSrc, false)
+}
+
+func hookShaderSourceLayered(displaceSrc, materialSrc string, layered bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "const maxLights: u32 = %du;\nconst maxPointPixels: f32 = %d.0;\nconst maxReflectionProbes: u32 = %du;\nconst clipPlanes: u32 = %du;\nconst clipSlots: u32 = %du;\nconst clipSetCount: u32 = %du;\n", MaxLights, MaxPointPixels, MaxReflectionProbes, MaxClipPlanes, MaxClipSets*MaxClipPlanes, MaxClipSets)
 	b.WriteString(nt3dsh.WGSL())
@@ -352,7 +362,11 @@ fn nt3d_material(world: vec3<f32>, normal: vec3<f32>, view: vec3<f32>, uv: vec2<
 }
 `)
 	}
-	b.WriteString(meshOnlySceneShader())
+	body := meshOnlySceneShader()
+	if layered {
+		body = toLayeredWGSL(body)
+	}
+	b.WriteString(body)
 	return b.String()
 }
 
@@ -404,8 +418,19 @@ func (g *gpuRenderer) ensureHookLayouts(dev *wgpu.Device) error {
 		}
 		g.shared.hookLayout = pl
 	}
+	if g.arrayMaterialBindLayout != nil && g.shared.arrayHookLayout == nil {
+		pl, err := dev.CreatePipelineLayout(&wgpu.PipelineLayoutDescriptor{
+			Label:            "nt3d layered hook pipeline",
+			BindGroupLayouts: []*wgpu.BindGroupLayout{g.bindLayout, g.shadowLayout, g.arrayMaterialBindLayout, g.shared.hookBindLayout},
+		})
+		if err != nil {
+			return err
+		}
+		g.shared.arrayHookLayout = pl
+	}
 	g.hookBindLayout = g.shared.hookBindLayout
 	g.hookLayout = g.shared.hookLayout
+	g.arrayHookLayout = g.shared.arrayHookLayout
 	return nil
 }
 
@@ -427,12 +452,12 @@ func (g *gpuRenderer) ensureHookProgram(dev *wgpu.Device, key hookProgramKey) (*
 	}
 	mod, err := dev.CreateShaderModule(&wgpu.ShaderModuleDescriptor{
 		Label: "nt3d shader hook",
-		WGSL:  hookShaderSource(key.displace, key.material),
+		WGSL:  hookShaderSourceLayered(key.displace, key.material, key.layered),
 	})
 	if err != nil {
 		return nil, err
 	}
-	prog := &gpuHookProgram{shader: mod, used: g.shared.hookClock, pinned: g.warming}
+	prog := &gpuHookProgram{shader: mod, layered: key.layered, used: g.shared.hookClock, pinned: g.warming}
 	g.shared.hookPrograms[key] = prog
 	return prog, nil
 }
@@ -440,6 +465,10 @@ func (g *gpuRenderer) ensureHookProgram(dev *wgpu.Device, key hookProgramKey) (*
 func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram, kind hookPipelineKind) error {
 	g.shared.mu.Lock()
 	defer g.shared.mu.Unlock()
+	layout := g.hookLayout
+	if prog.layered {
+		layout = g.arrayHookLayout
+	}
 	idx := g.sampleIdx
 	ms := g.multisample()
 	s := &prog.samples[idx]
@@ -449,7 +478,7 @@ func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram,
 		if s.opaque == nil {
 			s.opaque, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 				Label:        "hook textured mesh",
-				Layout:       g.hookLayout,
+				Layout:       layout,
 				Vertex:       wgpu.VertexState{Module: prog.shader, EntryPoint: "vs_texture"},
 				Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeBack},
 				DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
@@ -461,7 +490,7 @@ func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram,
 		if s.opaqueDouble == nil {
 			s.opaqueDouble, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 				Label:        "hook double-sided textured mesh",
-				Layout:       g.hookLayout,
+				Layout:       layout,
 				Vertex:       wgpu.VertexState{Module: prog.shader, EntryPoint: "vs_texture"},
 				Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
 				DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
@@ -473,7 +502,7 @@ func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram,
 		if s.cutout == nil {
 			s.cutout, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 				Label:        "hook cutout mesh",
-				Layout:       g.hookLayout,
+				Layout:       layout,
 				Vertex:       wgpu.VertexState{Module: prog.shader, EntryPoint: "vs_texture"},
 				Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeBack},
 				DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
@@ -485,7 +514,7 @@ func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram,
 		if s.cutoutDouble == nil {
 			s.cutoutDouble, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 				Label:        "hook double-sided cutout mesh",
-				Layout:       g.hookLayout,
+				Layout:       layout,
 				Vertex:       wgpu.VertexState{Module: prog.shader, EntryPoint: "vs_texture"},
 				Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
 				DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
@@ -495,17 +524,17 @@ func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram,
 		}
 	case hookPipeBlendBack:
 		if s.blends[0] == nil {
-			s.blends[0], err = blendPipelineMS(dev, g.hookLayout, prog.shader, "vs_texture_back", "fs_blend_texture", 0, ms)
+			s.blends[0], err = blendPipelineMS(dev, layout, prog.shader, "vs_texture_back", "fs_blend_texture", 0, ms)
 		}
 	case hookPipeBlendFront:
 		if s.blends[1] == nil {
-			s.blends[1], err = blendPipelineMS(dev, g.hookLayout, prog.shader, "vs_texture", "fs_blend_texture", 1, ms)
+			s.blends[1], err = blendPipelineMS(dev, layout, prog.shader, "vs_texture", "fs_blend_texture", 1, ms)
 		}
 	case hookPipeOutlineOpaque:
 		if s.outlines[0] == nil {
 			s.outlines[0], err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 				Label:        "hook outline hull",
-				Layout:       g.hookLayout,
+				Layout:       layout,
 				Vertex:       wgpu.VertexState{Module: prog.shader, EntryPoint: "vs_outline_map"},
 				Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeFront},
 				DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
@@ -517,7 +546,7 @@ func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram,
 		if s.outlines[1] == nil {
 			s.outlines[1], err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 				Label:        "hook outline cutout",
-				Layout:       g.hookLayout,
+				Layout:       layout,
 				Vertex:       wgpu.VertexState{Module: prog.shader, EntryPoint: "vs_outline_map"},
 				Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeFront},
 				DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
@@ -527,13 +556,13 @@ func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram,
 		}
 	case hookPipeOutlineBlend:
 		if s.outlines[2] == nil {
-			s.outlines[2], err = blendPipelineMS(dev, g.hookLayout, prog.shader, "vs_outline_map", "fs_outline_blend", 0, ms)
+			s.outlines[2], err = blendPipelineMS(dev, layout, prog.shader, "vs_outline_map", "fs_outline_blend", 0, ms)
 		}
 	case hookPipeCreaseOpaque:
 		if s.creases[0] == nil {
 			s.creases[0], err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 				Label:        "hook crease lines",
-				Layout:       g.hookLayout,
+				Layout:       layout,
 				Vertex:       wgpu.VertexState{Module: prog.shader, EntryPoint: "vs_crease"},
 				Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
 				DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
@@ -545,7 +574,7 @@ func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram,
 		if s.creases[1] == nil {
 			s.creases[1], err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 				Label:        "hook crease cutout",
-				Layout:       g.hookLayout,
+				Layout:       layout,
 				Vertex:       wgpu.VertexState{Module: prog.shader, EntryPoint: "vs_crease"},
 				Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
 				DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
@@ -555,19 +584,19 @@ func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram,
 		}
 	case hookPipeCreaseBlend:
 		if s.creases[2] == nil {
-			s.creases[2], err = blendPipelineMS(dev, g.hookLayout, prog.shader, "vs_crease", "fs_outline_blend", 2, ms)
+			s.creases[2], err = blendPipelineMS(dev, layout, prog.shader, "vs_crease", "fs_outline_blend", 2, ms)
 		}
 	case hookPipeOIT:
 		if s.oit == nil {
-			s.oit, err = createOITPipeline(dev, g.hookLayout, prog.shader, "vs_texture", "fs_oit_texture", gputypes.CullModeNone, ms)
+			s.oit, err = createOITPipeline(dev, layout, prog.shader, "vs_texture", "fs_oit_texture", gputypes.CullModeNone, ms)
 		}
 	case hookPipeOITOutline:
 		if s.oitOutline == nil {
-			s.oitOutline, err = createOITPipeline(dev, g.hookLayout, prog.shader, "vs_outline_map", "fs_oit_outline_blend", gputypes.CullModeFront, ms)
+			s.oitOutline, err = createOITPipeline(dev, layout, prog.shader, "vs_outline_map", "fs_oit_outline_blend", gputypes.CullModeFront, ms)
 		}
 	case hookPipeOITCrease:
 		if s.oitCrease == nil {
-			s.oitCrease, err = createOITPipeline(dev, g.hookLayout, prog.shader, "vs_crease", "fs_oit_outline_blend", gputypes.CullModeNone, ms)
+			s.oitCrease, err = createOITPipeline(dev, layout, prog.shader, "vs_crease", "fs_oit_outline_blend", gputypes.CullModeNone, ms)
 		}
 	}
 	return err
@@ -576,6 +605,10 @@ func (g *gpuRenderer) ensureHookPipeline(dev *wgpu.Device, prog *gpuHookProgram,
 func (g *gpuRenderer) ensureHookShadowPipeline(dev *wgpu.Device, prog *gpuHookProgram, cutout, doubleSided bool) error {
 	g.shared.mu.Lock()
 	defer g.shared.mu.Unlock()
+	layout := g.hookLayout
+	if prog.layered {
+		layout = g.arrayHookLayout
+	}
 	slot, fragment := 0, ""
 	if cutout {
 		slot, fragment = 1, "fs_shadow_cutout"
@@ -594,7 +627,7 @@ func (g *gpuRenderer) ensureHookShadowPipeline(dev *wgpu.Device, prog *gpuHookPr
 	}
 	d := &wgpu.RenderPipelineDescriptor{
 		Label:        label,
-		Layout:       g.hookLayout,
+		Layout:       layout,
 		Vertex:       wgpu.VertexState{Module: prog.shader, EntryPoint: "vs_shadow_texture"},
 		Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull},
 		DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
@@ -684,8 +717,11 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, activeDraws []int)
 	if !needHooks {
 		return nil
 	}
-	if err := g.ensureHookLayouts(dev); err != nil {
-		return err
+	if g.hookLayout == nil || g.hookBindLayout == nil || (g.arrayMaterialBindLayout != nil && g.arrayHookLayout == nil) {
+		g.hookLayout = nil
+		if err := g.ensureHookLayouts(dev); err != nil {
+			return err
+		}
 	}
 	if g.hookUniforms == nil {
 		g.hookUniforms = make(map[hookUniformKey]*wgpu.Buffer)
@@ -894,7 +930,7 @@ func (g *gpuRenderer) setHookOrTexturedPipeline(pass *wgpu.RenderPassEncoder, ge
 		g.setScenePipeline(pass, hp)
 		return
 	}
-	g.setScenePipeline(pass, g.scenePipeline(fallback))
+	g.setScenePipeline(pass, g.scenePipeline(texturedScenePipe(fallback, geom.Material)))
 }
 
 func (g *gpuRenderer) hookOrShadowPipeline(geom *Geometry, fallbackSlot int, slot int) *wgpu.RenderPipeline {
@@ -908,7 +944,7 @@ func (g *gpuRenderer) hookOrShadowPipeline(geom *Geometry, fallbackSlot int, slo
 			}
 		}
 	}
-	return g.shadowScenePipeline(fallbackSlot)
+	return g.shadowScenePipeline(texturedShadowSlot(fallbackSlot, geom.Material))
 }
 
 func (g *gpuRenderer) hookBindFor(geom *Geometry, aniso int) *wgpu.BindGroup {

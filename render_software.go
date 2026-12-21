@@ -416,7 +416,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		for _, b := range g.Boxes {
 			v := boxVertices(b)
 			for j := 0; j < len(v); j += 3 {
-				mesh.drawTriangle(&local.Matrix, &world, &normals, v, [3]uint32{uint32(j), uint32(j + 1), uint32(j + 2)}, nil, nil, nil, nil, nil, opaqueFaces, OutlineStyle{}, false)
+				mesh.drawTriangle(&local.Matrix, &world, &normals, v, [3]uint32{uint32(j), uint32(j + 1), uint32(j + 2)}, nil, nil, nil, nil, 0, nil, opaqueFaces, OutlineStyle{}, false)
 			}
 		}
 		lineStep := 2 * sampled(len(g.Lines)/2, 20000)
@@ -535,7 +535,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 				wp := wa.Add(wb.Sub(wa).Scale(wt))
 				texAlpha := float32(1)
 				if hasTex {
-					texAlpha = g.Material.Texture.sampleLinear(uv, g.Material.Repeat, 0, false)[3]
+					texAlpha = g.Material.Texture.sampleLinearLayer(int(a.layer), uv, g.Material.Repeat, 0, false)[3]
 				}
 				if isCutout {
 					alpha := texAlpha

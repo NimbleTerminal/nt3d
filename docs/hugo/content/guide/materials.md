@@ -34,7 +34,7 @@ Everything else is a group, one per feature, and a group left zero is off:
 | `Holdout` | `HoldoutStyle` | How an `AlphaHoldout` surface writes its depth |
 | `UV` | `UVStyle` | Per-instance texture-coordinate offset and scale |
 
-A group's type is always its field's name with `Style` after it. The texture, `Repeat`, `Tint`, `BaseColor`, `Threshold`, `DoubleSided`, `LightMap`, and `Shader` are fields of the material itself.
+A group's type is always its field's name with `Style` after it. The texture, `Repeat`, `Tint`, `BaseColor`, `Threshold`, `DoubleSided`, `LightMap`, `Shader`, and `Layers` are fields of the material itself.
 
 Three rules hold throughout:
 
@@ -66,6 +66,34 @@ The [mipmaps demo](../demos/#mipmaps) lets you turn them off to compare. Shader 
 Averaging a cutout's alpha would thin it: far off, a strand's texels blend with the transparent texels around them, fall under the threshold, and the strand vanishes or sparkles. So a cutout samples mipmaps of its own, whose alpha is *rank-matched* to the full-size texture: at each level, the texel at a given rank takes the alpha of the texel at that rank in the full-size image, as a renderer samples it, so the share of texels above any threshold stays about what it is at full size. One chain serves every threshold at once, which [fur](../fur/) needs, since each of its layers cuts the same texture at its own height. Distant fur and leaves keep their density instead of thinning, and stop shimmering. Cutouts filter between levels but take no anisotropic taps, which would average them thin again.
 
 The chain preserves how much shows, not exactly where: a thin strand far off becomes a somewhat wider, shorter one. Thresholds of one half and above hold within a few percent; below that a coarse level shows a little more, never less. It suits alpha that is tested, not blended (transparent materials keep the ordinary chain), and a level whose texels are wider than the shapes can only approximate them: far enough off that a whole tile fits in a pixel, a cutout covering under half its texture disappears and one covering more becomes solid. Shader cutouts sample full size, as the GPU averages the chain of the picture it draws.
+
+### Layered textures
+
+Merging a city tile's walls and roofs into one mesh collapses its draw calls, but packing repeating textures into a 2D atlas leaks neighboring tiles across mipmap levels and wrap seams. `NewTextureArray`, `NewNormalMapArray`, and `NewORMMapArray` instead build a layered `*Texture` (`texture_2d_array<f32>` on WebGPU, per-layer mip chains in software) where every layer keeps its own full `[0, 1]` UV domain, `Repeat` wrap, anisotropic mip chain, and coverage-preserving cutout chain:
+
+```go
+albedo, err := nt3d.NewTextureArray([]image.Image{brickImg, slateImg}, nt3d.TextureOptions{})
+normals, err := nt3d.NewNormalMapArray([]image.Image{brickNormal, slateNormal}, nt3d.TextureOptions{})
+orm, err := nt3d.NewORMMapArray([]image.Image{brickORM, slateORM}, nt3d.TextureOptions{})
+layers, err := nt3d.NewLayerTable([]nt3d.LayerStyle{
+    {Roughness: 0.9},
+    {Roughness: 0.45, NoNormal: true},
+})
+
+tile.Layer = vertexLayers // []uint16, one layer index per vertex (nil means layer 0)
+tile.Material = &nt3d.Material{
+    Shading: nt3d.ShadePBR,
+    Texture: albedo,
+    Repeat:  true,
+    Normal:  nt3d.NormalStyle{Map: normals},
+    PBR:     nt3d.PBRStyle{Roughness: 1, ORMMap: orm, ORMRepeat: true},
+    Layers:  layers,
+}
+```
+
+- **Construction and in-place updates.** Every image passed to `NewTextureArray`, `NewNormalMapArray`, or `NewORMMapArray` must share the first layer's width and height; a mismatch returns an error naming the first layer index that differs. `Texture.Layers()` returns `len(layers)` (`1` for ordinary textures, `0` for `nil`). `NoMipmaps`, `GPUMipmaps`, and `KeepCPU` work per layer, and `Texture.UpdateLayer(i, img)` replaces one layer's pixels and mip chain in place without rebuilding or re-uploading the others. Uploading or rendering a texture whose layer count exceeds the GPU device's `MaxTextureArrayLayers` limit returns an error rather than clamping.
+- **Per-vertex layer selection.** `Geometry.Layer` (`[]uint16`) gives each vertex's 0-based layer index, or `nil` for layer `0`. Every multi-layer map on `Material` (`Texture`, `Normal.Map`, `PBR.ORMMap`, `Emission.Map`) samples that vertex's layer; any single-layer map mixed onto the same material ignores the index and samples layer `0`. All multi-layer maps on a material (and any `Material.Layers` table) must agree on the layer count, and any vertex index out of range is rejected by validation. `Repeat`, `UV`, `NormalUV`, `Tint`, cutouts, outlines, crease lines, `MergeGeometry`, `SharedGeometry`, LOD tiers, `GPUSession.SetReleaseCPU(true)`, and CPU/GPU picking work per vertex as usual.
+- **Per-layer surface scalars.** `Material.Layers` (`*LayerTable`, built once with `NewLayerTable([]LayerStyle)`) optionally scales the material's own surface multipliers by vertex layer (`NormalStrength` / `NoNormal`, `OcclusionStrength` / `NoOcclusion`, `Roughness` / `NoRoughness`, `Metallic` / `NoMetallic`, and `EmissionIntensity` / `NoEmission`, where a zero multiplier means `1`). Leaving `Material.Layers` `nil` applies `Material`'s own scalars unchanged across every layer.
 
 ## Transparency and cutouts
 

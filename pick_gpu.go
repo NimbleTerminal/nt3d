@@ -150,10 +150,11 @@ type gpuPicker struct {
 	idView    *wgpu.TextureView
 	depthView *wgpu.TextureView
 	// Meshes, boxes (and GPU boxes), points; textured meshes and
-	// cutouts, made with the textured layout, plus lazy double-sided variants.
-	mesh, box, point, pointIndexed, texture, cutout *wgpu.RenderPipeline
-	meshDouble, textureDouble, cutoutDouble         *wgpu.RenderPipeline
-	mapStarts                                       int // MapAsync calls, for tests.
+	// cutouts, made with the textured layout, plus lazy double-sided and layered variants.
+	mesh, box, point, pointIndexed, texture, cutout                  *wgpu.RenderPipeline
+	meshDouble, textureDouble, cutoutDouble                          *wgpu.RenderPipeline
+	arrayTexture, arrayCutout, arrayTextureDouble, arrayCutoutDouble *wgpu.RenderPipeline
+	mapStarts                                                        int // MapAsync calls, for tests.
 }
 
 // pending is the number of picks queued or in flight.
@@ -477,7 +478,7 @@ func (s *GPUSession) encodePicks(enc *wgpu.CommandEncoder, f Frame, target GPUTa
 // pixels[i] for columns[i]), and the copy of each column into its slot.
 func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int, pixels [][2]int) error {
 	g, p := &s.g, &s.picks
-	var needMeshDouble, needTexDouble, needCutDouble, needPointIndexed bool
+	var needMeshDouble, needTexDouble, needCutDouble, needArrayTexDouble, needArrayCutDouble, needPointIndexed bool
 	for _, d := range g.draws {
 		fd := &f.Draws[d.index]
 		geom := &fd.Geometry
@@ -488,18 +489,28 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 			continue
 		}
 		if mapped(*geom) {
-			if d.geom.batches[slotTextured].count > 0 && p.texture != nil {
-				if geom.Material != nil && geom.Material.cutout() && !fd.transmitting() {
-					needCutDouble = true
-				} else {
-					needTexDouble = true
+			if d.geom.batches[slotTextured].count > 0 {
+				if geom.Material.layered() {
+					if p.arrayTexture != nil {
+						if geom.Material != nil && geom.Material.cutout() && !fd.transmitting() {
+							needArrayCutDouble = true
+						} else {
+							needArrayTexDouble = true
+						}
+					}
+				} else if p.texture != nil {
+					if geom.Material != nil && geom.Material.cutout() && !fd.transmitting() {
+						needCutDouble = true
+					} else {
+						needTexDouble = true
+					}
 				}
 			}
 		} else if d.geom.batches[slotMesh].count > 0 {
 			needMeshDouble = true
 		}
 	}
-	if err := p.ensureDoublePipelines(s.dev, g, needMeshDouble, needTexDouble, needCutDouble, needPointIndexed); err != nil {
+	if err := p.ensureDoublePipelines(s.dev, g, needMeshDouble, needTexDouble, needCutDouble, needArrayTexDouble, needArrayCutDouble, needPointIndexed); err != nil {
 		return err
 	}
 	pass, err := g.beginRenderPass(enc, &wgpu.RenderPassDescriptor{
@@ -559,25 +570,43 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 				pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: first})
 			}
-			if b := d.geom.batches[slotTextured]; b.count > 0 && mapped(*geom) && p.texture != nil {
-				if geom.Material != nil && geom.Material.cutout() && !fd.transmitting() {
-					if double {
-						setPipeline(p.cutoutDouble)
+			if b := d.geom.batches[slotTextured]; b.count > 0 && mapped(*geom) {
+				isLayered := geom.Material.layered()
+				hasPipe := (!isLayered && p.texture != nil) || (isLayered && p.arrayTexture != nil)
+				if hasPipe {
+					if isLayered {
+						if geom.Material != nil && geom.Material.cutout() && !fd.transmitting() {
+							if double {
+								setPipeline(p.arrayCutoutDouble)
+							} else {
+								setPipeline(p.arrayCutout)
+							}
+						} else if double {
+							setPipeline(p.arrayTextureDouble)
+						} else {
+							setPipeline(p.arrayTexture)
+						}
 					} else {
-						setPipeline(p.cutout)
+						if geom.Material != nil && geom.Material.cutout() && !fd.transmitting() {
+							if double {
+								setPipeline(p.cutoutDouble)
+							} else {
+								setPipeline(p.cutout)
+							}
+						} else if double {
+							setPipeline(p.textureDouble)
+						} else {
+							setPipeline(p.texture)
+						}
 					}
-				} else if double {
-					setPipeline(p.textureDouble)
-				} else {
-					setPipeline(p.texture)
+					matBind := d.matBind
+					if matBind == nil {
+						matBind = g.materialBinds[g.materialKey(geom.Material, aniso)]
+					}
+					pass.SetBindGroup(0, d.set.binds[slotTextured], nil)
+					pass.SetBindGroup(2, matBind, nil)
+					pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: first})
 				}
-				matBind := d.matBind
-				if matBind == nil {
-					matBind = g.materialBinds[g.materialKey(geom.Material, aniso)]
-				}
-				pass.SetBindGroup(0, d.set.binds[slotTextured], nil)
-				pass.SetBindGroup(2, matBind, nil)
-				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: first})
 			}
 			if b := d.geom.batches[slotBox]; b.count > 0 {
 				setPipeline(p.box)
@@ -642,74 +671,92 @@ func (s *GPUSession) ensurePicks() (err error) {
 			}
 		}
 	}
-	pipeline := func(dst **wgpu.RenderPipeline, layout *wgpu.PipelineLayout, vertex, fragment string, cull gputypes.CullMode) error {
+	pipeline := func(dst **wgpu.RenderPipeline, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, vertex, fragment string, cull gputypes.CullMode) error {
 		if *dst != nil {
 			return nil
 		}
 		var err error
 		*dst, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 			Label: "nt3d pick " + vertex + " " + fragment, Layout: layout,
-			Vertex:       wgpu.VertexState{Module: g.shader, EntryPoint: vertex},
+			Vertex:       wgpu.VertexState{Module: shader, EntryPoint: vertex},
 			Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull},
 			DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
 			Multisample:  gputypes.DefaultMultisampleState(),
-			Fragment:     &wgpu.FragmentState{Module: g.shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: gputypes.TextureFormatRGBA32Uint, WriteMask: gputypes.ColorWriteMaskAll}}},
+			Fragment:     &wgpu.FragmentState{Module: shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: gputypes.TextureFormatRGBA32Uint, WriteMask: gputypes.ColorWriteMaskAll}}},
 		})
 		return err
 	}
-	if err = pipeline(&p.mesh, g.layout, "vs_pick_mesh", "fs_pick", gputypes.CullModeBack); err != nil {
+	if err = pipeline(&p.mesh, g.layout, g.shader, "vs_pick_mesh", "fs_pick", gputypes.CullModeBack); err != nil {
 		return err
 	}
-	if err = pipeline(&p.box, g.layout, "vs_pick_box", "fs_pick", gputypes.CullModeBack); err != nil {
+	if err = pipeline(&p.box, g.layout, g.shader, "vs_pick_box", "fs_pick", gputypes.CullModeBack); err != nil {
 		return err
 	}
-	if err = pipeline(&p.point, g.pointLayout, "vs_pick_point", "fs_pick_point", gputypes.CullModeNone); err != nil {
+	if err = pipeline(&p.point, g.pointLayout, g.shader, "vs_pick_point", "fs_pick_point", gputypes.CullModeNone); err != nil {
 		return err
 	}
 	if g.textureLayout != nil {
-		if err = pipeline(&p.texture, g.textureLayout, "vs_pick_texture", "fs_pick", gputypes.CullModeBack); err != nil {
+		if err = pipeline(&p.texture, g.textureLayout, g.shader, "vs_pick_texture", "fs_pick", gputypes.CullModeBack); err != nil {
 			return err
 		}
-		if err = pipeline(&p.cutout, g.textureLayout, "vs_pick_texture", "fs_pick_cutout", gputypes.CullModeBack); err != nil {
+		if err = pipeline(&p.cutout, g.textureLayout, g.shader, "vs_pick_texture", "fs_pick_cutout", gputypes.CullModeBack); err != nil {
+			return err
+		}
+	}
+	if g.arrayTextureLayout != nil && g.arrayShader != nil {
+		if err = pipeline(&p.arrayTexture, g.arrayTextureLayout, g.arrayShader, "vs_pick_texture", "fs_pick", gputypes.CullModeBack); err != nil {
+			return err
+		}
+		if err = pipeline(&p.arrayCutout, g.arrayTextureLayout, g.arrayShader, "vs_pick_texture", "fs_pick_cutout", gputypes.CullModeBack); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (p *gpuPicker) ensureDoublePipelines(dev *wgpu.Device, g *gpuRenderer, needMesh, needTex, needCutout, needPointIndexed bool) error {
-	makePipe := func(dst **wgpu.RenderPipeline, layout *wgpu.PipelineLayout, vertex, fragment string) error {
+func (p *gpuPicker) ensureDoublePipelines(dev *wgpu.Device, g *gpuRenderer, needMesh, needTex, needCutout, needArrayTex, needArrayCutout, needPointIndexed bool) error {
+	makePipe := func(dst **wgpu.RenderPipeline, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, vertex, fragment string) error {
 		if *dst != nil {
 			return nil
 		}
 		var err error
 		*dst, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 			Label: "nt3d pick double " + vertex + " " + fragment, Layout: layout,
-			Vertex:       wgpu.VertexState{Module: g.shader, EntryPoint: vertex},
+			Vertex:       wgpu.VertexState{Module: shader, EntryPoint: vertex},
 			Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
 			DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
 			Multisample:  gputypes.DefaultMultisampleState(),
-			Fragment:     &wgpu.FragmentState{Module: g.shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: gputypes.TextureFormatRGBA32Uint, WriteMask: gputypes.ColorWriteMaskAll}}},
+			Fragment:     &wgpu.FragmentState{Module: shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: gputypes.TextureFormatRGBA32Uint, WriteMask: gputypes.ColorWriteMaskAll}}},
 		})
 		return err
 	}
 	if needMesh {
-		if err := makePipe(&p.meshDouble, g.layout, "vs_pick_mesh", "fs_pick"); err != nil {
+		if err := makePipe(&p.meshDouble, g.layout, g.shader, "vs_pick_mesh", "fs_pick"); err != nil {
 			return err
 		}
 	}
 	if needTex && g.textureLayout != nil {
-		if err := makePipe(&p.textureDouble, g.textureLayout, "vs_pick_texture", "fs_pick"); err != nil {
+		if err := makePipe(&p.textureDouble, g.textureLayout, g.shader, "vs_pick_texture", "fs_pick"); err != nil {
 			return err
 		}
 	}
 	if needCutout && g.textureLayout != nil {
-		if err := makePipe(&p.cutoutDouble, g.textureLayout, "vs_pick_texture", "fs_pick_cutout"); err != nil {
+		if err := makePipe(&p.cutoutDouble, g.textureLayout, g.shader, "vs_pick_texture", "fs_pick_cutout"); err != nil {
+			return err
+		}
+	}
+	if needArrayTex && g.arrayTextureLayout != nil && g.arrayShader != nil {
+		if err := makePipe(&p.arrayTextureDouble, g.arrayTextureLayout, g.arrayShader, "vs_pick_texture", "fs_pick"); err != nil {
+			return err
+		}
+	}
+	if needArrayCutout && g.arrayTextureLayout != nil && g.arrayShader != nil {
+		if err := makePipe(&p.arrayCutoutDouble, g.arrayTextureLayout, g.arrayShader, "vs_pick_texture", "fs_pick_cutout"); err != nil {
 			return err
 		}
 	}
 	if needPointIndexed {
-		if err := makePipe(&p.pointIndexed, g.pointLayout, "vs_pick_point_indexed", "fs_pick_point"); err != nil {
+		if err := makePipe(&p.pointIndexed, g.pointLayout, g.shader, "vs_pick_point_indexed", "fs_pick_point"); err != nil {
 			return err
 		}
 	}
@@ -738,7 +785,11 @@ func (p *gpuPicker) close(dev *wgpu.Device) {
 		}
 		*slot = pickSlot{}
 	}
-	for _, pl := range []*wgpu.RenderPipeline{p.mesh, p.meshDouble, p.box, p.point, p.pointIndexed, p.texture, p.textureDouble, p.cutout, p.cutoutDouble} {
+	for _, pl := range []*wgpu.RenderPipeline{
+		p.mesh, p.meshDouble, p.box, p.point, p.pointIndexed,
+		p.texture, p.textureDouble, p.cutout, p.cutoutDouble,
+		p.arrayTexture, p.arrayTextureDouble, p.arrayCutout, p.arrayCutoutDouble,
+	} {
 		if pl != nil {
 			pl.Release()
 		}

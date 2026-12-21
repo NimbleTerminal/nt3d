@@ -80,13 +80,17 @@ func shadowPass(encoder *wgpu.CommandEncoder, view *wgpu.TextureView) (*wgpu.Ren
 }
 
 func (g *gpuRenderer) shadowPipeline(dev *wgpu.Device, layout *wgpu.PipelineLayout, vertex, fragment string, cull gputypes.CullMode) (*wgpu.RenderPipeline, error) {
+	return g.shadowPipelineWithShader(dev, layout, g.shader, vertex, fragment, cull)
+}
+
+func (g *gpuRenderer) shadowPipelineWithShader(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, vertex, fragment string, cull gputypes.CullMode) (*wgpu.RenderPipeline, error) {
 	label := vertex + fragment
 	if cull == gputypes.CullModeNone {
 		label += " double"
 	}
-	d := &wgpu.RenderPipelineDescriptor{Label: label, Layout: layout, Vertex: wgpu.VertexState{Module: g.shader, EntryPoint: vertex}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: gputypes.DefaultMultisampleState()}
+	d := &wgpu.RenderPipelineDescriptor{Label: label, Layout: layout, Vertex: wgpu.VertexState{Module: shader, EntryPoint: vertex}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: gputypes.DefaultMultisampleState()}
 	if fragment != "" {
-		d.Fragment = &wgpu.FragmentState{Module: g.shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: gputypes.TextureFormatR8Unorm, WriteMask: gputypes.ColorWriteMaskAll}}}
+		d.Fragment = &wgpu.FragmentState{Module: shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: gputypes.TextureFormatR8Unorm, WriteMask: gputypes.ColorWriteMaskAll}}}
 	}
 	return dev.CreateRenderPipeline(d)
 }
@@ -246,7 +250,7 @@ func (g *gpuRenderer) drawClippedShadow(pass *wgpu.RenderPassEncoder, f Frame, d
 				case double:
 					slot = 11
 				}
-				pass.SetPipeline(g.shadowScenePipeline(slot))
+				pass.SetPipeline(g.shadowScenePipeline(texturedShadowSlot(slot, geom.Material)))
 				pass.SetBindGroup(1, g.noShadow.bind, nil)
 				g.drawTexturedOffset(pass, f, d, uint32(face)<<28)
 			}

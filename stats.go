@@ -9,6 +9,7 @@ type statsBatchKey struct {
 	outline      OutlineStyle
 	texture      *Texture
 	normal       *Texture
+	layers       *LayerTable
 	displacement *VertexDisplacement
 	shader       *MaterialShader
 	doubleSided  bool
@@ -151,6 +152,7 @@ func (f Frame) statsWithDrawn(drawn []bool, scratch *StatsScratch, precomputedSp
 		if geom.Material != nil {
 			k.shader = geom.Material.Shader
 			k.doubleSided = geom.Material.DoubleSided
+			k.layers = geom.Material.Layers
 		}
 		if mapped(*geom) {
 			k.texture = baseMap(geom.Material)

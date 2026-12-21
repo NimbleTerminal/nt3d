@@ -66,6 +66,88 @@ func sceneShaderSource() string {
 	return fmt.Sprintf("const maxLights: u32 = %du;\nconst maxPointPixels: f32 = %d.0;\nconst maxReflectionProbes: u32 = %du;\nconst clipPlanes: u32 = %du;\nconst clipSlots: u32 = %du;\nconst clipSetCount: u32 = %du;\n", MaxLights, MaxPointPixels, MaxReflectionProbes, MaxClipPlanes, MaxClipSets*MaxClipPlanes, MaxClipSets) + nt3dsh.WGSL() + defaultHookPreamble + sceneShader + pickShader
 }
 
+func replaceWGSLSection(src, beginMarker, endMarker, replacement string) string {
+	i := strings.Index(src, beginMarker)
+	if i < 0 {
+		panic("nt3d: missing WGSL marker " + beginMarker)
+	}
+	rest := src[i+len(beginMarker):]
+	j := strings.Index(rest, endMarker)
+	if j < 0 {
+		panic("nt3d: missing WGSL marker " + endMarker)
+	}
+	return src[:i] + replacement + rest[j+len(endMarker):]
+}
+
+const (
+	layeredScalarsWGSL = `
+@group(2) @binding(10) var<storage, read> nt3dLayerStyles: array<vec4<f32>>;
+fn layerFactorsA(layer:u32)->vec4<f32> {
+ let n=arrayLength(&nt3dLayerStyles)/2u;
+ if n==0u {return vec4<f32>(1.0);}
+ return nt3dLayerStyles[min(layer,n-1u)*2u];
+}
+fn layerEmissiveMul(layer:u32)->f32 {
+ let n=arrayLength(&nt3dLayerStyles)/2u;
+ if n==0u {return 1.0;}
+ return nt3dLayerStyles[min(layer,n-1u)*2u+1u].x;
+}`
+
+	layeredMapDeclWGSL = `
+@group(2) @binding(0) var mapTexture: texture_2d_array<f32>;
+@group(2) @binding(1) var mapSampler: sampler;`
+
+	layeredSampleMapWGSL = `
+fn sampleMap(layer:u32,uv:vec2<f32>,gx:vec2<f32>,gy:vec2<f32>,manual:f32)->vec4<f32> {
+ let li=i32(min(layer,max(1u,textureNumLayers(mapTexture))-1u));
+ if manual<0.5 {return textureSampleGrad(mapTexture,mapSampler,uv,li,gx,gy);}
+ let size=vec2<i32>(textureDimensions(mapTexture,0));
+ let p=uv*vec2<f32>(size)-0.5;let f=floor(p);let t=p-f;let i=vec2<i32>(f);
+ let i0=((i%size)+size)%size;let i1=(((i+1)%size)+size)%size;
+ let a=textureLoad(mapTexture,i0,li,0);let b=textureLoad(mapTexture,vec2<i32>(i1.x,i0.y),li,0);
+ let c=textureLoad(mapTexture,vec2<i32>(i0.x,i1.y),li,0);let d=textureLoad(mapTexture,i1,li,0);
+ return mix(mix(a,b,t.x),mix(c,d,t.x),t.y);
+}`
+
+	layeredPBRMapsWGSL = `
+@group(2) @binding(2) var normalTexture: texture_2d_array<f32>;
+@group(2) @binding(3) var normalSampler: sampler;
+@group(2) @binding(4) var ormTexture: texture_2d_array<f32>;
+@group(2) @binding(5) var ormSampler: sampler;
+@group(2) @binding(6) var emissiveTexture: texture_2d_array<f32>;
+@group(2) @binding(7) var emissiveSampler: sampler;
+fn sampleORM(layer:u32,uv:vec2<f32>,gx:vec2<f32>,gy:vec2<f32>)->vec3<f32> {
+ let li=i32(min(layer,max(1u,textureNumLayers(ormTexture))-1u));
+ return textureSampleGrad(ormTexture,ormSampler,uv,li,gx,gy).rgb;
+}
+fn sampleEmissive(layer:u32,uv:vec2<f32>,gx:vec2<f32>,gy:vec2<f32>)->vec3<f32> {
+ let li=i32(min(layer,max(1u,textureNumLayers(emissiveTexture))-1u));
+ return textureSampleGrad(emissiveTexture,emissiveSampler,uv,li,gx,gy).rgb;
+}`
+
+	layeredNormalTapWGSL = `
+fn normalFlowTap(layer:u32,at:vec2<f32>,gx:vec2<f32>,gy:vec2<f32>,repeat:f32)->vec3<f32> {
+ let li=i32(min(layer,max(1u,textureNumLayers(normalTexture))-1u));
+ var uv=at;
+ if repeat<0.5 {let half=vec2<f32>(0.5)/vec2<f32>(textureDimensions(normalTexture));uv=clamp(uv,half,vec2<f32>(1.0)-half);}
+ return textureSampleGrad(normalTexture,normalSampler,uv,li,gx,gy).rgb;
+}`
+)
+
+func toLayeredWGSL(src string) string {
+	src = replaceWGSLSection(src, "// BEGIN_LAYER_SCALARS_2D", "// END_LAYER_SCALARS_2D", layeredScalarsWGSL)
+	src = replaceWGSLSection(src, "// BEGIN_MAP_2D", "// END_MAP_2D", layeredMapDeclWGSL)
+	src = replaceWGSLSection(src, "// BEGIN_SAMPLE_MAP_2D", "// END_SAMPLE_MAP_2D", layeredSampleMapWGSL)
+	src = replaceWGSLSection(src, "// BEGIN_PBR_MAPS_2D", "// END_PBR_MAPS_2D", layeredPBRMapsWGSL)
+	src = replaceWGSLSection(src, "// BEGIN_NORMAL_TAP_2D", "// END_NORMAL_TAP_2D", layeredNormalTapWGSL)
+	return src
+}
+
+func layeredSceneShaderSource() string {
+	body := toLayeredWGSL(stripPointOnlyWGSL(sceneShader + pickShader))
+	return fmt.Sprintf("const maxLights: u32 = %du;\nconst maxPointPixels: f32 = %d.0;\nconst maxReflectionProbes: u32 = %du;\nconst clipPlanes: u32 = %du;\nconst clipSlots: u32 = %du;\nconst clipSetCount: u32 = %du;\n", MaxLights, MaxPointPixels, MaxReflectionProbes, MaxClipPlanes, MaxClipSets*MaxClipPlanes, MaxClipSets) + nt3dsh.WGSL() + defaultHookPreamble + body
+}
+
 // uniformSize is the scene uniform's bytes: matrix, viewport, sky ambient
 // and light count, eye, forward, fog, fog color, ground ambient, and
 // MaxLights lights of three vec4s each, shadow matrix and lookup params,
@@ -87,23 +169,28 @@ type gpuBatch struct {
 }
 
 type scenePipelineSet struct {
-	pipelines               [slotPipelines]*wgpu.RenderPipeline
-	meshDoublePipeline      *wgpu.RenderPipeline
-	holdoutPipeline         *wgpu.RenderPipeline
-	holdoutDoublePipeline   *wgpu.RenderPipeline
-	blendPipelines          [2]*wgpu.RenderPipeline
-	pointBlends             [2][4]*wgpu.RenderPipeline // by blend, then shape; [0][resolvedSplats] draws the shared slot's resolved splats
-	dropPipeline            *wgpu.RenderPipeline
-	outlinePipelines        [11]*wgpu.RenderPipeline
-	texturePipeline         *wgpu.RenderPipeline
-	textureDoublePipeline   *wgpu.RenderPipeline
-	cutoutPipeline          *wgpu.RenderPipeline
-	cutoutDoublePipeline    *wgpu.RenderPipeline
-	textureBlends           [2]*wgpu.RenderPipeline
-	spritePipelines         [3]*wgpu.RenderPipeline
-	gpuPointIndexedPipeline *wgpu.RenderPipeline
-	gpuPointAddIndexed      [2]*wgpu.RenderPipeline
-	environmentPipeline     *wgpu.RenderPipeline
+	pipelines                  [slotPipelines]*wgpu.RenderPipeline
+	meshDoublePipeline         *wgpu.RenderPipeline
+	holdoutPipeline            *wgpu.RenderPipeline
+	holdoutDoublePipeline      *wgpu.RenderPipeline
+	blendPipelines             [2]*wgpu.RenderPipeline
+	pointBlends                [2][4]*wgpu.RenderPipeline // by blend, then shape; [0][resolvedSplats] draws the shared slot's resolved splats
+	dropPipeline               *wgpu.RenderPipeline
+	outlinePipelines           [17]*wgpu.RenderPipeline
+	texturePipeline            *wgpu.RenderPipeline
+	textureDoublePipeline      *wgpu.RenderPipeline
+	cutoutPipeline             *wgpu.RenderPipeline
+	cutoutDoublePipeline       *wgpu.RenderPipeline
+	textureBlends              [2]*wgpu.RenderPipeline
+	arrayTexturePipeline       *wgpu.RenderPipeline
+	arrayTextureDoublePipeline *wgpu.RenderPipeline
+	arrayCutoutPipeline        *wgpu.RenderPipeline
+	arrayCutoutDoublePipeline  *wgpu.RenderPipeline
+	arrayTextureBlends         [2]*wgpu.RenderPipeline
+	spritePipelines            [3]*wgpu.RenderPipeline
+	gpuPointIndexedPipeline    *wgpu.RenderPipeline
+	gpuPointAddIndexed         [2]*wgpu.RenderPipeline
+	environmentPipeline        *wgpu.RenderPipeline
 }
 
 func (ps *scenePipelineSet) release() {
@@ -117,6 +204,10 @@ func (ps *scenePipelineSet) release() {
 		ps.cutoutDoublePipeline,
 		ps.texturePipeline,
 		ps.textureDoublePipeline,
+		ps.arrayCutoutPipeline,
+		ps.arrayCutoutDoublePipeline,
+		ps.arrayTexturePipeline,
+		ps.arrayTextureDoublePipeline,
 		ps.gpuPointIndexedPipeline,
 	} {
 		if p != nil {
@@ -130,6 +221,7 @@ func (ps *scenePipelineSet) release() {
 		ps.pointBlends[1][:],
 		ps.outlinePipelines[:],
 		ps.textureBlends[:],
+		ps.arrayTextureBlends[:],
 		ps.spritePipelines[:],
 		ps.gpuPointAddIndexed[:],
 	) {
@@ -148,77 +240,82 @@ func multisampleState(samples int) gputypes.MultisampleState {
 }
 
 type gpuShared struct {
-	mu                     sync.Mutex
-	refs                   int
-	shader                 *wgpu.ShaderModule
-	bindLayout             *wgpu.BindGroupLayout
-	shadowLayout           *wgpu.BindGroupLayout
-	layout                 *wgpu.PipelineLayout
-	pointBindLayout        *wgpu.BindGroupLayout
-	pointLayout            *wgpu.PipelineLayout
-	msaaSets               [2]scenePipelineSet
-	zeros, zeroRun         *wgpu.Buffer
-	shadowPipelines        [12]*wgpu.RenderPipeline
-	materialBindLayout     *wgpu.BindGroupLayout
-	spriteBindLayout       *wgpu.BindGroupLayout
-	textureLayout          *wgpu.PipelineLayout
-	spriteLayout           *wgpu.PipelineLayout
-	hookBindLayout         *wgpu.BindGroupLayout
-	hookLayout             *wgpu.PipelineLayout
-	hookPrograms           map[hookProgramKey]*gpuHookProgram
-	hookClock              uint64 // Frames prepared on the device; see hookProgramIdleFrames.
-	procDownShader         *wgpu.ShaderModule
-	procDownGroup          *wgpu.BindGroupLayout
-	procDownLayout         *wgpu.PipelineLayout
-	procDownPipes          [2]*wgpu.RenderPipeline
-	environmentUniform     *wgpu.BindGroupLayout
-	skinLayout             *wgpu.BindGroupLayout
-	skinPipeline           *wgpu.ComputePipeline
-	sortKeyLayout          *wgpu.BindGroupLayout
-	sortKeyClusteredLayout *wgpu.BindGroupLayout
-	sortLayout             *wgpu.BindGroupLayout
-	sortRunLayout          *wgpu.BindGroupLayout
-	sortResolveLayout      *wgpu.BindGroupLayout
-	sortResolvePipeline    *wgpu.ComputePipeline
-	sortResolveClustered   *wgpu.ComputePipeline
-	sortKeyPipeline        *wgpu.ComputePipeline
-	sortKeyClustered       *wgpu.ComputePipeline
-	sortHistPipeline       *wgpu.ComputePipeline
-	sortScanPipeline       *wgpu.ComputePipeline
-	sortScatterPipeline    *wgpu.ComputePipeline
-	sortCountPipeline      *wgpu.ComputePipeline
-	sortRunPipeline        *wgpu.ComputePipeline
-	resolveShader          *wgpu.ShaderModule
-	resolveGroup           *wgpu.BindGroupLayout
-	resolveSampledGroup    *wgpu.BindGroupLayout
-	resolveLayout          *wgpu.PipelineLayout
-	resolvePipelines       map[resolveKey]*wgpu.RenderPipeline
-	depthPickLayouts       [2]*wgpu.BindGroupLayout
-	depthPickPipelines     [2]*wgpu.ComputePipeline
-	post                   gpuPostShared
-	oit                    gpuOITShared
-	volume                 gpuVolumeShared
-	geometries             map[geometryKey]*sharedGeometry
-	textures               map[textureKey]*sharedTexture
-	texData                map[sharedTexDataKey]*sharedTexData
-	environments           map[envTextureKey]*gpuEnvironmentTexture
-	releasedTexData        map[releasedTexKey]*sharedTexData
-	releasedGeoms          map[uint64]*sharedGeometry
-	deferredTexIDs         []uint64
-	deferredGeomIDs        []uint64
-	closed                 bool
-	releaseCPU             atomic.Bool
-	skipReleasedCPU        atomic.Bool
-	releasedCPUBytes       atomic.Int64
-	encodeUploadBytes      atomic.Int64
-	encodeUploadGeoms      atomic.Int64
-	encodeUploadTextures   atomic.Int64
-	stageUploadBytes       atomic.Int64
-	stageUploadGeoms       atomic.Int64
-	stageUploadTextures    atomic.Int64
-	deferredGPUTextures    atomic.Int64
-	stageUploadNanos       atomic.Int64
-	skippedReleasedCPU     atomic.Int64
+	mu                      sync.Mutex
+	refs                    int
+	shader                  *wgpu.ShaderModule
+	bindLayout              *wgpu.BindGroupLayout
+	shadowLayout            *wgpu.BindGroupLayout
+	layout                  *wgpu.PipelineLayout
+	pointBindLayout         *wgpu.BindGroupLayout
+	pointLayout             *wgpu.PipelineLayout
+	msaaSets                [2]scenePipelineSet
+	zeros, zeroRun          *wgpu.Buffer
+	shadowPipelines         [18]*wgpu.RenderPipeline
+	materialBindLayout      *wgpu.BindGroupLayout
+	spriteBindLayout        *wgpu.BindGroupLayout
+	textureLayout           *wgpu.PipelineLayout
+	spriteLayout            *wgpu.PipelineLayout
+	arrayShader             *wgpu.ShaderModule
+	arrayMaterialBindLayout *wgpu.BindGroupLayout
+	arrayTextureLayout      *wgpu.PipelineLayout
+	arrayHookLayout         *wgpu.PipelineLayout
+	defaultLayerBuffer      *wgpu.Buffer
+	hookBindLayout          *wgpu.BindGroupLayout
+	hookLayout              *wgpu.PipelineLayout
+	hookPrograms            map[hookProgramKey]*gpuHookProgram
+	hookClock               uint64 // Frames prepared on the device; see hookProgramIdleFrames.
+	procDownShader          *wgpu.ShaderModule
+	procDownGroup           *wgpu.BindGroupLayout
+	procDownLayout          *wgpu.PipelineLayout
+	procDownPipes           [2]*wgpu.RenderPipeline
+	environmentUniform      *wgpu.BindGroupLayout
+	skinLayout              *wgpu.BindGroupLayout
+	skinPipeline            *wgpu.ComputePipeline
+	sortKeyLayout           *wgpu.BindGroupLayout
+	sortKeyClusteredLayout  *wgpu.BindGroupLayout
+	sortLayout              *wgpu.BindGroupLayout
+	sortRunLayout           *wgpu.BindGroupLayout
+	sortResolveLayout       *wgpu.BindGroupLayout
+	sortResolvePipeline     *wgpu.ComputePipeline
+	sortResolveClustered    *wgpu.ComputePipeline
+	sortKeyPipeline         *wgpu.ComputePipeline
+	sortKeyClustered        *wgpu.ComputePipeline
+	sortHistPipeline        *wgpu.ComputePipeline
+	sortScanPipeline        *wgpu.ComputePipeline
+	sortScatterPipeline     *wgpu.ComputePipeline
+	sortCountPipeline       *wgpu.ComputePipeline
+	sortRunPipeline         *wgpu.ComputePipeline
+	resolveShader           *wgpu.ShaderModule
+	resolveGroup            *wgpu.BindGroupLayout
+	resolveSampledGroup     *wgpu.BindGroupLayout
+	resolveLayout           *wgpu.PipelineLayout
+	resolvePipelines        map[resolveKey]*wgpu.RenderPipeline
+	depthPickLayouts        [2]*wgpu.BindGroupLayout
+	depthPickPipelines      [2]*wgpu.ComputePipeline
+	post                    gpuPostShared
+	oit                     gpuOITShared
+	volume                  gpuVolumeShared
+	geometries              map[geometryKey]*sharedGeometry
+	textures                map[textureKey]*sharedTexture
+	texData                 map[sharedTexDataKey]*sharedTexData
+	environments            map[envTextureKey]*gpuEnvironmentTexture
+	releasedTexData         map[releasedTexKey]*sharedTexData
+	releasedGeoms           map[uint64]*sharedGeometry
+	deferredTexIDs          []uint64
+	deferredGeomIDs         []uint64
+	closed                  bool
+	releaseCPU              atomic.Bool
+	skipReleasedCPU         atomic.Bool
+	releasedCPUBytes        atomic.Int64
+	encodeUploadBytes       atomic.Int64
+	encodeUploadGeoms       atomic.Int64
+	encodeUploadTextures    atomic.Int64
+	stageUploadBytes        atomic.Int64
+	stageUploadGeoms        atomic.Int64
+	stageUploadTextures     atomic.Int64
+	deferredGPUTextures     atomic.Int64
+	stageUploadNanos        atomic.Int64
+	skippedReleasedCPU      atomic.Int64
 }
 
 func releaseTexDataResources(td *sharedTexData) {
@@ -227,6 +324,9 @@ func releaseTexDataResources(td *sharedTexData) {
 	}
 	releaseProceduralMips(td.gpuMips)
 	td.gpuMips = nil
+	if td.arrayView != nil && td.arrayView != td.view {
+		td.arrayView.Release()
+	}
 	if td.view != nil {
 		td.view.Release()
 	}
@@ -471,6 +571,10 @@ func (s *gpuShared) copyTo(g *gpuRenderer) {
 	g.spriteBindLayout = s.spriteBindLayout
 	g.textureLayout = s.textureLayout
 	g.spriteLayout = s.spriteLayout
+	g.arrayShader = s.arrayShader
+	g.arrayMaterialBindLayout = s.arrayMaterialBindLayout
+	g.arrayTextureLayout = s.arrayTextureLayout
+	g.arrayHookLayout = s.arrayHookLayout
 	g.hookBindLayout = s.hookBindLayout
 	g.hookLayout = s.hookLayout
 	g.procDownGroup = s.procDownGroup
@@ -565,6 +669,10 @@ func (s *gpuShared) release() {
 		prog.release()
 		delete(s.hookPrograms, pk)
 	}
+	if s.arrayHookLayout != nil {
+		s.arrayHookLayout.Release()
+		s.arrayHookLayout = nil
+	}
 	if s.hookLayout != nil {
 		s.hookLayout.Release()
 		s.hookLayout = nil
@@ -572,6 +680,22 @@ func (s *gpuShared) release() {
 	if s.hookBindLayout != nil {
 		s.hookBindLayout.Release()
 		s.hookBindLayout = nil
+	}
+	if s.arrayTextureLayout != nil {
+		s.arrayTextureLayout.Release()
+		s.arrayTextureLayout = nil
+	}
+	if s.arrayMaterialBindLayout != nil {
+		s.arrayMaterialBindLayout.Release()
+		s.arrayMaterialBindLayout = nil
+	}
+	if s.arrayShader != nil {
+		s.arrayShader.Release()
+		s.arrayShader = nil
+	}
+	if s.defaultLayerBuffer != nil {
+		s.defaultLayerBuffer.Release()
+		s.defaultLayerBuffer = nil
 	}
 	if s.spriteLayout != nil {
 		s.spriteLayout.Release()
@@ -677,50 +801,59 @@ func (s *gpuShared) release() {
 }
 
 type gpuRenderer struct {
-	probeTextures          [MaxReflectionProbes]*gpuEnvironmentTexture
-	aoPrepassBinds         []*wgpu.BindGroup // Keep encoded prepass bindings alive through submission.
-	lightingAO             *wgpu.TextureView // Borrowed post texture; nil disables screen-space AO.
-	shared                 *gpuShared
-	msaaSets               [2]scenePipelineSet
-	sampleIdx              int
-	screen                 sceneSnapshot
-	reflection             reflectionTexture
-	environmentSource      *Environment
-	environmentTexture     *gpuEnvironmentTexture
-	environmentUniform     *wgpu.BindGroupLayout
-	environmentPipeline    *wgpu.RenderPipeline
-	environmentBind        *wgpu.BindGroup
-	skinPipeline           *wgpu.ComputePipeline
-	skinLayout             *wgpu.BindGroupLayout
-	sort                   gpuSort   // The frame-wide blended point sort.
-	plan                   blendPlan // The frame's blended work, as the sort and the draws see it.
-	lod                    lodPlan   // The splats of plan's slots the sort keys: its points are their total.
-	dropPipeline           *wgpu.RenderPipeline
-	outlinePipelines       [11]*wgpu.RenderPipeline
-	creaseFrame            uint64 // Counts frames, to tell which crease edges are in use.
-	shadowLayout           *wgpu.BindGroupLayout
-	noShadow, shadowTarget shadowTarget
-	shadowActive           bool
-	shadowPipelines        [12]*wgpu.RenderPipeline
-	materialBindLayout     *wgpu.BindGroupLayout
-	spriteBindLayout       *wgpu.BindGroupLayout
-	textureLayout          *wgpu.PipelineLayout
-	hookBindLayout         *wgpu.BindGroupLayout
-	hookLayout             *wgpu.PipelineLayout
-	hookUniforms           map[hookUniformKey]*wgpu.Buffer
-	hookBinds              map[hookBindKey]*wgpu.BindGroup
-	texturePipeline        *wgpu.RenderPipeline
-	textureDoublePipeline  *wgpu.RenderPipeline
-	cutoutPipeline         *wgpu.RenderPipeline
-	cutoutDoublePipeline   *wgpu.RenderPipeline
-	procDownGroup          *wgpu.BindGroupLayout
-	procDownPipes          [2]*wgpu.RenderPipeline
+	probeTextures              [MaxReflectionProbes]*gpuEnvironmentTexture
+	aoPrepassBinds             []*wgpu.BindGroup // Keep encoded prepass bindings alive through submission.
+	lightingAO                 *wgpu.TextureView // Borrowed post texture; nil disables screen-space AO.
+	shared                     *gpuShared
+	msaaSets                   [2]scenePipelineSet
+	sampleIdx                  int
+	screen                     sceneSnapshot
+	reflection                 reflectionTexture
+	environmentSource          *Environment
+	environmentTexture         *gpuEnvironmentTexture
+	environmentUniform         *wgpu.BindGroupLayout
+	environmentPipeline        *wgpu.RenderPipeline
+	environmentBind            *wgpu.BindGroup
+	skinPipeline               *wgpu.ComputePipeline
+	skinLayout                 *wgpu.BindGroupLayout
+	sort                       gpuSort   // The frame-wide blended point sort.
+	plan                       blendPlan // The frame's blended work, as the sort and the draws see it.
+	lod                        lodPlan   // The splats of plan's slots the sort keys: its points are their total.
+	dropPipeline               *wgpu.RenderPipeline
+	outlinePipelines           [17]*wgpu.RenderPipeline
+	creaseFrame                uint64 // Counts frames, to tell which crease edges are in use.
+	shadowLayout               *wgpu.BindGroupLayout
+	noShadow, shadowTarget     shadowTarget
+	shadowActive               bool
+	shadowPipelines            [18]*wgpu.RenderPipeline
+	materialBindLayout         *wgpu.BindGroupLayout
+	spriteBindLayout           *wgpu.BindGroupLayout
+	textureLayout              *wgpu.PipelineLayout
+	arrayShader                *wgpu.ShaderModule
+	arrayMaterialBindLayout    *wgpu.BindGroupLayout
+	arrayTextureLayout         *wgpu.PipelineLayout
+	arrayHookLayout            *wgpu.PipelineLayout
+	hookBindLayout             *wgpu.BindGroupLayout
+	hookLayout                 *wgpu.PipelineLayout
+	hookUniforms               map[hookUniformKey]*wgpu.Buffer
+	hookBinds                  map[hookBindKey]*wgpu.BindGroup
+	texturePipeline            *wgpu.RenderPipeline
+	textureDoublePipeline      *wgpu.RenderPipeline
+	cutoutPipeline             *wgpu.RenderPipeline
+	cutoutDoublePipeline       *wgpu.RenderPipeline
+	arrayTexturePipeline       *wgpu.RenderPipeline
+	arrayTextureDoublePipeline *wgpu.RenderPipeline
+	arrayCutoutPipeline        *wgpu.RenderPipeline
+	arrayCutoutDoublePipeline  *wgpu.RenderPipeline
+	procDownGroup              *wgpu.BindGroupLayout
+	procDownPipes              [2]*wgpu.RenderPipeline
 	// Transparent meshes' back faces, then front faces: untextured and textured.
 	meshDoublePipeline    *wgpu.RenderPipeline
 	holdoutPipeline       *wgpu.RenderPipeline
 	holdoutDoublePipeline *wgpu.RenderPipeline
 	blendPipelines        [2]*wgpu.RenderPipeline
 	textureBlends         [2]*wgpu.RenderPipeline
+	arrayTextureBlends    [2]*wgpu.RenderPipeline
 	// Points bind their records and order in place of items: opaque points
 	// through pipelines[0], blended ones through pointBlends, alpha then
 	// additive, hard then soft then Gaussian. Alpha points read the sort's
@@ -738,6 +871,8 @@ type gpuRenderer struct {
 	textures            map[textureKey]*gpuTexture // Image textures, by addressing.
 	procedural          map[proceduralKey]*proceduralTexture
 	materialBinds       map[materialBindKey]*wgpu.BindGroup
+	layerBuffers        map[uint64]*wgpu.Buffer
+	arrayLayerLimit     uint32 // Override for device MaxTextureArrayLayers in tests; 0 queries device.
 	geometries          map[geometryKey]*gpuGeometry
 	texRetireSeq        map[uint64]uint64
 	geomRetireSeq       map[uint64]uint64
@@ -1663,16 +1798,16 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 							pipe = g.hookPipelineFor(geom, kind)
 						}
 						if pipe == nil {
+							basePipe := pipeTexture
 							switch {
 							case cutout && double:
-								pipe = g.scenePipeline(pipeCutoutDouble)
+								basePipe = pipeCutoutDouble
 							case cutout:
-								pipe = g.scenePipeline(pipeCutout)
+								basePipe = pipeCutout
 							case double:
-								pipe = g.scenePipeline(pipeTextureDouble)
-							default:
-								pipe = g.scenePipeline(pipeTexture)
+								basePipe = pipeTextureDouble
 							}
+							pipe = g.scenePipeline(texturedScenePipe(basePipe, geom.Material))
 						}
 						setPipe(pipe)
 						g.drawTextured(pass, f, d)
@@ -1821,23 +1956,28 @@ func (g *gpuRenderer) multisample() gputypes.MultisampleState {
 
 func (g *gpuRenderer) currentPipelineSet() scenePipelineSet {
 	return scenePipelineSet{
-		pipelines:               g.pipelines,
-		meshDoublePipeline:      g.meshDoublePipeline,
-		holdoutPipeline:         g.holdoutPipeline,
-		holdoutDoublePipeline:   g.holdoutDoublePipeline,
-		blendPipelines:          g.blendPipelines,
-		pointBlends:             g.pointBlends,
-		dropPipeline:            g.dropPipeline,
-		outlinePipelines:        g.outlinePipelines,
-		texturePipeline:         g.texturePipeline,
-		textureDoublePipeline:   g.textureDoublePipeline,
-		cutoutPipeline:          g.cutoutPipeline,
-		cutoutDoublePipeline:    g.cutoutDoublePipeline,
-		textureBlends:           g.textureBlends,
-		spritePipelines:         g.spritePipelines,
-		gpuPointIndexedPipeline: g.gpuPointIndexedPipe,
-		gpuPointAddIndexed:      g.gpuPointAddIndexed,
-		environmentPipeline:     g.environmentPipeline,
+		pipelines:                  g.pipelines,
+		meshDoublePipeline:         g.meshDoublePipeline,
+		holdoutPipeline:            g.holdoutPipeline,
+		holdoutDoublePipeline:      g.holdoutDoublePipeline,
+		blendPipelines:             g.blendPipelines,
+		pointBlends:                g.pointBlends,
+		dropPipeline:               g.dropPipeline,
+		outlinePipelines:           g.outlinePipelines,
+		texturePipeline:            g.texturePipeline,
+		textureDoublePipeline:      g.textureDoublePipeline,
+		cutoutPipeline:             g.cutoutPipeline,
+		cutoutDoublePipeline:       g.cutoutDoublePipeline,
+		textureBlends:              g.textureBlends,
+		arrayTexturePipeline:       g.arrayTexturePipeline,
+		arrayTextureDoublePipeline: g.arrayTextureDoublePipeline,
+		arrayCutoutPipeline:        g.arrayCutoutPipeline,
+		arrayCutoutDoublePipeline:  g.arrayCutoutDoublePipeline,
+		arrayTextureBlends:         g.arrayTextureBlends,
+		spritePipelines:            g.spritePipelines,
+		gpuPointIndexedPipeline:    g.gpuPointIndexedPipe,
+		gpuPointAddIndexed:         g.gpuPointAddIndexed,
+		environmentPipeline:        g.environmentPipeline,
 	}
 }
 
@@ -1855,6 +1995,11 @@ func (g *gpuRenderer) applyPipelineSet(ps scenePipelineSet) {
 	g.cutoutPipeline = ps.cutoutPipeline
 	g.cutoutDoublePipeline = ps.cutoutDoublePipeline
 	g.textureBlends = ps.textureBlends
+	g.arrayTexturePipeline = ps.arrayTexturePipeline
+	g.arrayTextureDoublePipeline = ps.arrayTextureDoublePipeline
+	g.arrayCutoutPipeline = ps.arrayCutoutPipeline
+	g.arrayCutoutDoublePipeline = ps.arrayCutoutDoublePipeline
+	g.arrayTextureBlends = ps.arrayTextureBlends
 	g.spritePipelines = ps.spritePipelines
 	g.gpuPointIndexedPipe = ps.gpuPointIndexedPipeline
 	g.gpuPointAddIndexed = ps.gpuPointAddIndexed
@@ -1987,6 +2132,10 @@ func (g *gpuRenderer) releaseResources() {
 		b.Release()
 		delete(g.materialBinds, mk)
 	}
+	for id, buf := range g.layerBuffers {
+		buf.Release()
+		delete(g.layerBuffers, id)
+	}
 	for src, t := range g.procedural {
 		g.releaseProcedural(t)
 		delete(g.procedural, src)
@@ -2051,6 +2200,10 @@ func (g *gpuRenderer) releaseResources() {
 	g.skinLayout = nil
 	g.spriteLayout = nil
 	g.textureLayout = nil
+	g.arrayTextureLayout = nil
+	g.arrayMaterialBindLayout = nil
+	g.arrayShader = nil
+	g.arrayHookLayout = nil
 	g.hookLayout = nil
 	g.hookBindLayout = nil
 	g.spriteBindLayout = nil
@@ -2063,7 +2216,7 @@ func (g *gpuRenderer) releaseResources() {
 	g.pointBindLayout = nil
 	g.layout = nil
 	g.bindLayout = nil
-	g.shadowPipelines = [12]*wgpu.RenderPipeline{}
+	g.shadowPipelines = [18]*wgpu.RenderPipeline{}
 	g.shadowLayout = nil
 	g.shader = nil
 	g.shared.release()

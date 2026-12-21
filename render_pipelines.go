@@ -33,7 +33,54 @@ const (
 	pipeSprite                       = pipeTextureBlend + 2                // Plus blend: opaque, alpha, or additive sprites.
 	pipeGPUPointIndexed              = pipeSprite + 3                      // Opaque GPU points indexed through Items.
 	pipeGPUPointAddIndexed           = pipeGPUPointIndexed + 1             // Plus shape (HardPoint, SoftPoint): additive GPU points indexed through Items.
+	pipeArrayTexture                 = pipeGPUPointAddIndexed + 2          // Opaque layered textured meshes.
+	pipeArrayTextureDouble           = pipeArrayTexture + 1                // Double-sided opaque layered textured meshes.
+	pipeArrayCutout                  = pipeArrayTextureDouble + 1          // Cutout layered textured meshes.
+	pipeArrayCutoutDouble            = pipeArrayCutout + 1                 // Double-sided cutout layered textured meshes.
+	pipeArrayTextureBlend            = pipeArrayCutoutDouble + 1           // Plus side: transparent layered textured meshes' back faces, then front.
 )
+
+func texturedScenePipe(base scenePipe, m *Material) scenePipe {
+	if !m.layered() {
+		return base
+	}
+	switch base {
+	case pipeTexture:
+		return pipeArrayTexture
+	case pipeTextureDouble:
+		return pipeArrayTextureDouble
+	case pipeCutout:
+		return pipeArrayCutout
+	case pipeCutoutDouble:
+		return pipeArrayCutoutDouble
+	case pipeTextureBlend, pipeTextureBlend + 1:
+		return pipeArrayTextureBlend + (base - pipeTextureBlend)
+	default:
+		return base
+	}
+}
+
+func texturedShadowSlot(slot int, m *Material) int {
+	if !m.layered() {
+		return slot
+	}
+	switch slot {
+	case 2:
+		return 12
+	case 3:
+		return 13
+	case 5:
+		return 14
+	case 6:
+		return 15
+	case 9:
+		return 16
+	case 11:
+		return 17
+	default:
+		return slot
+	}
+}
 
 // scene is where the set keeps the pipeline id names.
 func (ps *scenePipelineSet) scene(id scenePipe) **wgpu.RenderPipeline {
@@ -66,8 +113,18 @@ func (ps *scenePipelineSet) scene(id scenePipe) **wgpu.RenderPipeline {
 		return &ps.spritePipelines[id-pipeSprite]
 	case id == pipeGPUPointIndexed:
 		return &ps.gpuPointIndexedPipeline
+	case id < pipeArrayTexture:
+		return &ps.gpuPointAddIndexed[id-pipeGPUPointAddIndexed]
+	case id == pipeArrayTexture:
+		return &ps.arrayTexturePipeline
+	case id == pipeArrayTextureDouble:
+		return &ps.arrayTextureDoublePipeline
+	case id == pipeArrayCutout:
+		return &ps.arrayCutoutPipeline
+	case id == pipeArrayCutoutDouble:
+		return &ps.arrayCutoutDoublePipeline
 	}
-	return &ps.gpuPointAddIndexed[id-pipeGPUPointAddIndexed]
+	return &ps.arrayTextureBlends[id-pipeArrayTextureBlend]
 }
 
 // createScenePipeline makes the pipeline id names, at a sample count.
@@ -140,10 +197,24 @@ func (g *gpuRenderer) createScenePipeline(dev *wgpu.Device, id scenePipe, ms gpu
 		}
 	case id == pipeGPUPointIndexed:
 		return dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{Label: "indexed GPU points", Layout: g.pointLayout, Vertex: wgpu.VertexState{Module: g.shader, EntryPoint: "vs_gpu_point_indexed"}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: ms, Fragment: &wgpu.FragmentState{Module: g.shader, EntryPoint: "fs_main", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}}})
+	case id < pipeArrayTexture:
+		shape := int(id - pipeGPUPointAddIndexed)
+		fragment := [2]string{"fs_point_add", "fs_point_add_soft"}[shape]
+		return pointPipelineMS(dev, g.pointLayout, g.shader, "vs_gpu_point_indexed", fragment, true, ms)
+	case id == pipeArrayTexture, id == pipeArrayTextureDouble, id == pipeArrayCutout, id == pipeArrayCutoutDouble:
+		label, fragment := "layered textured mesh", "fs_texture"
+		if id == pipeArrayCutout || id == pipeArrayCutoutDouble {
+			label, fragment = "layered cutout mesh", "fs_cutout"
+		}
+		cull := gputypes.CullModeBack
+		if id == pipeArrayTextureDouble || id == pipeArrayCutoutDouble {
+			label = "double-sided " + label
+			cull = gputypes.CullModeNone
+		}
+		return dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{Label: label, Layout: g.arrayTextureLayout, Vertex: wgpu.VertexState{Module: g.arrayShader, EntryPoint: "vs_texture"}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: ms, Fragment: &wgpu.FragmentState{Module: g.arrayShader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}}})
 	}
-	shape := int(id - pipeGPUPointAddIndexed)
-	fragment := [2]string{"fs_point_add", "fs_point_add_soft"}[shape]
-	return pointPipelineMS(dev, g.pointLayout, g.shader, "vs_gpu_point_indexed", fragment, true, ms)
+	side := int(id - pipeArrayTextureBlend)
+	return blendPipelineMS(dev, g.arrayTextureLayout, g.arrayShader, [2]string{"vs_texture_back", "vs_texture"}[side], "fs_blend_texture", side, ms)
 }
 
 // scenePipeline is the pipeline id names at the frame's sample count, made
@@ -261,7 +332,7 @@ func (g *gpuRenderer) shadowScenePipeline(i int) *wgpu.RenderPipeline {
 	g.shared.mu.Lock()
 	defer g.shared.mu.Unlock()
 	if g.shared.shadowPipelines[i] == nil {
-		layout, vertex, fragment := g.layout, "vs_shadow_mesh", ""
+		layout, shader, vertex, fragment := g.layout, g.shader, "vs_shadow_mesh", ""
 		cull := gputypes.CullModeBack
 		switch i {
 		case 1:
@@ -288,8 +359,20 @@ func (g *gpuRenderer) shadowScenePipeline(i int) *wgpu.RenderPipeline {
 			fragment, cull = "fs_shadow_clip", gputypes.CullModeNone
 		case 11:
 			layout, vertex, fragment, cull = g.textureLayout, "vs_shadow_texture", "fs_shadow_clip", gputypes.CullModeNone
+		case 12:
+			layout, shader, vertex = g.arrayTextureLayout, g.arrayShader, "vs_shadow_texture"
+		case 13:
+			layout, shader, vertex, fragment = g.arrayTextureLayout, g.arrayShader, "vs_shadow_texture", "fs_shadow_cutout"
+		case 14:
+			layout, shader, vertex, cull = g.arrayTextureLayout, g.arrayShader, "vs_shadow_texture", gputypes.CullModeNone
+		case 15:
+			layout, shader, vertex, fragment, cull = g.arrayTextureLayout, g.arrayShader, "vs_shadow_texture", "fs_shadow_cutout", gputypes.CullModeNone
+		case 16:
+			layout, shader, vertex, fragment = g.arrayTextureLayout, g.arrayShader, "vs_shadow_texture", "fs_shadow_clip"
+		case 17:
+			layout, shader, vertex, fragment, cull = g.arrayTextureLayout, g.arrayShader, "vs_shadow_texture", "fs_shadow_clip", gputypes.CullModeNone
 		}
-		p, err := g.shadowPipeline(g.dev, layout, vertex, fragment, cull)
+		p, err := g.shadowPipelineWithShader(g.dev, layout, shader, vertex, fragment, cull)
 		if err != nil {
 			if g.pipelineErr == nil {
 				g.pipelineErr = err

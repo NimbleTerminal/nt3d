@@ -31,6 +31,21 @@ func NewNormalMapWithOptions(src image.Image, opts TextureOptions) (*Texture, er
 	return t, nil
 }
 
+// NewNormalMapArray snapshots a stack of equal-sized tangent-space RGB normal
+// images as a linear-data 2D texture array with per-layer mipmaps configured
+// by opts; see NewNormalMap and NewTextureArray.
+func NewNormalMapArray(layers []image.Image, opts TextureOptions) (*Texture, error) {
+	t, err := NewTextureArray(layers, opts)
+	if err != nil {
+		return nil, err
+	}
+	t.data = true
+	for i := 3; i < len(t.pixels); i += 4 {
+		t.pixels[i] = 255
+	}
+	return t, nil
+}
+
 func hasShaderHook(g Geometry) bool {
 	return g.Displacement != nil || (g.Material != nil && g.Material.Shader != nil)
 }
@@ -43,7 +58,7 @@ func materialOrZero(m *Material) Material {
 }
 
 func mapped(g Geometry) bool {
-	return textured(g) || hasShaderHook(g) || g.Material != nil && (g.Material.LightMap != nil || g.Material.Normal.Map != nil || g.Material.PBR.ORMMap != nil || g.Material.Emission.Map != nil)
+	return textured(g) || hasShaderHook(g) || g.Material != nil && (g.Material.LightMap != nil || g.Material.Normal.Map != nil || g.Material.PBR.ORMMap != nil || g.Material.Emission.Map != nil || g.Material.Layers != nil)
 }
 
 var whiteMap = func() *Texture {
@@ -113,6 +128,13 @@ func NewORMMapWithOptions(src image.Image, opts TextureOptions) (*Texture, error
 	return asORM(NewNormalMapWithOptions(src, opts))
 }
 
+// NewORMMapArray snapshots a stack of equal-sized linear occlusion/roughness/
+// metallic RGB images as a 2D texture array with per-layer mipmaps configured
+// by opts; see NewORMMap and NewTextureArray.
+func NewORMMapArray(layers []image.Image, opts TextureOptions) (*Texture, error) {
+	return asORM(NewNormalMapArray(layers, opts))
+}
+
 // asORM marks a linear-data texture as an ORM map, which is stored and
 // filtered as a normal map is but stands only where an ORM map does.
 func asORM(t *Texture, err error) (*Texture, error) {
@@ -144,14 +166,26 @@ func (s *Scene) SetNodeORMMap(id NodeID, t *Texture) error {
 		return fmt.Errorf("nt3d: ORM replacement requires NewORMMap and ORM-mapped geometry")
 	}
 	if len(n.lod) > 0 {
-		anyMapped, changed := false, false
+		anyMapped := false
 		for i := range n.lod {
 			lg := n.lod[i].geometry
 			if lg.Material == nil || lg.Material.PBR.ORMMap == nil {
 				continue
 			}
 			anyMapped = true
-			if lg.Material.PBR.ORMMap == t {
+			cand := *lg.Material
+			cand.PBR.ORMMap = t
+			if err := checkStoredLayerCompatibility(lg, &cand); err != nil {
+				return err
+			}
+		}
+		if !anyMapped {
+			return fmt.Errorf("nt3d: ORM replacement requires NewORMMap and ORM-mapped geometry")
+		}
+		changed := false
+		for i := range n.lod {
+			lg := n.lod[i].geometry
+			if lg.Material == nil || lg.Material.PBR.ORMMap == nil || lg.Material.PBR.ORMMap == t {
 				continue
 			}
 			g := cloneSceneGeometry(lg)
@@ -159,9 +193,6 @@ func (s *Scene) SetNodeORMMap(id NodeID, t *Texture) error {
 			g.Material.PBR.ORMMap = t
 			n.lod[i].geometry = g
 			changed = true
-		}
-		if !anyMapped {
-			return fmt.Errorf("nt3d: ORM replacement requires NewORMMap and ORM-mapped geometry")
 		}
 		if changed {
 			n.geometry = n.lod[0].geometry
@@ -174,6 +205,11 @@ func (s *Scene) SetNodeORMMap(id NodeID, t *Texture) error {
 	}
 	if n.geometry.Material.PBR.ORMMap == t {
 		return nil
+	}
+	cand := *n.geometry.Material
+	cand.PBR.ORMMap = t
+	if err := checkStoredLayerCompatibility(n.geometry, &cand); err != nil {
+		return err
 	}
 	g := cloneSceneGeometry(n.geometry)
 	g.Material = cloneMaterial(g.Material)
@@ -193,14 +229,26 @@ func (s *Scene) SetNodeEmissiveMap(id NodeID, t *Texture) error {
 		return fmt.Errorf("nt3d: emissive replacement requires a color texture and emissive-mapped geometry")
 	}
 	if len(n.lod) > 0 {
-		anyMapped, changed := false, false
+		anyMapped := false
 		for i := range n.lod {
 			lg := n.lod[i].geometry
 			if lg.Material == nil || lg.Material.Emission.Map == nil {
 				continue
 			}
 			anyMapped = true
-			if lg.Material.Emission.Map == t {
+			cand := *lg.Material
+			cand.Emission.Map = t
+			if err := checkStoredLayerCompatibility(lg, &cand); err != nil {
+				return err
+			}
+		}
+		if !anyMapped {
+			return fmt.Errorf("nt3d: emissive replacement requires a color texture and emissive-mapped geometry")
+		}
+		changed := false
+		for i := range n.lod {
+			lg := n.lod[i].geometry
+			if lg.Material == nil || lg.Material.Emission.Map == nil || lg.Material.Emission.Map == t {
 				continue
 			}
 			g := cloneSceneGeometry(lg)
@@ -208,9 +256,6 @@ func (s *Scene) SetNodeEmissiveMap(id NodeID, t *Texture) error {
 			g.Material.Emission.Map = t
 			n.lod[i].geometry = g
 			changed = true
-		}
-		if !anyMapped {
-			return fmt.Errorf("nt3d: emissive replacement requires a color texture and emissive-mapped geometry")
 		}
 		if changed {
 			n.geometry = n.lod[0].geometry
@@ -223,6 +268,11 @@ func (s *Scene) SetNodeEmissiveMap(id NodeID, t *Texture) error {
 	}
 	if n.geometry.Material.Emission.Map == t {
 		return nil
+	}
+	cand := *n.geometry.Material
+	cand.Emission.Map = t
+	if err := checkStoredLayerCompatibility(n.geometry, &cand); err != nil {
+		return err
 	}
 	g := cloneSceneGeometry(n.geometry)
 	g.Material = cloneMaterial(g.Material)
@@ -244,14 +294,26 @@ func (s *Scene) SetNodeNormalMap(id NodeID, t *Texture) error {
 		return fmt.Errorf("nt3d: normal replacement requires a normal map and normal-mapped geometry")
 	}
 	if len(n.lod) > 0 {
-		anyMapped, changed := false, false
+		anyMapped := false
 		for i := range n.lod {
 			lg := n.lod[i].geometry
 			if lg.Material == nil || lg.Material.Normal.Map == nil {
 				continue
 			}
 			anyMapped = true
-			if lg.Material.Normal.Map == t {
+			cand := *lg.Material
+			cand.Normal.Map = t
+			if err := checkStoredLayerCompatibility(lg, &cand); err != nil {
+				return err
+			}
+		}
+		if !anyMapped {
+			return fmt.Errorf("nt3d: normal replacement requires a normal map and normal-mapped geometry")
+		}
+		changed := false
+		for i := range n.lod {
+			lg := n.lod[i].geometry
+			if lg.Material == nil || lg.Material.Normal.Map == nil || lg.Material.Normal.Map == t {
 				continue
 			}
 			g := cloneSceneGeometry(lg)
@@ -259,9 +321,6 @@ func (s *Scene) SetNodeNormalMap(id NodeID, t *Texture) error {
 			g.Material.Normal.Map = t
 			n.lod[i].geometry = g
 			changed = true
-		}
-		if !anyMapped {
-			return fmt.Errorf("nt3d: normal replacement requires a normal map and normal-mapped geometry")
 		}
 		if changed {
 			n.geometry = n.lod[0].geometry
@@ -274,6 +333,11 @@ func (s *Scene) SetNodeNormalMap(id NodeID, t *Texture) error {
 	}
 	if n.geometry.Material.Normal.Map == t {
 		return nil
+	}
+	cand := *n.geometry.Material
+	cand.Normal.Map = t
+	if err := checkStoredLayerCompatibility(n.geometry, &cand); err != nil {
+		return err
 	}
 	g := cloneSceneGeometry(n.geometry)
 	g.Material = cloneMaterial(g.Material)

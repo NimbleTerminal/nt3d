@@ -144,7 +144,7 @@ func buildShadowFace(f *Frame, drawn []bool, view shadowView) *shadowMap {
 			inv, _ := world.InverseAffine()
 			normals = inv.Transpose()
 		}
-		tri := func(vertices []Vertex, indices [3]uint32, uv []UV, material *Material) {
+		tri := func(vertices []Vertex, indices [3]uint32, uv []UV, material *Material, layer int) {
 			shaderCut := material != nil && material.cutout() && material.Shader != nil
 			var corners [3]clipCorner
 			for k, i := range indices {
@@ -175,19 +175,19 @@ func buildShadowFace(f *Frame, drawn []bool, view shadowView) *shadowMap {
 				polygon = clipCorners(polygon, clip)
 			}
 			for k := 1; k+1 < len(polygon); k++ {
-				rasterShadowTriangle(f, m, [3]clipCorner{polygon[0], polygon[k], polygon[k+1]}, material)
+				rasterShadowTriangle(f, m, [3]clipCorner{polygon[0], polygon[k], polygon[k+1]}, material, layer)
 			}
 		}
 		if !transparent(&g) && !transmitting(&g) {
 			verts := displacedVertices(&g, world)
 			for i := 0; i+2 < len(g.Indices); i += 3 {
-				tri(verts, [3]uint32{g.Indices[i], g.Indices[i+1], g.Indices[i+2]}, g.UV, g.Material)
+				tri(verts, [3]uint32{g.Indices[i], g.Indices[i+1], g.Indices[i+2]}, g.UV, g.Material, vertexLayer(g.Layer, g.Indices[i]))
 			}
 		}
 		for _, box := range g.Boxes {
 			v := boxVertices(box)
 			for i := 0; i < len(v); i += 3 {
-				tri(v, [3]uint32{uint32(i), uint32(i + 1), uint32(i + 2)}, nil, nil)
+				tri(v, [3]uint32{uint32(i), uint32(i + 1), uint32(i + 2)}, nil, nil, 0)
 			}
 		}
 	}
@@ -498,7 +498,7 @@ func fitShadows(f *Frame, drawn []bool, size int) []shadowView {
 	return views
 }
 
-func rasterShadowTriangle(f *Frame, m *shadowMap, corners [3]clipCorner, material *Material) {
+func rasterShadowTriangle(f *Frame, m *shadowMap, corners [3]clipCorner, material *Material, layer int) {
 	var x, y, z [3]float32
 	for k, c := range corners {
 		if c.w <= 0 {
@@ -540,7 +540,7 @@ func rasterShadowTriangle(f *Frame, m *shadowMap, corners [3]clipCorner, materia
 				uv := UV{qa*u.U + qb*v.U + qc*w.U, qa*u.V + qb*v.V + qc*w.V}
 				tex := [4]float32{1, 1, 1, 1}
 				if material.Texture != nil {
-					tex = material.Texture.sampleLinear(uv, material.Repeat, 0, false)
+					tex = material.Texture.sampleLinearLayer(layer, uv, material.Repeat, 0, false)
 				}
 				alpha := tex[3]
 				if material.Shader != nil {

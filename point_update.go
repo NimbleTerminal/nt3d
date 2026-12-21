@@ -163,5 +163,9 @@ func validateFrameGeometry(g Geometry, st *geometryState) error {
 		}
 		g.Clusters = nil
 	}
-	return validateGeometryCert(g, st.meshCert.certifies(&g))
+	certified := st.meshCert.certifies(&g)
+	if certified && len(g.Layer) > 0 && int(st.meshCert.maxLayer) >= g.Material.layerCount() {
+		return fmt.Errorf("nt3d: vertex layer %d out of range for %d material layers", st.meshCert.maxLayer, g.Material.layerCount())
+	}
+	return validateGeometryCert(g, certified)
 }

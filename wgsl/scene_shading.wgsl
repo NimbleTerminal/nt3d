@@ -85,6 +85,10 @@ fn pbrToonSheen(n:vec3<f32>,p:vec3<f32>,l:Light,invAlpha:f32)->f32 {
 // the world position, so a flat face under a point light or a perspective
 // view blends as a curved one does. The derivatives are taken here, before
 // any branch on a varying.
+// BEGIN_LAYER_SCALARS_2D
+fn layerFactorsA(layer:u32)->vec4<f32> {let _l=layer;return vec4<f32>(1.0);}
+fn layerEmissiveMul(layer:u32)->f32 {let _l=layer;return 1.0;}
+// END_LAYER_SCALARS_2D
 fn finish(o:Out,rgb:vec3<f32>)->vec3<f32> {return shadeSurface(o,rgb,o.normal,vec3<f32>(1.0),vec3<f32>(1.0),vec4<f32>(0.0));}
 fn finishNormal(o:Out,rgb:vec3<f32>,shadeNormal:vec3<f32>)->vec3<f32> {return shadeSurface(o,rgb,shadeNormal,vec3<f32>(1.0),vec3<f32>(1.0),vec4<f32>(0.0));}
 fn shadeSurface(o:Out,rgb:vec3<f32>,shadeNormal:vec3<f32>,orm:vec3<f32>,emSample:vec3<f32>,baked:vec4<f32>)->vec3<f32> {
@@ -92,8 +96,9 @@ fn shadeSurface(o:Out,rgb:vec3<f32>,shadeNormal:vec3<f32>,orm:vec3<f32>,emSample
  let nx=dpdx(shadeNormal);let ny=dpdy(shadeNormal);
  let gnx=dpdx(o.normal);let gny=dpdy(o.normal);
  let wx=dpdx(o.world);let wy=dpdy(o.world);
+ let lf=layerFactorsA(o.layer);let emMul=layerEmissiveMul(o.layer);
  var toon=vec4<f32>(0.0);var style=vec4<f32>(0.0);var pbr=vec4<f32>(0.0);var coat=vec2<f32>(0.0);var sheen=vec4<f32>(0.0);var emissive=vec3<f32>(0.0);var specPacked=0.0;var unlit=false;
- if o.optics.w>0.5 {let inst=instances[u32(o.optics.w)-1u];toon=inst.toon;style=inst.toonStyle;pbr=inst.pbr;coat=inst.coat.xy;sheen=inst.sheen;emissive=inst.emissive.rgb;specPacked=inst.emissive.w;unlit=inst.normal[0].w>0.5;}
+ if o.optics.w>0.5 {let inst=instances[u32(o.optics.w)-1u];toon=inst.toon;style=inst.toonStyle;pbr=inst.pbr;coat=inst.coat.xy;sheen=inst.sheen;emissive=inst.emissive.rgb;specPacked=inst.emissive.w;unlit=isUnlit(inst.normal[3].z);}
  if !unlit && dot(o.normal,o.normal)>0.0 {
   let n=normalize(shadeNormal);
   let view=viewAt(o.world);
@@ -103,9 +108,9 @@ fn shadeSurface(o:Out,rgb:vec3<f32>,shadeNormal:vec3<f32>,orm:vec3<f32>,emSample
   let bands=style.x;let soft=style.y/max(bands,1.0);let shadowSoft=style.w;
   let envRefl=u.viewport.w>0.5;
   if pbr.z>=0.5 {
-   let roughness=clamp(pbr.y*orm.y,0.045,1.0);
-   let metallic=clamp(pbr.x*orm.z,0.0,1.0);
-   let ao=min(1.0+(orm.x-1.0)*pbr.w,surfaceAO(o.world));
+   let roughness=clamp(pbr.y*lf.z*orm.y,0.045,1.0);
+   let metallic=clamp(pbr.x*lf.w*orm.z,0.0,1.0);
+   let ao=min(1.0+(orm.x-1.0)*(pbr.w*lf.y),surfaceAO(o.world));
    let alpha=roughness*roughness;let a2=alpha*alpha;
    var df0=vec3<f32>(pbr.z-1.0);var specFactor=1.0;
    if specPacked>0.5 {
@@ -308,7 +313,7 @@ fn shadeSurface(o:Out,rgb:vec3<f32>,shadeNormal:vec3<f32>,orm:vec3<f32>,emSample
    }
   }
  }
- c+=emissive*emSample;
+ c+=(emissive*emMul)*emSample;
  c=mix(c,u.fogColor.rgb,fogAmount(o.world));
  return c;
 }

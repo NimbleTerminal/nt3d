@@ -24,6 +24,8 @@ type meshCertificate struct {
 	indices                  []uint32
 	uv, normalUV, lightMapUV []UV
 	tangents                 []Tangent
+	layer                    []uint16
+	maxLayer                 uint16
 	certifiedSplit           bool
 	splitOutlines            bool
 }
@@ -40,6 +42,8 @@ func newMeshCertificate(g *Geometry, splitOutlines bool) meshCertificate {
 		normalUV:       g.NormalUV,
 		lightMapUV:     g.LightMapUV,
 		tangents:       g.Tangents,
+		layer:          g.Layer,
+		maxLayer:       maxVertexLayer(g.Layer),
 		certifiedSplit: true,
 		splitOutlines:  splitOutlines,
 	}
@@ -51,7 +55,8 @@ func (c meshCertificate) certifies(g *Geometry) bool {
 		sameSlice(g.Indices, c.indices) &&
 		sameSlice(g.UV, c.uv) &&
 		sameSlice(g.NormalUV, c.normalUV) && sameSlice(g.LightMapUV, c.lightMapUV) &&
-		sameSlice(g.Tangents, c.tangents)
+		sameSlice(g.Tangents, c.tangents) &&
+		sameSlice(g.Layer, c.layer)
 }
 
 // splitOutlines reports whether g's outline needs vertices that share a

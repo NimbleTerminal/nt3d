@@ -1,5 +1,5 @@
 @vertex fn vs_box(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return boxOutput(vi,ii);}
-struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>, @location(1) cut:f32, @location(2) @interpolate(flat) repeat:f32, @location(3) world:vec3<f32>, @location(4) normal:vec3<f32>, @location(5) color:vec3<f32>, @location(6) @interpolate(flat) cutSet:f32 };
+struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>, @location(1) cut:f32, @location(2) @interpolate(flat) repeat:f32, @location(3) world:vec3<f32>, @location(4) normal:vec3<f32>, @location(5) color:vec3<f32>, @location(6) @interpolate(flat) cutSet:f32, @location(7) @interpolate(flat) layer:u32 };
 @vertex fn vs_shadow_mesh(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->ShadowOut {
  let world=instances[ii].world*vec4<f32>(items[vi&0x0fffffffu].a.xyz,1.0);
  var o:ShadowOut;o.clip=u.pointShadows[vi>>28u]*world;o.world=world.xyz;o.cutSet=f32(clipSet(instances[ii].normal[3].z));return o;
@@ -16,7 +16,7 @@ struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>,
  }
  let world=(inst.world*vec4<f32>(pos,1.0)).xyz;
  var o:ShadowOut;o.clip=u.pointShadows[vi>>28u]*vec4<f32>(world,1.0);
- o.uv=instanceUV(rawUV,ii);o.cut=p.color.x;o.world=world;o.cutSet=f32(clipSet(inst.normal[3].z));
+ o.uv=instanceUV(rawUV,ii);o.cut=p.color.x;o.world=world;o.cutSet=f32(clipSet(inst.normal[3].z));o.layer=u32(p.color.w);
  let flags=u32(p.color.y);
  o.repeat=select(0.0,1.0,(flags&1u)!=0u && procedural(inst.normal[3].z));
  if nt3dHasMaterial {
@@ -34,7 +34,7 @@ struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>,
 // unless its write mask is zero, which the browser binding cannot say (it
 // omits a zero mask, and the default is every channel). So it is written.
 @fragment fn fs_shadow_cutout(@builtin(front_facing) front:bool,o:ShadowOut)->@location(0) vec4<f32> {
- let t=sampleMap(o.uv,vec2<f32>(0.0),vec2<f32>(0.0),o.repeat);
+ let t=sampleMap(o.layer,o.uv,vec2<f32>(0.0),vec2<f32>(0.0),o.repeat);
  var a=t.a;
  if nt3dHasMaterial {
   var n=vec3<f32>(0.0);if dot(o.normal,o.normal)>0.0 {n=normalize(o.normal);if !front {n=-n;}}

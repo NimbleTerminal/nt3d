@@ -124,6 +124,9 @@ type Geometry struct {
 	// generation; nil generates them when a normal-mapped geometry is set on a
 	// scene, or falls back to a per-triangle basis: see GenerateTangents.
 	Tangents []Tangent
+	// Layer optionally selects the 0-based texture-array layer (and Material.Layers
+	// entry) for each vertex; nil uses layer 0 for every vertex.
+	Layer    []uint16
 	UV       []UV      // One per vertex when textured.
 	Material *Material // Applies to indexed triangles only.
 	Points   []Point
@@ -381,8 +384,19 @@ func validateGeometryCert(g Geometry, certifiedMesh bool) error {
 	if len(g.UV) != 0 && len(g.UV) != len(g.Vertices) {
 		return fmt.Errorf("nt3d: UV length mismatch")
 	}
+	if len(g.Layer) != 0 && len(g.Layer) != len(g.Vertices) {
+		return fmt.Errorf("nt3d: vertex layer length mismatch")
+	}
 	if err := checkMaterial(g.Material, len(g.UV) == len(g.Vertices)); err != nil {
 		return err
+	}
+	if !certifiedMesh && len(g.Layer) > 0 {
+		layerCount := g.Material.layerCount()
+		for _, l := range g.Layer {
+			if int(l) >= layerCount {
+				return fmt.Errorf("nt3d: vertex layer %d out of range for %d material layers", l, layerCount)
+			}
+		}
 	}
 	if !certifiedMesh {
 		for _, uv := range g.UV {

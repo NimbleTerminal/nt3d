@@ -72,6 +72,7 @@ type proceduralMip struct {
 type proceduralTexture struct {
 	sampled      *wgpu.Texture
 	view         *wgpu.TextureView
+	arrayView    *wgpu.TextureView
 	sampler      *wgpu.Sampler
 	sampledReady bool
 	mips         []proceduralMip
@@ -197,6 +198,9 @@ func (g *gpuRenderer) prepareProcedural(dev *wgpu.Device, f Frame, activeDraws [
 	defer func() {
 		for _, t := range spare {
 			g.releaseBindsUsingView(t.view)
+			if t.arrayView != nil {
+				g.releaseBindsUsingView(t.arrayView)
+			}
 			g.releaseProcedural(t)
 		}
 	}()
@@ -245,6 +249,15 @@ func (g *gpuRenderer) prepareProcedural(dev *wgpu.Device, f Frame, activeDraws [
 		})
 		if err == nil {
 			t.view, err = dev.CreateTextureView(t.sampled, nil)
+		}
+		if err == nil {
+			t.arrayView, err = dev.CreateTextureView(t.sampled, &wgpu.TextureViewDescriptor{
+				Dimension:       gputypes.TextureViewDimension2DArray,
+				BaseArrayLayer:  0,
+				ArrayLayerCount: 1,
+				BaseMipLevel:    0,
+				MipLevelCount:   uint32(len(dims)),
+			})
 		}
 		if err == nil {
 			t.sampler, err = dev.CreateSampler(&wgpu.SamplerDescriptor{
@@ -437,7 +450,7 @@ func (g *gpuRenderer) releaseProcedural(t *proceduralTexture) {
 			}
 		}
 		for mk, b := range g.materialBinds {
-			if mk.usesView(t.view) {
+			if mk.usesView(t.view) || (t.arrayView != nil && mk.usesView(t.arrayView)) {
 				b.Release()
 				delete(g.materialBinds, mk)
 			}
@@ -475,6 +488,9 @@ func (g *gpuRenderer) releaseProcedural(t *proceduralTexture) {
 	t.mips = nil
 	if t.sampler != nil {
 		t.sampler.Release()
+	}
+	if t.arrayView != nil {
+		t.arrayView.Release()
 	}
 	if t.view != nil {
 		t.view.Release()

@@ -98,7 +98,7 @@ func validPointStyle(s PointStyle) error {
 	}
 	if s.Texture != nil {
 		t := s.Texture
-		if !t.valid() || t.data || t.shader != "" || max(1, s.Columns) > uint32(t.width) || max(1, s.Rows) > uint32(t.height) || uint32(t.width)%max(1, s.Columns) != 0 || uint32(t.height)%max(1, s.Rows) != 0 {
+		if !t.valid() || t.data || t.shader != "" || t.Layers() > 1 || max(1, s.Columns) > uint32(t.width) || max(1, s.Rows) > uint32(t.height) || uint32(t.width)%max(1, s.Columns) != 0 || uint32(t.height)%max(1, s.Rows) != 0 {
 			return fmt.Errorf("nt3d: sprite requires an image texture and an evenly divided atlas")
 		}
 	}

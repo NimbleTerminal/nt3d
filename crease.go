@@ -19,11 +19,12 @@ func creased(g *Geometry) bool {
 }
 
 // creaseVertex is one endpoint of an extracted crease segment, carrying its
-// local position, vertex normal, UV, and vertex alpha opacity (0..1).
+// local position, vertex normal, UV, texture layer, and vertex alpha opacity (0..1).
 type creaseVertex struct {
 	pos, normal nt3dmath.Vec3
 	uv          UV
 	opacity     float32
+	layer       uint16
 }
 
 // creaseEdges returns the edges of an indexed triangle mesh that get a crease
@@ -36,7 +37,7 @@ type creaseVertex struct {
 // its geometric normal, not its vertices'; triangles without area are
 // skipped. Edges come in the order the indices first name them.
 func creaseEdges(vertices []Vertex, indices []uint32, degrees float32) []nt3dmath.Vec3 {
-	segments := creaseSegments(vertices, indices, nil, degrees)
+	segments := creaseSegmentsWithLayers(vertices, indices, nil, nil, degrees)
 	if len(segments) == 0 {
 		return nil
 	}
@@ -48,6 +49,10 @@ func creaseEdges(vertices []Vertex, indices []uint32, degrees float32) []nt3dmat
 }
 
 func creaseSegments(vertices []Vertex, indices []uint32, uvs []UV, degrees float32) []creaseVertex {
+	return creaseSegmentsWithLayers(vertices, indices, uvs, nil, degrees)
+}
+
+func creaseSegmentsWithLayers(vertices []Vertex, indices []uint32, uvs []UV, layers []uint16, degrees float32) []creaseVertex {
 	if !(degrees > 0) || len(indices) < 3 {
 		return nil
 	}
@@ -73,11 +78,16 @@ func creaseSegments(vertices []Vertex, indices []uint32, uvs []UV, degrees float
 		if int(idx) < len(uvs) {
 			uv = uvs[idx]
 		}
+		var layer uint16
+		if int(idx) < len(layers) {
+			layer = layers[idx]
+		}
 		return creaseVertex{
 			pos:     v.Position,
 			normal:  v.Normal,
 			uv:      uv,
 			opacity: float32(v.Color.A) / 255,
+			layer:   layer,
 		}
 	}
 	limit := float32(math.Cos(float64(degrees) * math.Pi / 180))
@@ -125,8 +135,8 @@ func creaseSegments(vertices []Vertex, indices []uint32, uvs []UV, degrees float
 // creaseEntry's weak pointers tell a live array from another that later took
 // its address.
 type creaseKey struct {
-	vertices, indices, uvs uintptr
-	nv, ni, nuv            int
+	vertices, indices, uvs, layers uintptr
+	nv, ni, nuv, nlayer            int
 }
 
 // creaseEntry is a mesh's crease edges at the last two angles asked of it:
@@ -136,7 +146,9 @@ type creaseEntry struct {
 	vertices weak.Pointer[Vertex]
 	indices  weak.Pointer[uint32]
 	uvs      weak.Pointer[UV]
+	layers   weak.Pointer[uint16]
 	hasUV    bool
+	hasLayer bool
 	angles   [2]creaseAngle
 	next     int // The slot the next new angle replaces.
 }
@@ -166,39 +178,48 @@ func cachedCreaseSegments(g *Geometry, verts []Vertex) []creaseVertex {
 		return nil
 	}
 	if g.Displacement != nil {
-		return creaseSegments(verts, g.Indices, g.UV, g.Outline.Crease)
+		return creaseSegmentsWithLayers(verts, g.Indices, g.UV, g.Layer, g.Outline.Crease)
 	}
 	v, i := unsafe.SliceData(verts), unsafe.SliceData(g.Indices)
 	var u *UV
 	if len(g.UV) > 0 {
 		u = unsafe.SliceData(g.UV)
 	}
+	var l *uint16
+	if len(g.Layer) > 0 {
+		l = unsafe.SliceData(g.Layer)
+	}
 	key := creaseKey{
 		vertices: uintptr(unsafe.Pointer(v)),
 		indices:  uintptr(unsafe.Pointer(i)),
 		uvs:      uintptr(unsafe.Pointer(u)),
+		layers:   uintptr(unsafe.Pointer(l)),
 		nv:       len(verts),
 		ni:       len(g.Indices),
 		nuv:      len(g.UV),
+		nlayer:   len(g.Layer),
 	}
 	creaseCache.Lock()
 	defer creaseCache.Unlock()
 	e := creaseCache.entries[key]
-	if e != nil && (e.vertices.Value() != v || e.indices.Value() != i || (e.hasUV && e.uvs.Value() != u)) {
+	if e != nil && (e.vertices.Value() != v || e.indices.Value() != i || (e.hasUV && e.uvs.Value() != u) || (e.hasLayer && e.layers.Value() != l)) {
 		e = nil
 	}
 	if e == nil {
 		if len(creaseCache.entries) >= creaseCache.sweepAt {
 			for k, old := range creaseCache.entries {
-				if old.vertices.Value() == nil || old.indices.Value() == nil || (old.hasUV && old.uvs.Value() == nil) {
+				if old.vertices.Value() == nil || old.indices.Value() == nil || (old.hasUV && old.uvs.Value() == nil) || (old.hasLayer && old.layers.Value() == nil) {
 					delete(creaseCache.entries, k)
 				}
 			}
 			creaseCache.sweepAt = max(256, 2*len(creaseCache.entries))
 		}
-		e = &creaseEntry{vertices: weak.Make(v), indices: weak.Make(i), hasUV: u != nil}
+		e = &creaseEntry{vertices: weak.Make(v), indices: weak.Make(i), hasUV: u != nil, hasLayer: l != nil}
 		if u != nil {
 			e.uvs = weak.Make(u)
+		}
+		if l != nil {
+			e.layers = weak.Make(l)
 		}
 		creaseCache.entries[key] = e
 	}
@@ -208,7 +229,7 @@ func cachedCreaseSegments(g *Geometry, verts []Vertex) []creaseVertex {
 		}
 	}
 	creaseExtractions.Add(1)
-	segments := creaseSegments(verts, g.Indices, g.UV, g.Outline.Crease)
+	segments := creaseSegmentsWithLayers(verts, g.Indices, g.UV, g.Layer, g.Outline.Crease)
 	e.angles[e.next] = creaseAngle{g.Outline.Crease, segments}
 	e.next = (e.next + 1) % len(e.angles)
 	return segments

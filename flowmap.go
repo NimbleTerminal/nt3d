@@ -84,14 +84,18 @@ func flowPhases(phase float32) (a, b, weight float32) {
 	return a, b, abs(2*a - 1)
 }
 func flowNormalSample(m *Material, uv, dx, dy, flow UV, aniso int) [4]float32 {
+	return flowNormalSampleLayer(m, 0, uv, dx, dy, flow, aniso)
+}
+
+func flowNormalSampleLayer(m *Material, layer int, uv, dx, dy, flow UV, aniso int) [4]float32 {
 	if m.Normal.Flow.Map == nil || m.Normal.Flow.Strength == 0 || flow == (UV{}) {
-		return m.Normal.Map.sampleFootprint(uv, dx, dy, m.Normal.Repeat, aniso)
+		return m.Normal.Map.sampleFootprintLayer(layer, uv, dx, dy, m.Normal.Repeat, aniso)
 	}
 	a, b, w := flowPhases(m.Normal.Flow.Phase)
 	sample := func(p float32) [4]float32 {
 		shift := UV{flow.U * m.Normal.Flow.Strength * p, flow.V * m.Normal.Flow.Strength * p}
 		move := func(v UV) UV { return UV{v.U - shift.U, v.V - shift.V} }
-		return m.Normal.Map.sampleFootprint(move(uv), move(dx), move(dy), m.Normal.Repeat, aniso)
+		return m.Normal.Map.sampleFootprintLayer(layer, move(uv), move(dx), move(dy), m.Normal.Repeat, aniso)
 	}
 	x, y := sample(a), sample(b)
 	for i := range x {

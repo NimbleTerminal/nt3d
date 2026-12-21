@@ -127,7 +127,11 @@ func wgslDeclared(src string) map[string]bool {
 // source is added: the scene shader's, the spherical-harmonics helpers', and
 // the hook interface's.
 var sceneShaderNames = sync.OnceValue(func() map[string]bool {
-	return wgslDeclared(hookShaderSource("", ""))
+	names := wgslDeclared(hookShaderSource("", ""))
+	for k := range wgslDeclared(hookShaderSourceLayered("", "", true)) {
+		names[k] = true
+	}
+	return names
 })
 
 // checkHookNames refuses hook source that declares a name the scene shader

@@ -47,12 +47,16 @@ type Texture struct {
 	orm           bool // Data that is occlusion, roughness and metalness, not a normal.
 	noMipmaps     bool
 	gpuMipmaps    bool
+	layers        int // Number of 2D array layers; 0 or 1 means a single-layer 2D texture.
 	width, height int
 	pixels        []byte
 	shader        string
 	parameters    [4]float32
-	mips          []*image.NRGBA // Level 0 and its mipmaps, built when first sampled in software.
-	cutMips       []*image.NRGBA // The chain cutouts sample: alpha rank-matched to level 0.
+	mips          []*image.NRGBA   // Layer 0 mipmaps, built when first sampled in software.
+	cutMips       []*image.NRGBA   // Layer 0 cutout mipmaps: alpha rank-matched to level 0.
+	layerMips     [][]*image.NRGBA // Per-layer mipmaps for layers > 0 when layers > 1.
+	layerCutMips  [][]*image.NRGBA // Per-layer cutout mipmaps for layers > 0 when layers > 1.
+	layerRev      []uint64         // Per-layer revision timestamps for UpdateLayer on GPU.
 	// external is an external texture's view (NewExternalTexture), which a
 	// GPUSession samples in place of pixels; nil for other textures.
 	external    atomic.Pointer[externalView]
@@ -118,6 +122,27 @@ func buildCutoutLevels(levels []*image.NRGBA) []*image.NRGBA {
 	return out
 }
 
+// Layers returns the number of 2D layers in t: 1 for an ordinary texture, the
+// slice length passed to NewTextureArray / NewNormalMapArray / NewORMMapArray
+// for a layered texture, or 0 when t is nil.
+func (t *Texture) Layers() int {
+	if t == nil {
+		return 0
+	}
+	if t.layers <= 1 {
+		return 1
+	}
+	return t.layers
+}
+
+func (t *Texture) layerPixelsLocked(layer int) []byte {
+	stride := t.width * t.height * 4
+	if stride <= 0 || layer < 0 || (layer+1)*stride > len(t.pixels) {
+		return nil
+	}
+	return t.pixels[layer*stride : (layer+1)*stride]
+}
+
 // levels is the texture's mip chain for software sampling: level 0, then each
 // half the size down to 1×1, averaged in linear light by ntgpuimage.MipChain
 // (or level 0 alone when NoMipmaps is set).
@@ -132,30 +157,78 @@ func (t *Texture) levels() []*image.NRGBA {
 	t.cpuMu.Lock()
 	defer t.cpuMu.Unlock()
 	if len(t.mips) == 0 {
-		t.mips = buildTextureLevels(t.pixels, t.width, t.height, t.data, t.noMipmaps)
+		pix := t.layerPixelsLocked(0)
+		if pix == nil {
+			return nil
+		}
+		t.mips = buildTextureLevels(pix, t.width, t.height, t.data, t.noMipmaps)
 	}
 	return t.mips
 }
 
-// uploadLevels returns the mip chain needed to upload t to a GPU without
-// caching transient mip chains on t when software rendering has not requested
-// them, so kept textures hold only their level-0 pixels in CPU memory.
+func (t *Texture) levelsLayer(layer int) []*image.NRGBA {
+	if t.layers <= 1 || layer <= 0 {
+		return t.levels()
+	}
+	layer = min(layer, t.layers-1)
+	t.cpuMu.RLock()
+	if layer < len(t.layerMips) && len(t.layerMips[layer]) > 0 {
+		m := t.layerMips[layer]
+		t.cpuMu.RUnlock()
+		return m
+	}
+	t.cpuMu.RUnlock()
+
+	t.cpuMu.Lock()
+	defer t.cpuMu.Unlock()
+	if len(t.layerMips) < t.layers {
+		grown := make([][]*image.NRGBA, t.layers)
+		copy(grown, t.layerMips)
+		t.layerMips = grown
+	}
+	if len(t.layerMips[layer]) == 0 {
+		pix := t.layerPixelsLocked(layer)
+		if pix == nil {
+			return nil
+		}
+		t.layerMips[layer] = buildTextureLevels(pix, t.width, t.height, t.data, t.noMipmaps)
+	}
+	return t.layerMips[layer]
+}
+
+// uploadLevels returns the mip chain needed to upload layer 0 of t to a GPU
+// without caching transient mip chains on t when software rendering has not
+// requested them, so kept textures hold only their level-0 pixels in CPU memory.
 func (t *Texture) uploadLevels(cutout, fullSize bool) ([]*image.NRGBA, error) {
+	return t.uploadLayerLevels(0, cutout, fullSize)
+}
+
+func (t *Texture) uploadLayerLevels(layer int, cutout, fullSize bool) ([]*image.NRGBA, error) {
 	t.cpuMu.RLock()
 	defer t.cpuMu.RUnlock()
-	if t.cpuReleased.Load() || len(t.pixels) < t.width*t.height*4 {
+	pix := t.layerPixelsLocked(layer)
+	if t.cpuReleased.Load() || pix == nil {
 		return nil, ErrCPUReleased
 	}
 	if fullSize || t.noMipmaps {
-		return []*image.NRGBA{{Pix: t.pixels, Stride: t.width * 4, Rect: image.Rect(0, 0, t.width, t.height)}}, nil
+		return []*image.NRGBA{{Pix: pix, Stride: t.width * 4, Rect: image.Rect(0, 0, t.width, t.height)}}, nil
 	}
-	if cutout && len(t.cutMips) > 0 {
-		return t.cutMips, nil
+	if layer == 0 {
+		if cutout && len(t.cutMips) > 0 {
+			return t.cutMips, nil
+		}
+		if !cutout && len(t.mips) > 0 {
+			return t.mips, nil
+		}
+	} else {
+		if cutout && layer < len(t.layerCutMips) && len(t.layerCutMips[layer]) > 0 {
+			return t.layerCutMips[layer], nil
+		}
+		if !cutout && layer < len(t.layerMips) && len(t.layerMips[layer]) > 0 {
+			return t.layerMips[layer], nil
+		}
 	}
-	if !cutout && len(t.mips) > 0 {
-		return t.mips, nil
-	}
-	levels := buildTextureLevels(t.pixels, t.width, t.height, t.data, false)
+	levels := buildTextureLevels(pix, t.width, t.height, t.data, false)
 	if cutout {
 		levels = buildCutoutLevels(levels)
 	}
@@ -195,11 +268,53 @@ func (t *Texture) cutoutLevels() []*image.NRGBA {
 	defer t.cpuMu.Unlock()
 	if len(t.cutMips) == 0 {
 		if len(t.mips) == 0 {
-			t.mips = buildTextureLevels(t.pixels, t.width, t.height, t.data, t.noMipmaps)
+			pix := t.layerPixelsLocked(0)
+			if pix == nil {
+				return nil
+			}
+			t.mips = buildTextureLevels(pix, t.width, t.height, t.data, t.noMipmaps)
 		}
 		t.cutMips = buildCutoutLevels(t.mips)
 	}
 	return t.cutMips
+}
+
+func (t *Texture) cutoutLevelsLayer(layer int) []*image.NRGBA {
+	if t.layers <= 1 || layer <= 0 {
+		return t.cutoutLevels()
+	}
+	layer = min(layer, t.layers-1)
+	t.cpuMu.RLock()
+	if layer < len(t.layerCutMips) && len(t.layerCutMips[layer]) > 0 {
+		cm := t.layerCutMips[layer]
+		t.cpuMu.RUnlock()
+		return cm
+	}
+	t.cpuMu.RUnlock()
+
+	t.cpuMu.Lock()
+	defer t.cpuMu.Unlock()
+	if len(t.layerMips) < t.layers {
+		grown := make([][]*image.NRGBA, t.layers)
+		copy(grown, t.layerMips)
+		t.layerMips = grown
+	}
+	if len(t.layerCutMips) < t.layers {
+		grown := make([][]*image.NRGBA, t.layers)
+		copy(grown, t.layerCutMips)
+		t.layerCutMips = grown
+	}
+	if len(t.layerCutMips[layer]) == 0 {
+		if len(t.layerMips[layer]) == 0 {
+			pix := t.layerPixelsLocked(layer)
+			if pix == nil {
+				return nil
+			}
+			t.layerMips[layer] = buildTextureLevels(pix, t.width, t.height, t.data, t.noMipmaps)
+		}
+		t.layerCutMips[layer] = buildCutoutLevels(t.layerMips[layer])
+	}
+	return t.layerCutMips[layer]
 }
 
 // rankMatchAlpha is a copy of level whose alpha, as a renderer samples it,
@@ -350,12 +465,16 @@ func remapAlpha(img *image.NRGBA, keys, hist []int32, target [256]float64) *imag
 // blended between the two levels nearest lod (zero is full size), as the
 // GPU's trilinear filtering does. A cutout samples cutoutLevels.
 func (t *Texture) sampleLinear(uv UV, repeat bool, lod float32, cutout bool) [4]float32 {
+	return t.sampleLinearLayer(0, uv, repeat, lod, cutout)
+}
+
+func (t *Texture) sampleLinearLayer(layer int, uv UV, repeat bool, lod float32, cutout bool) [4]float32 {
 	if len(t.hdr) > 0 {
 		return sampleLightMapLevels(t.hdr, uv, lod)
 	}
-	levels := t.levels()
+	levels := t.levelsLayer(layer)
 	if cutout {
-		levels = t.cutoutLevels()
+		levels = t.cutoutLevelsLayer(layer)
 	}
 	if len(levels) == 0 {
 		return [4]float32{}
@@ -379,6 +498,10 @@ func (t *Texture) sampleLinear(uv UV, repeat bool, lod float32, cutout bool) [4]
 // spread along it, at the mip level for its width, as GPUs filter
 // anisotropically.
 func (t *Texture) sampleFootprint(uv, dx, dy UV, repeat bool, aniso int) [4]float32 {
+	return t.sampleFootprintLayer(0, uv, dx, dy, repeat, aniso)
+}
+
+func (t *Texture) sampleFootprintLayer(layer int, uv, dx, dy UV, repeat bool, aniso int) [4]float32 {
 	w, h := float64(t.width), float64(t.height)
 	ax, ay := float64(dx.U-uv.U), float64(dx.V-uv.V)
 	bx, by := float64(dy.U-uv.U), float64(dy.V-uv.V)
@@ -399,12 +522,12 @@ func (t *Texture) sampleFootprint(uv, dx, dy UV, repeat bool, aniso int) [4]floa
 		lod = float32(math.Log2(step))
 	}
 	if n == 1 {
-		return t.sampleLinear(uv, repeat, lod, false)
+		return t.sampleLinearLayer(layer, uv, repeat, lod, false)
 	}
 	var sum [4]float32
 	for i := range n {
 		f := (float64(i)+.5)/float64(n) - .5
-		c := t.sampleLinear(UV{uv.U + float32(mu*f), uv.V + float32(mv*f)}, repeat, lod, false)
+		c := t.sampleLinearLayer(layer, UV{uv.U + float32(mu*f), uv.V + float32(mv*f)}, repeat, lod, false)
 		for k := range sum {
 			sum[k] += c[k]
 		}
@@ -623,10 +746,70 @@ func NewTextureWithOptions(src image.Image, opts TextureOptions) (*Texture, erro
 	return t, nil
 }
 
-// Update overwrites t's CPU pixels in place from src (which must have the same
-// Bounds dimensions as t) without allocating a new pixel buffer, and marks t
-// for in-place GPU Queue.WriteTexture re-upload on the next Encode or Upload
-// without reallocating GPU textures or material bind groups.
+// NewTextureArray snapshots layers as a 2D texture array with per-layer
+// mipmaps configured by opts, so a merged mesh carrying Geometry.Layer can
+// tile many surfaces in a single draw batch without atlas bleeding. Every
+// layer must have identical dimensions in 1..MaxTextureSide; otherwise an
+// error naming the first differing layer index is returned.
+func NewTextureArray(layers []image.Image, opts TextureOptions) (*Texture, error) {
+	if opts.NoMipmaps && opts.GPUMipmaps {
+		return nil, fmt.Errorf("nt3d: TextureOptions cannot set both NoMipmaps and GPUMipmaps")
+	}
+	if len(layers) == 0 {
+		return nil, fmt.Errorf("nt3d: empty texture layer slice")
+	}
+	if len(layers) > maxTextureLayers {
+		return nil, fmt.Errorf("nt3d: texture layer count %d exceeds %d", len(layers), maxTextureLayers)
+	}
+	first := layers[0]
+	if first == nil || (reflect.ValueOf(first).Kind() == reflect.Ptr && reflect.ValueOf(first).IsNil()) {
+		return nil, fmt.Errorf("nt3d: nil texture image at layer 0")
+	}
+	b0 := first.Bounds()
+	w, h := b0.Dx(), b0.Dy()
+	if w <= 0 || h <= 0 || w > MaxTextureSide || h > MaxTextureSide {
+		return nil, fmt.Errorf("nt3d: texture dimensions must be 1..%d", MaxTextureSide)
+	}
+	for i := 1; i < len(layers); i++ {
+		img := layers[i]
+		if img == nil || (reflect.ValueOf(img).Kind() == reflect.Ptr && reflect.ValueOf(img).IsNil()) {
+			return nil, fmt.Errorf("nt3d: nil texture image at layer %d", i)
+		}
+		bi := img.Bounds()
+		if bi.Dx() != w || bi.Dy() != h {
+			return nil, fmt.Errorf("nt3d: texture layer %d size %dx%d does not match layer 0 size %dx%d", i, bi.Dx(), bi.Dy(), w, h)
+		}
+	}
+	strideBytes := int64(w) * int64(h) * 4
+	totalBytes := strideBytes * int64(len(layers))
+	if totalBytes > math.MaxInt32 {
+		return nil, fmt.Errorf("nt3d: texture array byte size exceeds limit")
+	}
+	t := &Texture{
+		layers:     len(layers),
+		width:      w,
+		height:     h,
+		pixels:     make([]byte, int(totalBytes)),
+		noMipmaps:  opts.NoMipmaps,
+		gpuMipmaps: opts.GPUMipmaps,
+	}
+	if opts.KeepCPU {
+		t.keepCPU.Store(true)
+	}
+	layerBytes := w * h * 4
+	for i, src := range layers {
+		if err := copyImagePixels(t.pixels[i*layerBytes:(i+1)*layerBytes], w, h, src, false); err != nil {
+			return nil, err
+		}
+	}
+	return t, nil
+}
+
+// Update overwrites a single-layer texture's CPU pixels in place from src
+// (which must have the same Bounds dimensions as t) without allocating a new
+// pixel buffer, and marks t for in-place GPU Queue.WriteTexture re-upload on
+// the next Encode or Upload without reallocating GPU textures or material bind
+// groups. Multi-layer textures must use UpdateLayer.
 //
 // Cost: copying width*height*4 bytes into t's existing slice (0 heap
 // allocations for *image.NRGBA or opaque *image.RGBA), plus Queue.WriteTexture
@@ -639,8 +822,25 @@ func (t *Texture) Update(src image.Image) error {
 	if t == nil {
 		return fmt.Errorf("nt3d: nil texture")
 	}
+	if t.Layers() > 1 {
+		return fmt.Errorf("nt3d: texture has %d layers; use UpdateLayer", t.Layers())
+	}
+	return t.UpdateLayer(0, src)
+}
+
+// UpdateLayer overwrites layer i of t in place from src (which must have the
+// same Bounds dimensions as t) without rebuilding the other layers or
+// reallocating GPU textures and material bind groups.
+func (t *Texture) UpdateLayer(i int, src image.Image) error {
+	if t == nil {
+		return fmt.Errorf("nt3d: nil texture")
+	}
 	if t.hdrSource || t.shader != "" || t.external.Load() != nil {
 		return fmt.Errorf("nt3d: Update requires an image texture, not a procedural, external, or HDR texture")
+	}
+	nLayers := t.Layers()
+	if i < 0 || i >= nLayers {
+		return fmt.Errorf("nt3d: texture layer %d out of range for %d layers", i, nLayers)
 	}
 	if src == nil {
 		return fmt.Errorf("nt3d: nil texture image")
@@ -665,15 +865,33 @@ func (t *Texture) Update(src image.Image) error {
 	}
 	t.cpuMu.Lock()
 	defer t.cpuMu.Unlock()
-	if t.cpuReleased.Load() || len(t.pixels) != t.width*t.height*4 {
+	layerBytes := t.width * t.height * 4
+	if t.cpuReleased.Load() || len(t.pixels) != nLayers*layerBytes {
 		return ErrCPUReleased
 	}
-	if err := copyImagePixels(t.pixels, t.width, t.height, src, t.data); err != nil {
+	if err := copyImagePixels(t.pixels[i*layerBytes:(i+1)*layerBytes], t.width, t.height, src, t.data); err != nil {
 		return err
 	}
-	t.mips = nil
-	t.cutMips = nil
-	t.revision.Add(1)
+	if i == 0 {
+		t.mips = nil
+		t.cutMips = nil
+	} else {
+		if i < len(t.layerMips) {
+			t.layerMips[i] = nil
+		}
+		if i < len(t.layerCutMips) {
+			t.layerCutMips[i] = nil
+		}
+	}
+	rev := t.revision.Add(1)
+	if nLayers > 1 {
+		if len(t.layerRev) < nLayers {
+			grown := make([]uint64, nLayers)
+			copy(grown, t.layerRev)
+			t.layerRev = grown
+		}
+		t.layerRev[i] = rev
+	}
 	return nil
 }
 
@@ -684,7 +902,7 @@ func (t *Texture) HasCPU() bool {
 		return false
 	}
 	t.cpuMu.RLock()
-	ok := (t.width > 0 && t.height > 0 && len(t.pixels) == t.width*t.height*4) || len(t.hdr) > 0
+	ok := (t.width > 0 && t.height > 0 && len(t.pixels) == t.Layers()*t.width*t.height*4) || len(t.hdr) > 0
 	t.cpuMu.RUnlock()
 	return ok
 }
@@ -694,9 +912,47 @@ func (t *Texture) hasCPUPixels() bool {
 		return false
 	}
 	t.cpuMu.RLock()
-	ok := t.width > 0 && t.height > 0 && len(t.pixels) == t.width*t.height*4
+	ok := t.width > 0 && t.height > 0 && len(t.pixels) == t.Layers()*t.width*t.height*4
 	t.cpuMu.RUnlock()
 	return ok
+}
+
+func (t *Texture) snapshotLayerRev() []uint64 {
+	t.cpuMu.RLock()
+	defer t.cpuMu.RUnlock()
+	if len(t.layerRev) == 0 {
+		return nil
+	}
+	out := make([]uint64, len(t.layerRev))
+	copy(out, t.layerRev)
+	return out
+}
+
+func (t *Texture) extraLayerMipBytesLocked() int64 {
+	var bytes int64
+	for l, lm := range t.layerMips {
+		if l == 0 {
+			continue
+		}
+		for i := 1; i < len(lm); i++ {
+			bytes += int64(len(lm[i].Pix))
+		}
+	}
+	for l, cm := range t.layerCutMips {
+		if l == 0 || len(cm) <= 1 {
+			continue
+		}
+		var lm []*image.NRGBA
+		if l < len(t.layerMips) {
+			lm = t.layerMips[l]
+		}
+		if len(lm) == 0 || &cm[0] != &lm[0] {
+			for i := 1; i < len(cm); i++ {
+				bytes += int64(len(cm[i].Pix))
+			}
+		}
+	}
+	return bytes
 }
 
 func (t *Texture) valid() bool {

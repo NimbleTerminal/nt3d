@@ -134,6 +134,7 @@ func clipGeometry(g Geometry, b nt3dmath.AABB) Geometry {
 	out.NormalUV = nil
 	out.LightMapUV = nil
 	out.Tangents = nil
+	out.Layer = nil
 	out.Arrows = nil
 	out.Points, out.Vertices, out.Indices, out.Boxes, out.Lines = nil, nil, nil, nil, nil
 	out.GaussianSH, out.GaussianSHLabels = nil, nil
@@ -172,6 +173,10 @@ func clipGeometry(g Geometry, b nt3dmath.AABB) Geometry {
 		}
 		polygon := clipTriangleUV(at(g.Indices[i]), at(g.Indices[i+1]), at(g.Indices[i+2]), b)
 		base := uint32(len(out.Vertices))
+		var triLayer uint16
+		if len(g.Layer) > 0 {
+			triLayer = g.Layer[g.Indices[i]]
+		}
 		for _, v := range polygon {
 			out.Vertices = append(out.Vertices, v.Vertex)
 			if len(g.LightMapUV) > 0 {
@@ -182,6 +187,9 @@ func clipGeometry(g Geometry, b nt3dmath.AABB) Geometry {
 			}
 			if len(g.Tangents) > 0 {
 				out.Tangents = append(out.Tangents, v.tangent)
+			}
+			if len(g.Layer) > 0 {
+				out.Layer = append(out.Layer, triLayer)
 			}
 			if len(g.UV) > 0 {
 				out.UV = append(out.UV, v.UV)

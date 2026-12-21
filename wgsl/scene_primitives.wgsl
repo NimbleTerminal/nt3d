@@ -46,7 +46,7 @@ fn pointOutput(vi:u32,packed:u32)->Out {
 // Mesh records carry opacity in a.w: one, unless the mesh is transparent.
 // Transparent meshes also draw their back faces, lit as seen from behind.
 // Meshes are drawn instanced: each instance's transform is its own.
-fn meshOutput(vi:u32,ii:u32,side:f32)->Out {let p=items[vi];let bc=instanceBaseColor(ii);var o=output(p.a.xyz,p.b.xyz*side,vec4<f32>(p.color.rgb,f32(ii)));o.color=vec4<f32>(o.color.rgb*bc.rgb,p.a.w*bc.a);o.optics.w=f32(ii)+1.0;if instances[ii].normal[0].w>0.5 {o.normal=vec3<f32>(0.0);o.spec=vec2<f32>(0.0);}return o;}
+fn meshOutput(vi:u32,ii:u32,side:f32)->Out {let p=items[vi];let bc=instanceBaseColor(ii);var o=output(p.a.xyz,p.b.xyz*side,vec4<f32>(p.color.rgb,f32(ii)));o.color=vec4<f32>(o.color.rgb*bc.rgb,p.a.w*bc.a);o.optics.w=f32(ii)+1.0;if isUnlit(instances[ii].normal[3].z) {o.normal=vec3<f32>(0.0);o.spec=vec2<f32>(0.0);}return o;}
 @vertex fn vs_mesh(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return meshOutput(vi,ii,1.0);}
 @vertex fn vs_mesh_back(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return meshOutput(vi,ii,-1.0);}
 @vertex fn vs_holdout(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {
@@ -157,6 +157,7 @@ fn creaseOutput(vi:u32,ii:u32)->Out {
  let ink=vec4<f32>(inst.outline.rgb,1.0);
  var o=strokeOutput(corner,ca,cb,ink,ink,width,0.0,-0.00001,worldPosition(pa,index),worldPosition(pb,index));
  o.rect.w=f32(clipSet(inst.normal[3].z));
+ o.layer=u32(a.color.w);
  if s.visible!=0u {
   let atEnd=corner==2u || corner==4u || corner==5u;
   let param=select(s.t0,s.t1,atEnd);

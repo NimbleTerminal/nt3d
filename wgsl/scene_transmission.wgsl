@@ -46,11 +46,14 @@ fn transmit(o:Out,base:vec3<f32>,n:vec3<f32>)->vec3<f32> {
  return mix(base,behind,o.optics.x*attenuation);
 }
 
-fn normalFlowTap(at:vec2<f32>,gx:vec2<f32>,gy:vec2<f32>,repeat:f32)->vec3<f32> {
+// BEGIN_NORMAL_TAP_2D
+fn normalFlowTap(layer:u32,at:vec2<f32>,gx:vec2<f32>,gy:vec2<f32>,repeat:f32)->vec3<f32> {
+ let _l=layer;
  var uv=at;
  if repeat<0.5 {let half=vec2<f32>(0.5)/vec2<f32>(textureDimensions(normalTexture));uv=clamp(uv,half,vec2<f32>(1.0)-half);}
  return textureSampleGrad(normalTexture,normalSampler,uv,gx,gy).rgb;
 }
+// END_NORMAL_TAP_2D
 
 struct OITOut { @location(0) accum:vec4<f32>, @location(1) reveal:vec4<f32> };
 fn oitWeight(z:f32,alpha:f32)->f32 {
@@ -75,20 +78,20 @@ fn oitPack(rgb:vec3<f32>,rawAlpha:f32,z:f32)->OITOut {
  var side=1.0;if !front {side=-1.0;}
  o.normal*=side;o.tangent.w*=side;
  let gx=dpdx(o.uv);let gy=dpdy(o.uv);
- let t=sampleMap(o.uv,gx,gy,o.flags.y);
+ let t=sampleMap(o.layer,o.uv,gx,gy,o.flags.y);
  let n=surfaceNormal(o,dpdx(o.normalUV.xy),dpdy(o.normalUV.xy),dpdx(o.world),dpdy(o.world));
  var base=mapColor(t.rgb)*o.color.rgb;
  var alpha=t.a*o.cut;
  if nt3dHasMaterial {let m=evalMaterialHook(o,n,base,alpha,gx,gy);base=m.rgb;alpha=m.a;}
- let orm=sampleORM(o.uv,gx,gy);
- let em=mapColor(sampleEmissive(o.uv,gx,gy));
+ let orm=sampleORM(o.layer,o.uv,gx,gy);
+ let em=mapColor(sampleEmissive(o.layer,o.uv,gx,gy));
  let shaded=shadeSurface(o,base,n,orm,em,sampleLightMap(o.normalUV.zw));
  if clipped(o) {discard;}
  return oitPack(shaded,alpha,o.clip.z);
 }
 @fragment fn fs_oit_outline_blend(o:Out)->OITOut {
  let gx=dpdx(o.uv);let gy=dpdy(o.uv);
- var alpha=sampleMap(o.uv,gx,gy,o.flags.y).a*o.cut;
+ var alpha=sampleMap(o.layer,o.uv,gx,gy,o.flags.y).a*o.cut;
  if nt3dHasMaterial {alpha=evalMaterialHook(o,vec3<f32>(0.0),vec3<f32>(1.0),alpha,gx,gy).a;}
  let c=finish(o,o.color.rgb);
  if clipped(o) {discard;}

@@ -42,7 +42,7 @@ func (pass *softwareMeshPass) drawMesh(m, world, normals *nt3dmath.Mat4, g *Geom
 	isMapped := mapped(*g)
 	for i := 0; i+2 < len(g.Indices); i += 3 {
 		index := [3]uint32(g.Indices[i : i+3])
-		pass.drawTriangle(m, world, normals, vertices, index, g.UV, g.NormalUV, g.LightMapUV, g.Tangents, material, side, g.Outline, isMapped)
+		pass.drawTriangle(m, world, normals, vertices, index, g.UV, g.NormalUV, g.LightMapUV, g.Tangents, vertexLayer(g.Layer, index[0]), material, side, g.Outline, isMapped)
 	}
 }
 
@@ -51,7 +51,7 @@ func (pass *softwareMeshPass) drawMesh(m, world, normals *nt3dmath.Mat4, g *Geom
 // crosses the near plane is cut there, as the GPU does, not discarded.
 // side chooses the faces drawn, and how: opaque front faces, or a
 // transparent geometry's back or front faces.
-func (pass *softwareMeshPass) drawTriangle(m, world, normals *nt3dmath.Mat4, vertices []Vertex, index [3]uint32, uv, normalUV, lightMapUV []UV, tangents []Tangent, material *Material, side int, outline OutlineStyle, isMapped bool) {
+func (pass *softwareMeshPass) drawTriangle(m, world, normals *nt3dmath.Mat4, vertices []Vertex, index [3]uint32, uv, normalUV, lightMapUV []UV, tangents []Tangent, layer int, material *Material, side int, outline OutlineStyle, isMapped bool) {
 	hull := side < 0
 	back := side == backFaces || hull || side == capFaces
 	blended := side == backFaces || side == frontFaces || side == outlineTransparent
@@ -159,14 +159,14 @@ func (pass *softwareMeshPass) drawTriangle(m, world, normals *nt3dmath.Mat4, ver
 		}
 	}
 	if whole {
-		pass.raster(&corners[0], &corners[1], &corners[2], material, side, isMapped)
+		pass.raster(&corners[0], &corners[1], &corners[2], layer, material, side, isMapped)
 		return
 	}
 	var storage [4]clipCorner
 	polygon := clipNear(corners, &storage)
 	for k := 1; k+1 < len(polygon); k++ {
 		if polygon[0].w > 0 && polygon[k].w > 0 && polygon[k+1].w > 0 {
-			pass.raster(&polygon[0], &polygon[k], &polygon[k+1], material, side, isMapped)
+			pass.raster(&polygon[0], &polygon[k], &polygon[k+1], layer, material, side, isMapped)
 		}
 	}
 }
@@ -177,17 +177,20 @@ type softwareTriangle struct {
 	pass     *softwareMeshPass
 	a, b, c  *clipCorner
 	material *Material
+	layer    int
 
 	hull, holdout, blended, textured, cutout, fullSize, directTexture    bool
 	perspective, mappedColor, located, needsNormal, normalMapped, framed bool
 	lit, toon, pbr, reflective, specular, emissive, hasHook              bool
 	cap                                                                  bool // The cap of a cut: see ClipCap.
 
-	tangent, bitangent nt3dmath.Vec3
-	emissiveMul        [3]float32
+	normalStrength             float32
+	occMul, roughMul, metalMul float32
+	tangent, bitangent         nt3dmath.Vec3
+	emissiveMul                [3]float32
 }
 
-func (pass *softwareMeshPass) raster(a, b, c *clipCorner, material *Material, side int, mapped bool) {
+func (pass *softwareMeshPass) raster(a, b, c *clipCorner, layer int, material *Material, side int, mapped bool) {
 	screen := projectTriangle(a, b, c, pass.frame.Width, pass.frame.Height)
 	if side == bothFaces {
 		if screen.area > -.000001 && screen.area < .000001 {
@@ -195,7 +198,7 @@ func (pass *softwareMeshPass) raster(a, b, c *clipCorner, material *Material, si
 		}
 		if screen.area > 0 {
 			ca, cb, cc := *a, *b, *c
-			ca.normal, cb.normal, cc.normal = ca.normal.Scale(-1), cb.normal.Scale(-1), cc.normal.Scale(-1)
+			ca.normal, cb.normal, cc.normal = ca.normal.Scale(-1), cb.normal.Scale(-1), ca.normal.Scale(-1)
 			ca.tangentW, cb.tangentW, cc.tangentW = -ca.tangentW, -cb.tangentW, -cc.tangentW
 			a, b, c = &ca, &cb, &cc
 		}
@@ -205,7 +208,7 @@ func (pass *softwareMeshPass) raster(a, b, c *clipCorner, material *Material, si
 			return
 		}
 	}
-	tri := softwareTriangle{screenTriangle: screen, pass: pass, a: a, b: b, c: c, material: material}
+	tri := softwareTriangle{screenTriangle: screen, pass: pass, a: a, b: b, c: c, material: material, layer: layer}
 	tri.prepare(side, mapped)
 	for y := tri.loY; y <= tri.hiY; y++ {
 		for x := tri.loX; x <= tri.hiX; x++ {
@@ -289,14 +292,23 @@ func (tri *softwareTriangle) prepare(side int, mapped bool) {
 	tri.hasHook = m != nil && m.Shader != nil && (!tri.hull || m.cutout() || tri.blended)
 	tri.cutout = m != nil && m.cutout() && (tri.textured || tri.hasHook)
 	tri.fullSize = tri.textured && m.FullSize && m.Texture.shader == ""
+	nMul, occMul, roughMul, metalMul, emitMul := float32(1), float32(1), float32(1), float32(1), float32(1)
+	if m != nil && m.Layers != nil {
+		nMul, occMul, roughMul, metalMul, emitMul = m.Layers.factors(tri.layer)
+	}
+	tri.occMul, tri.roughMul, tri.metalMul = occMul, roughMul, metalMul
 	tri.pbr = pbrActive(m) && !tri.hull
-	tri.emissive = emissiveActive(m) && !tri.hull
+	tri.emissive = emissiveActive(m) && emitMul > 0 && !tri.hull
 	if tri.emissive {
 		tri.emissiveMul = emissiveFactor(m, f.Linear)
+		for k := range tri.emissiveMul {
+			tri.emissiveMul[k] *= emitMul
+		}
 	}
 	tri.directTexture = tri.textured && !f.Linear && m.unlit() && !m.Tint && m.BaseColor == (color.RGBA{}) &&
 		!tri.hasHook && !tri.blended && !tri.hull && !tri.emissive && !f.Fog.on()
-	tri.normalMapped = m.normalStrength() != 0 && (!m.unlit() || tri.hasHook) && !tri.hull
+	tri.normalStrength = m.normalStrength() * nMul
+	tri.normalMapped = tri.normalStrength != 0 && (!m.unlit() || tri.hasHook) && !tri.hull
 	// A clipped corner can have zero handedness even on a framed mesh.
 	tri.framed = tri.normalMapped && (a.tangentW != 0 || b.tangentW != 0 || c.tangentW != 0)
 	if tri.normalMapped && !tri.framed {

@@ -727,13 +727,25 @@ func (s *Scene) SetNodeTexture(id NodeID, t *Texture) error {
 		return errors.New("nt3d: texture replacement requires a valid texture and textured geometry")
 	}
 	if len(n.lod) > 0 {
-		anyTextured, changed := false, false
+		anyTextured := false
 		for i := range n.lod {
-			if !textured(n.lod[i].geometry.Geometry) {
+			lg := n.lod[i].geometry
+			if !textured(lg.Geometry) {
 				continue
 			}
 			anyTextured = true
-			if n.lod[i].geometry.Material.Texture == t {
+			cand := *lg.Material
+			cand.Texture = t
+			if err := checkStoredLayerCompatibility(lg, &cand); err != nil {
+				return err
+			}
+		}
+		if !anyTextured {
+			return errors.New("nt3d: texture replacement requires a valid texture and textured geometry")
+		}
+		changed := false
+		for i := range n.lod {
+			if !textured(n.lod[i].geometry.Geometry) || n.lod[i].geometry.Material.Texture == t {
 				continue
 			}
 			g := cloneSceneGeometry(n.lod[i].geometry)
@@ -741,9 +753,6 @@ func (s *Scene) SetNodeTexture(id NodeID, t *Texture) error {
 			g.Material.Texture = t
 			n.lod[i].geometry = g
 			changed = true
-		}
-		if !anyTextured {
-			return errors.New("nt3d: texture replacement requires a valid texture and textured geometry")
 		}
 		if changed {
 			n.geometry = n.lod[0].geometry
@@ -756,6 +765,11 @@ func (s *Scene) SetNodeTexture(id NodeID, t *Texture) error {
 	}
 	if n.geometry.Material.Texture == t {
 		return nil
+	}
+	cand := *n.geometry.Material
+	cand.Texture = t
+	if err := checkStoredLayerCompatibility(n.geometry, &cand); err != nil {
+		return err
 	}
 	g := cloneSceneGeometry(n.geometry)
 	g.Material = cloneMaterial(g.Material)

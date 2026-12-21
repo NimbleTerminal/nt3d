@@ -138,6 +138,10 @@ type Material struct {
 	// LightMap supplies baked linear irradiance using Geometry.LightMapUV.
 	// It replaces ambient/environment diffuse; direct and specular light remain.
 	LightMap *LightMap
+	// Layers optionally scales per-layer normal, occlusion, roughness, metallic,
+	// and emission scalars by Geometry.Layer; nil applies the material's own
+	// scalars to every layer. Build with NewLayerTable.
+	Layers *LayerTable
 	// Shader optionally customizes per-fragment linear-light RGBA surface color
 	// via a WGSL shader on WebGPU and a pure-Go fallback in software rendering.
 	Shader *MaterialShader
@@ -405,7 +409,7 @@ func checkMaterial(m *Material, hasUV bool) error {
 	if m.Holdout != (HoldoutStyle{}) && m.Alpha != AlphaHoldout {
 		return errors.New("nt3d: Holdout requires AlphaHoldout")
 	}
-	if m.Alpha == AlphaHoldout && (m.Shading != ShadeUnlit || m.Texture != nil || m.UV != (UVStyle{}) || m.Shader != nil || m.Emission != (EmissionStyle{}) || m.Normal != (NormalStyle{}) || m.LightMap != nil) {
+	if m.Alpha == AlphaHoldout && (m.Shading != ShadeUnlit || m.Texture != nil || m.UV != (UVStyle{}) || m.Shader != nil || m.Emission != (EmissionStyle{}) || m.Normal != (NormalStyle{}) || m.LightMap != nil || m.Layers != nil) {
 		return errors.New("nt3d: AlphaHoldout requires an untextured ShadeUnlit material")
 	}
 	if err := m.UV.validate(); err != nil {
@@ -488,11 +492,48 @@ func checkMaterial(m *Material, hasUV bool) error {
 	if !validFloat(m.Phong.Reflectivity) || m.Phong.Reflectivity < 0 || m.Phong.Reflectivity > 1 {
 		return fmt.Errorf("nt3d: reflectivity must be 0..1")
 	}
+	if _, _, err := materialLayerInfo(m); err != nil {
+		return err
+	}
+	return nil
+}
+
+func checkStoredLayerCompatibility(sg *sceneGeometry, m *Material) error {
+	count, _, err := materialLayerInfo(m)
+	if err != nil {
+		return err
+	}
+	if sg == nil {
+		return nil
+	}
+	if len(sg.Layer) > 0 {
+		if sg.meshCert.certifies(&sg.Geometry) {
+			if int(sg.meshCert.maxLayer) >= count {
+				return fmt.Errorf("nt3d: vertex layer %d out of range for %d material layers", sg.meshCert.maxLayer, count)
+			}
+			return nil
+		}
+		for _, l := range sg.Layer {
+			if int(l) >= count {
+				return fmt.Errorf("nt3d: vertex layer %d out of range for %d material layers", l, count)
+			}
+		}
+		return nil
+	}
+	if sg.cpu != nil && sg.cpu.hasLayer && int(sg.cpu.maxLayer) >= count {
+		return fmt.Errorf("nt3d: vertex layer %d out of range for %d material layers", sg.cpu.maxLayer, count)
+	}
 	return nil
 }
 
 func validateMaterialForStoredMesh(sg *sceneGeometry, m *Material) error {
-	if sg == nil || m == nil || sg.indexCount(&sg.Geometry) == 0 {
+	if sg == nil || sg.indexCount(&sg.Geometry) == 0 {
+		return nil
+	}
+	if err := checkStoredLayerCompatibility(sg, m); err != nil {
+		return err
+	}
+	if m == nil {
 		return nil
 	}
 	if !sg.cpuReleased() || len(sg.Indices) > 0 {
@@ -552,9 +593,6 @@ func storedVertexMaterialEqual(old, next *sceneGeometry) bool {
 	if !nextBlended && old.Material.threshold() != next.Material.threshold() {
 		return false
 	}
-	if om.normalStrength() != nm.normalStrength() {
-		return false
-	}
 	if next.isExtended(&next.Geometry) {
 		if om.Normal.Flow.Map != nm.Normal.Flow.Map || (nm.Normal.Flow.Map != nil && om.Normal.Flow.Repeat != nm.Normal.Flow.Repeat) {
 			return false
@@ -564,7 +602,16 @@ func storedVertexMaterialEqual(old, next *sceneGeometry) bool {
 }
 
 func validateMaterialForMesh(g Geometry, m *Material) error {
-	if m == nil || len(g.Indices) == 0 {
+	if len(g.Indices) == 0 {
+		return nil
+	}
+	count := m.layerCount()
+	for _, l := range g.Layer {
+		if int(l) >= count {
+			return fmt.Errorf("nt3d: vertex layer %d out of range for %d material layers", l, count)
+		}
+	}
+	if m == nil {
 		return nil
 	}
 	hasUV := len(g.UV) == len(g.Vertices)
@@ -611,7 +658,9 @@ func textureBindingsEqual(a, b *Material) bool {
 	if b != nil {
 		zb = *b
 	}
-	return za.LightMap == zb.LightMap && za.Texture == zb.Texture &&
+	return za.LightMap == zb.LightMap && za.Layers == zb.Layers &&
+		za.layered() == zb.layered() &&
+		za.Texture == zb.Texture &&
 		za.Repeat == zb.Repeat &&
 		za.cutout() == zb.cutout() &&
 		za.FullSize == zb.FullSize &&
@@ -649,9 +698,6 @@ func vertexMaterialEqual(old, next Geometry) bool {
 		return false
 	}
 	if !transparent(&next) && old.Material.threshold() != next.Material.threshold() {
-		return false
-	}
-	if om.normalStrength() != nm.normalStrength() {
 		return false
 	}
 	if extended(next) {

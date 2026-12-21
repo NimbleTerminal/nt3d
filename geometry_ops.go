@@ -150,11 +150,13 @@ func MergeGeometry(gs ...Geometry) (Geometry, error) {
 	uv, tangents := true, true
 	normalUV := false
 	lightMapUV := false
+	hasLayer := false
 	indices, vertices := 0, 0
 	for i := range gs {
 		g := &gs[i]
 		normalUV = normalUV || len(g.NormalUV) > 0
 		lightMapUV = lightMapUV || len(g.LightMapUV) > 0
+		hasLayer = hasLayer || len(g.Layer) > 0
 		if out.DropShadow.Strength == 0 && g.DropShadow.Strength > 0 {
 			out.DropShadow = g.DropShadow
 		}
@@ -230,6 +232,13 @@ func MergeGeometry(gs ...Geometry) (Geometry, error) {
 		}
 		if tangents && mesh != nil {
 			out.Tangents = append(out.Tangents, g.Tangents...)
+		}
+		if hasLayer && len(g.Vertices) > 0 {
+			if len(g.Layer) > 0 {
+				out.Layer = append(out.Layer, g.Layer...)
+			} else {
+				out.Layer = append(out.Layer, make([]uint16, len(g.Vertices))...)
+			}
 		}
 		out.Points = append(out.Points, g.Points...)
 		out.GaussianSH = append(out.GaussianSH, g.GaussianSH...)
@@ -311,10 +320,11 @@ func rebuildMesh(g Geometry, normal func(face, corner int) nt3dmath.Vec3) (Geome
 		normalUV         UV
 		lightMapUV       UV
 		tangent          Tangent
+		layer            uint16
 	}
 	out := g.Clone()
 	out.WireGrid = [2]int{}
-	out.Vertices, out.UV, out.NormalUV, out.LightMapUV, out.Tangents = nil, nil, nil, nil, nil
+	out.Vertices, out.UV, out.NormalUV, out.LightMapUV, out.Tangents, out.Layer = nil, nil, nil, nil, nil, nil
 	out.Indices = make([]uint32, 0, len(g.Indices))
 	seen := map[key]uint32{}
 	textured := len(g.UV) == len(g.Vertices) && len(g.UV) != 0
@@ -335,6 +345,9 @@ func rebuildMesh(g Geometry, normal func(face, corner int) nt3dmath.Vec3) (Geome
 			if len(g.Tangents) > 0 {
 				k.tangent = g.Tangents[g.Indices[corner]]
 			}
+			if len(g.Layer) > 0 {
+				k.layer = g.Layer[g.Indices[corner]]
+			}
 			index, ok := seen[k]
 			if !ok {
 				index = uint32(len(out.Vertices))
@@ -348,6 +361,9 @@ func rebuildMesh(g Geometry, normal func(face, corner int) nt3dmath.Vec3) (Geome
 				}
 				if len(g.Tangents) > 0 {
 					out.Tangents = append(out.Tangents, k.tangent)
+				}
+				if len(g.Layer) > 0 {
+					out.Layer = append(out.Layer, k.layer)
 				}
 				if textured {
 					out.UV = append(out.UV, k.uv)

@@ -33,8 +33,9 @@ const oitCompositeShader = `
 type gpuOITShared struct {
 	meshPipelines      [2]*wgpu.RenderPipeline
 	texPipelines       [2]*wgpu.RenderPipeline
-	outlinePipelines   [2][2]*wgpu.RenderPipeline
-	creasePipelines    [2][2]*wgpu.RenderPipeline
+	arrayTexPipelines  [2]*wgpu.RenderPipeline
+	outlinePipelines   [2][3]*wgpu.RenderPipeline
+	creasePipelines    [2][3]*wgpu.RenderPipeline
 	compositeShader    *wgpu.ShaderModule
 	compositeGroup     *wgpu.BindGroupLayout
 	compositeLayout    *wgpu.PipelineLayout
@@ -49,10 +50,13 @@ func (s *gpuOITShared) release() {
 		if s.texPipelines[i] != nil {
 			s.texPipelines[i].Release()
 		}
+		if s.arrayTexPipelines[i] != nil {
+			s.arrayTexPipelines[i].Release()
+		}
 		if s.compositePipelines[i] != nil {
 			s.compositePipelines[i].Release()
 		}
-		for k := range 2 {
+		for k := range 3 {
 			if s.outlinePipelines[i][k] != nil {
 				s.outlinePipelines[i][k].Release()
 			}
@@ -138,9 +142,9 @@ func (g *gpuRenderer) prepareOIT(dev *wgpu.Device, f Frame, drawn []bool) error 
 	samples := g.target.samples
 	ms := g.multisample()
 
-	needMesh, needTex := false, false
-	var needOutline [2]bool
-	var needCrease [2]bool
+	needMesh, needTex, needArrayTex := false, false, false
+	var needOutline [3]bool
+	var needCrease [3]bool
 	for i := range f.Draws {
 		fd := &f.Draws[i]
 		geom := &fd.Geometry
@@ -149,11 +153,17 @@ func (g *gpuRenderer) prepareOIT(dev *wgpu.Device, f Frame, drawn []bool) error 
 		}
 		if mapped(*geom) {
 			if !hasShaderHook(*geom) {
-				needTex = true
+				slot := 1
+				if geom.Material.layered() {
+					needArrayTex = true
+					slot = 2
+				} else {
+					needTex = true
+				}
 				if geom.Outline.Width != 0 && fd.indexCount() > 0 {
-					needOutline[1] = true
+					needOutline[slot] = true
 					if fd.creased() {
-						needCrease[1] = true
+						needCrease[slot] = true
 					}
 				}
 			}
@@ -169,6 +179,11 @@ func (g *gpuRenderer) prepareOIT(dev *wgpu.Device, f Frame, drawn []bool) error 
 	}
 	if (needTex || needOutline[1] || needCrease[1]) && g.textureLayout == nil {
 		if err := g.ensureTexturePipelines(dev); err != nil {
+			return err
+		}
+	}
+	if (needArrayTex || needOutline[2] || needCrease[2]) && (g.arrayTextureLayout == nil || g.arrayShader == nil) {
+		if err := g.ensureArrayTexturePipelines(dev); err != nil {
 			return err
 		}
 	}
@@ -229,6 +244,14 @@ func (g *gpuRenderer) prepareOIT(dev *wgpu.Device, f Frame, drawn []bool) error 
 		}
 		os.texPipelines[idx] = p
 	}
+	if needArrayTex && os.arrayTexPipelines[idx] == nil {
+		p, err := createOITPipeline(dev, g.arrayTextureLayout, g.arrayShader, "vs_texture", "fs_oit_texture", gputypes.CullModeNone, ms)
+		if err != nil {
+			g.shared.mu.Unlock()
+			return err
+		}
+		os.arrayTexPipelines[idx] = p
+	}
 	if needOutline[0] && os.outlinePipelines[idx][0] == nil {
 		p, err := createOITPipeline(dev, g.layout, g.shader, "vs_outline", "fs_oit_main", gputypes.CullModeFront, ms)
 		if err != nil {
@@ -245,6 +268,14 @@ func (g *gpuRenderer) prepareOIT(dev *wgpu.Device, f Frame, drawn []bool) error 
 		}
 		os.outlinePipelines[idx][1] = p
 	}
+	if needOutline[2] && os.outlinePipelines[idx][2] == nil {
+		p, err := createOITPipeline(dev, g.arrayTextureLayout, g.arrayShader, "vs_outline_map", "fs_oit_outline_blend", gputypes.CullModeFront, ms)
+		if err != nil {
+			g.shared.mu.Unlock()
+			return err
+		}
+		os.outlinePipelines[idx][2] = p
+	}
 	if needCrease[0] && os.creasePipelines[idx][0] == nil {
 		p, err := createOITPipeline(dev, g.layout, g.shader, "vs_crease", "fs_oit_main", gputypes.CullModeNone, ms)
 		if err != nil {
@@ -260,6 +291,14 @@ func (g *gpuRenderer) prepareOIT(dev *wgpu.Device, f Frame, drawn []bool) error 
 			return err
 		}
 		os.creasePipelines[idx][1] = p
+	}
+	if needCrease[2] && os.creasePipelines[idx][2] == nil {
+		p, err := createOITPipeline(dev, g.arrayTextureLayout, g.arrayShader, "vs_crease", "fs_oit_outline_blend", gputypes.CullModeNone, ms)
+		if err != nil {
+			g.shared.mu.Unlock()
+			return err
+		}
+		os.creasePipelines[idx][2] = p
 	}
 	compGroup := os.compositeGroup
 	g.shared.mu.Unlock()
@@ -353,6 +392,7 @@ func (g *gpuRenderer) encodeOITPass(f Frame, encoder *wgpu.CommandEncoder, depth
 	g.shared.mu.Lock()
 	meshPipe := g.shared.oit.meshPipelines[idx]
 	texPipe := g.shared.oit.texPipelines[idx]
+	arrayTexPipe := g.shared.oit.arrayTexPipelines[idx]
 	outlinePipes := g.shared.oit.outlinePipelines[idx]
 	creasePipes := g.shared.oit.creasePipelines[idx]
 	g.shared.mu.Unlock()
@@ -366,7 +406,11 @@ func (g *gpuRenderer) encodeOITPass(f Frame, encoder *wgpu.CommandEncoder, depth
 		if geom.Outline.Width != 0 && fd.indexCount() > 0 {
 			if mapped(*geom) {
 				if d.geom.batches[slotTextured].count > 0 {
-					g.setHookOrScenePipeline(pass, geom, outlinePipes[1], hookPipeOITOutline)
+					op := outlinePipes[1]
+					if geom.Material.layered() {
+						op = outlinePipes[2]
+					}
+					g.setHookOrScenePipeline(pass, geom, op, hookPipeOITOutline)
 					g.drawTextured(pass, f, d)
 				}
 			} else if d.geom.batches[slotMesh].count > 0 {
@@ -377,7 +421,11 @@ func (g *gpuRenderer) encodeOITPass(f Frame, encoder *wgpu.CommandEncoder, depth
 		}
 		if mapped(*geom) {
 			if d.geom.batches[slotTextured].count > 0 {
-				g.setHookOrScenePipeline(pass, geom, texPipe, hookPipeOIT)
+				tp := texPipe
+				if geom.Material.layered() {
+					tp = arrayTexPipe
+				}
+				g.setHookOrScenePipeline(pass, geom, tp, hookPipeOIT)
 				g.drawTextured(pass, f, d)
 			}
 		} else if b := d.geom.batches[slotMesh]; b.count > 0 {

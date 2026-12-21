@@ -45,21 +45,23 @@ fn clipPosition(pos:vec3<f32>,index:f32)->vec4<f32> {
 // (its normal matrix's spare column). flags packs four flat scalars
 // (point, repeat, full, normalStrength) into one location so Out plus
 // @builtin(front_facing) stays within WebGPU's 16 inter-stage variables.
-struct Out { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32>, @location(1) uv: vec2<f32>, @location(2) @interpolate(flat) flags: vec4<f32>, @location(3) cut: f32, @location(4) world: vec3<f32>, @location(5) normal: vec3<f32>, @location(6) @interpolate(flat) spec: vec2<f32>, @location(7) @interpolate(flat) rect:vec4<f32>, @location(8) normalUV:vec4<f32>, @location(9) tangent:vec4<f32>, @location(10) flowFrame:vec3<f32>, @location(11) @interpolate(flat) absorption:vec4<f32>, @location(12) @interpolate(flat) optics:vec4<f32> };
+struct Out { @builtin(position) clip: vec4<f32>, @location(0) color: vec4<f32>, @location(1) uv: vec2<f32>, @location(2) @interpolate(flat) flags: vec4<f32>, @location(3) cut: f32, @location(4) world: vec3<f32>, @location(5) normal: vec3<f32>, @location(6) @interpolate(flat) spec: vec2<f32>, @location(7) @interpolate(flat) rect:vec4<f32>, @location(8) normalUV:vec4<f32>, @location(9) tangent:vec4<f32>, @location(10) flowFrame:vec3<f32>, @location(11) @interpolate(flat) absorption:vec4<f32>, @location(12) @interpolate(flat) optics:vec4<f32>, @location(13) @interpolate(flat) layer:u32 };
 // eyeDistance is a world point's distance from the camera, as fog measures
 // it: straight, or along the view for orthographic cameras.
 fn eyeDistance(world:vec3<f32>)->f32 {
  if u.eye.w>0.5 {return length(world-u.eye.xyz);}
  return dot(world-u.eye.xyz,u.forward.xyz);
 }
-// An instance record's normal[3].z holds three things: 1 when its texture
+// An instance record's normal[3].z holds four things: 1 when its texture
 // is drawn each frame; twice the set of clip planes that cut it, from 1,
-// or 0 for none; and 32 when its lines and points are drawn on top of
-// everything. u.clips holds the sets, clipPlanes planes each, in world
-// space: a plane (n, d) cuts a point p away where n·p < d.
+// or 0 for none; 32 when its lines and points are drawn on top of
+// everything; and 64 when its material is ShadeUnlit (freeing normal[0].w
+// for normalStrength). u.clips holds the sets, clipPlanes planes each, in
+// world space: a plane (n, d) cuts a point p away where n·p < d.
 fn procedural(z:f32)->bool {return (u32(z)&1u)==1u;}
 fn clipSet(z:f32)->u32 {return (u32(z)>>1u)&15u;}
 fn onTop(z:f32)->bool {return (u32(z)&32u)!=0u;}
+fn isUnlit(z:f32)->bool {return (u32(z)&64u)!=0u;}
 fn clipCuts(which:u32,world:vec3<f32>)->bool {
  if which==0u {return false;}
  let first=(which-1u)*clipPlanes;

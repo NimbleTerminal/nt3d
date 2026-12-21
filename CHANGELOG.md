@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Materials and textures
+
+- Layered 2D array textures let a merged mesh sample several repeating surfaces in a single draw batch without mipmap bleeding or UV-wrap seams across atlas neighbors. `NewTextureArray`, `NewNormalMapArray`, and `NewORMMapArray` build sRGB color, linear normal, and linear ORM `*Texture` arrays from same-sized `[]image.Image` slices (returning an error naming the first layer whose dimensions differ), with per-layer mipmaps (`NoMipmaps`, `GPUMipmaps`, `KeepCPU`, and coverage-preserving cutout chains). `Texture.Layers()` reports the layer count (`1` for ordinary textures, `0` for `nil`), `Texture.UpdateLayer(i, src)` replaces one layer in place without rebuilding or re-uploading the rest, and uploading a texture wider in layers than the GPU device's `MaxTextureArrayLayers` limit returns an error rather than clamping.
+
+- `Geometry.Layer` (`[]uint16`, or `nil` for layer `0`) selects a 0-based texture layer per vertex across `Material.Texture`, `Material.Normal.Map`, `Material.PBR.ORMMap`, and `Material.Emission.Map` on WebGPU (native, browser, TinyGo, and iOS) and software alike. Single-layer maps mixed onto a layered material sample layer `0`; all multi-layer maps (and any `Material.Layers` table) must agree on the layer count, and out-of-range vertex layers are rejected by validation. `Repeat`, `UV`, `NormalUV`, `Tint`, cutouts, shadows, outlines, crease lines, `MergeGeometry`, `SharedGeometry`, LOD tiers, `SetReleaseCPU`, `Frame.Stats`, and CPU/GPU picking all preserve per-vertex layers.
+
+- `Material.Layers` (`*LayerTable`, constructed via `NewLayerTable([]LayerStyle)`) optionally scales surface multipliers per layer in both WGSL and software (`nil` applies `Material`'s own scalars unchanged). `LayerStyle` carries the five dimensionless per-surface multipliers paired with the four layerable maps — `NormalStrength` / `NoNormal` (for `Normal.Map`), `OcclusionStrength` / `NoOcclusion`, `Roughness` / `NoRoughness`, and `Metallic` / `NoMetallic` (for `PBR.ORMMap`), and `EmissionIntensity` / `NoEmission` (for `Emission.Map`), where zero means `1` and `No*` sets `0` — because albedo and emissive color tints already vary per layer in the sRGB map layers (or per vertex via `Tint`), while shading model, alpha mode, cutout threshold, double-sidedness, transmission, clearcoat, sheen, and toon bands select pipeline/pass state or whole-material appearance rather than per-layer map scales.
+
 ## v0.16.2 (2026-12-20)
 
 A streamed 3D Tiles tileset now takes its credits from the tiles on screen,

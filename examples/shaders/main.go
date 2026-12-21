@@ -167,8 +167,8 @@ func (a *app) begin(demo int) error {
 // encode draws the demo into the frame.
 func (a *app) encode(f *nt3dhost.Frame) error {
 	if a.extras != nil {
-		if !a.extras.drawn {
-			return a.extras.encodeOnce(a.session, f)
+		if !a.extras.done() {
+			return a.extras.encodeNext(a.session, f)
 		}
 		_ = a.session.MarkSubmitted()
 		_ = a.session.PollPick()

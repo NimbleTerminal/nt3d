@@ -20,6 +20,7 @@ type uploadSetGroup struct {
 	key         geometryKey
 	base        *Texture
 	norm        *Texture
+	layers      *LayerTable
 	doubleSided bool
 }
 
@@ -37,6 +38,8 @@ type geometryKey struct {
 type manualSignature struct {
 	lightMapUV  *UV
 	nLightMapUV int
+	layer       *uint16
+	nLayer      int
 	vertices    *Vertex
 	nVerts      int
 	indices     *uint32
@@ -65,6 +68,8 @@ type manualSignature struct {
 func manualSig(geom Geometry) manualSignature {
 	sig := manualSignature{
 		lightMapUV: unsafe.SliceData(geom.LightMapUV), nLightMapUV: len(geom.LightMapUV),
+		layer:    unsafe.SliceData(geom.Layer),
+		nLayer:   len(geom.Layer),
 		vertices: unsafe.SliceData(geom.Vertices),
 		nVerts:   len(geom.Vertices),
 		indices:  unsafe.SliceData(geom.Indices),
@@ -375,6 +380,7 @@ type transformState struct {
 	toon                              ToonStyle // Zero unless a lit mesh's material is toon.
 	pointToon                         int
 	unlit                             bool
+	normalStrength                    float32
 	world                             nt3dmath.Mat4
 	specular, shininess, reflectivity float32
 	procedural                        bool   // Its texture is drawn each frame: wrapped by hand.
@@ -405,6 +411,7 @@ type geomGroupKey struct {
 	orm          *Texture
 	emissive     *Texture
 	lightMap     *Texture
+	layers       *LayerTable
 	displacement *VertexDisplacement
 	shader       *MaterialShader
 	cutoff       float32
@@ -914,6 +921,7 @@ func (g *gpuRenderer) prepareGeometry(dev *wgpu.Device, f Frame, activeDraws []i
 			k.orm = ormMap(&m)
 			k.emissive = emissiveMap(&m)
 			k.lightMap = lightMapTexture(&m)
+			k.layers = m.Layers
 			if bk.repeat {
 				flags |= 1 << 2
 			}
@@ -1145,6 +1153,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 		if d.Geometry.Material != nil {
 			sg.base = baseMap(d.Geometry.Material)
 			sg.norm = normalMap(d.Geometry.Material)
+			sg.layers = d.Geometry.Material.Layers
 			sg.doubleSided = d.Geometry.Material.DoubleSided
 		}
 		if !seenSetGroups[sg] {
@@ -1197,10 +1206,10 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 			}
 		}
 		if allMatTexLive && mapped(*geom) && st.indexCount(geom) > 0 {
-			if g.materialBindLayout == nil {
+			if g.materialBindLayout == nil || (geom.Material.layered() && g.arrayMaterialBindLayout == nil) {
 				return true
 			}
-			if mk := g.materialKey(geom.Material, aniso); mk.complete() && g.materialBinds[mk] == nil {
+			if mk := g.materialKey(geom.Material, aniso); !mk.complete() || g.materialBinds[mk] == nil {
 				return true
 			}
 		}
@@ -1300,6 +1309,14 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 			}
 		}
 		if allMatTexLive && mapped(geom) && st.indexCount(&geom) > 0 {
+			if geom.Material.layered() {
+				if err := g.ensureArrayTexturePipelines(dev); err != nil {
+					return itemBytes, err
+				}
+				if _, err := g.ensureLayerBuffer(dev, geom.Material); err != nil {
+					return itemBytes, err
+				}
+			}
 			if mk := g.materialKey(geom.Material, aniso); mk.complete() {
 				if _, err := g.ensureMaterialBind(dev, geom.Material, aniso); err != nil {
 					return itemBytes, err
@@ -1609,6 +1626,7 @@ func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingI
 		if d.Geometry.Material != nil {
 			sg.base = baseMap(d.Geometry.Material)
 			sg.norm = normalMap(d.Geometry.Material)
+			sg.layers = d.Geometry.Material.Layers
 			sg.doubleSided = d.Geometry.Material.DoubleSided
 		}
 		if !g.uploadSeenGroups[sg] {
@@ -1843,7 +1861,7 @@ func (g *gpuRenderer) releasePinnedTexture(tex *Texture) {
 			t.owner.userPin = false
 		}
 		if t.owner.empty() {
-			g.releaseBindsUsingView(t.view)
+			g.releaseBindsUsingTexture(t)
 			t.release()
 			delete(g.textures, key)
 		} else {
@@ -2122,6 +2140,7 @@ func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame,
 		st.uv = uvParams(m)
 		st.outline = d.Geometry.Outline
 		st.unlit = m != nil && m.unlit()
+		st.normalStrength = m.normalStrength()
 		st.toon = toonParams(m)
 		st.pointToon = d.Geometry.PointStyle.ToonBands
 		if m != nil && m.Phong.Specular > 0 && !m.unlit() {
@@ -2154,10 +2173,10 @@ func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame,
 	data := g.transformBytes[:0]
 	for i := range states {
 		st := &states[i]
-		data = appendTransformRecord(data, st.world, st.specular, st.shininess, st.reflectivity, st.procedural, st.tag, st.outline, st.unlit, st.extension, st.optics, st.toon, st.pointToon, st.pbr, st.emissive, st.coat, st.sheen, st.uv)
+		data = appendTransformRecordWithNormal(data, st.world, st.specular, st.shininess, st.reflectivity, st.normalStrength, st.procedural, st.tag, st.outline, st.unlit, st.extension, st.optics, st.toon, st.pointToon, st.pbr, st.emissive, st.coat, st.sheen, st.uv)
 		if st.clipSet != 0 || st.onTop {
 			// The record's normal[3].z: the procedural flag, twice the clip
-			// set, and 32 for on top.
+			// set, 32 for on top, and 64 for unlit.
 			at := len(data) - instanceRecordSize + instanceClipOffset
 			flags := math.Float32frombits(binary.LittleEndian.Uint32(data[at:])) + 2*float32(st.clipSet)
 			if st.onTop {
@@ -2177,17 +2196,21 @@ func (g *gpuRenderer) writeTransforms(dev *wgpu.Device, s *instanceSet, f Frame,
 }
 
 func appendTransformRecord(data []byte, world nt3dmath.Mat4, specular, shininess, reflectivity float32, procedural bool, tag uint32, outline OutlineStyle, unlit bool, extension uint32, optics [8]float32, toon ToonStyle, pointToon int, pbr [4]float32, emissive [4]float32, coat [4]float32, sheen [4]float32, uv [4]float32) []byte {
+	return appendTransformRecordWithNormal(data, world, specular, shininess, reflectivity, 0, procedural, tag, outline, unlit, extension, optics, toon, pointToon, pbr, emissive, coat, sheen, uv)
+}
+
+func appendTransformRecordWithNormal(data []byte, world nt3dmath.Mat4, specular, shininess, reflectivity, normalStrength float32, procedural bool, tag uint32, outline OutlineStyle, unlit bool, extension uint32, optics [8]float32, toon ToonStyle, pointToon int, pbr [4]float32, emissive [4]float32, coat [4]float32, sheen [4]float32, uv [4]float32) []byte {
 	inv, _ := world.InverseAffine()
 	normal := inv.Transpose()
 	normal[12], normal[13], normal[14], normal[15] = specular, shininess, 0, 0
 	if procedural {
 		normal[14] = 1
 	}
-	normal[15] = float32(tag)
-	normal[3], normal[7], normal[11] = 0, float32(extension), reflectivity
 	if unlit {
-		normal[3] = 1
+		normal[14] += 64
 	}
+	normal[15] = float32(tag)
+	normal[3], normal[7], normal[11] = normalStrength, float32(extension), reflectivity
 	data = appendFloats(data, world[:]...)
 	data = appendFloats(data, normal[:]...)
 	c := outline.Color
@@ -2329,12 +2352,12 @@ func appendMeshRecords(dst []byte, flowScratch []UV, geom Geometry, st *geometry
 				flags |= 4
 			}
 			rgb := float32(int(v.Color.R)<<16 | int(v.Color.G)<<8 | int(v.Color.B))
-			strength := m.normalStrength()
+			layer := float32(vertexLayer(geom.Layer, index))
 			var uv UV
 			if int(index) < len(geom.UV) {
 				uv = geom.UV[index]
 			}
-			dst = appendFloats(dst, v.Position.X, v.Position.Y, v.Position.Z, uv.U, v.Normal.X, v.Normal.Y, v.Normal.Z, uv.V, cut, float32(flags), rgb, strength)
+			dst = appendFloats(dst, v.Position.X, v.Position.Y, v.Position.Z, uv.U, v.Normal.X, v.Normal.Y, v.Normal.Z, uv.V, cut, float32(flags), rgb, layer)
 		} else {
 			dst = appendFloats(dst, v.Position.X, v.Position.Y, v.Position.Z, opacity, v.Normal.X, v.Normal.Y, v.Normal.Z, 0, float32(v.Color.R)/255, float32(v.Color.G)/255, float32(v.Color.B)/255, float32(outlineCode))
 		}

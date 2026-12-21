@@ -35,7 +35,7 @@ func (tri *softwareTriangle) footprint(s *surfaceSample, a, b, c UV) (uv, dx, dy
 
 func (tri *softwareTriangle) sampleMap(s *surfaceSample, tex *Texture, repeat bool, a, b, c UV) [4]float32 {
 	uv, dx, dy := tri.footprint(s, a, b, c)
-	return tex.sampleFootprint(uv, dx, dy, repeat, tri.pass.aniso)
+	return tex.sampleFootprintLayer(tri.layer, uv, dx, dy, repeat, tri.pass.aniso)
 }
 
 func (tri *softwareTriangle) baseTexture(s *surfaceSample) [4]float32 {
@@ -43,13 +43,13 @@ func (tri *softwareTriangle) baseTexture(s *surfaceSample) [4]float32 {
 	a, b, c := tri.a.uv, tri.b.uv, tri.c.uv
 	// Full-size textures and shader or hull cutouts sample level zero.
 	if tri.fullSize || tri.cutout && (tri.hull || m.Texture.shader != "") {
-		return m.Texture.sampleLinear(s.q.uv(a, b, c), m.Repeat, 0, tri.cutout)
+		return m.Texture.sampleLinearLayer(tri.layer, s.q.uv(a, b, c), m.Repeat, 0, tri.cutout)
 	}
 	uv, dx, dy := tri.footprint(s, a, b, c)
 	if tri.cutout {
-		return m.Texture.sampleLinear(uv, m.Repeat, textureLOD(m.Texture, uv, dx, dy), true)
+		return m.Texture.sampleLinearLayer(tri.layer, uv, m.Repeat, textureLOD(m.Texture, uv, dx, dy), true)
 	}
-	return m.Texture.sampleFootprint(uv, dx, dy, m.Repeat, tri.pass.aniso)
+	return m.Texture.sampleFootprintLayer(tri.layer, uv, dx, dy, m.Repeat, tri.pass.aniso)
 }
 
 // putUnlitTexture writes an untinted texture directly in an encoded-color frame.
@@ -141,7 +141,7 @@ func (tri *softwareTriangle) surfaceNormal(s *surfaceSample) {
 	if tri.normalMapped {
 		uv, dx, dy := tri.footprint(s, a.normalUV, b.normalUV, c.normalUV)
 		flow := q.uv(a.flow, b.flow, c.flow)
-		sample := flowNormalSample(tri.material, uv, dx, dy, flow, tri.pass.aniso)
+		sample := flowNormalSampleLayer(tri.material, tri.layer, uv, dx, dy, flow, tri.pass.aniso)
 		t, bt := tri.tangent, tri.bitangent
 		if tri.framed {
 			t = a.tangent.Scale(q.a).Add(b.tangent.Scale(q.b)).Add(c.tangent.Scale(q.c))
@@ -150,7 +150,7 @@ func (tri *softwareTriangle) surfaceNormal(s *surfaceSample) {
 				bt = bt.Scale(-1)
 			}
 		}
-		n = perturbNormal(n, t, bt, sample, tri.material.normalStrength())
+		n = perturbNormal(n, t, bt, sample, tri.normalStrength)
 	}
 	s.normal, s.hasNormal = n, true
 }

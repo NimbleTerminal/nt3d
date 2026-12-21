@@ -26,7 +26,7 @@ func (tri *softwareTriangle) light(s *surfaceSample, x, y int) {
 			orm = [3]float32{channels[0], channels[1], channels[2]}
 		}
 		base := [3]float32{s.rgb[0] / 255, s.rgb[1] / 255, s.rgb[2] / 255}
-		diffuse, specular := pbrShade(base, rig, f, m, orm, s.normal, s.world, s.geometric, f.viewAt(s.world))
+		diffuse, specular := pbrShadeLayer(base, rig, f, m, orm, tri.occMul, tri.roughMul, tri.metalMul, s.normal, s.world, s.geometric, f.viewAt(s.world))
 		s.rgb = [3]float32{diffuse[0] * 255, diffuse[1] * 255, diffuse[2] * 255}
 		tri.transmit(s)
 		for k := range s.rgb {
