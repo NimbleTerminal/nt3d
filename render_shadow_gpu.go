@@ -132,6 +132,8 @@ func (g *gpuRenderer) clearNoShadow(dev *wgpu.Device) error {
 // drawShadow records opaque front faces and alpha-tested cutouts from the light.
 // Opaque pipelines have no color targets. Cutouts need a separate pass with
 // R8 scratch to satisfy wgpu fragment validation and Vulkan pass compatibility.
+// Partly camera-occluded draws (hasVisSpans) still draw all indices here so
+// camera-hidden clusters cast shadows onto visible receivers, matching software.
 func (g *gpuRenderer) drawShadow(f Frame, encoder *wgpu.CommandEncoder) error {
 	for i := range g.shadowTarget.faces {
 		if err := g.drawShadowFace(f, encoder, i); err != nil {

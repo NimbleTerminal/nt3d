@@ -1584,3 +1584,113 @@ func TestOcclusionAutoClustersWithTerrainStripsAndSidewalkRibbons(t *testing.T) 
 		t.Fatalf("auto-cluster terrain-strip FrameInto allocated %.1f allocs/op, want 0", allocs)
 	}
 }
+
+func buildPartlyOccludedMergedShadowScene(t *testing.T, includeHiddenTower bool) (*Scene, Camera) {
+	t.Helper()
+	s := NewScene()
+	look := DefaultLook()
+	look.Background = color.RGBA{R: 130, G: 155, B: 190, A: 255}
+	look.Lighting = Lighting{
+		Ambient: Ambient{
+			Sky:    color.RGBA{R: 70, G: 80, B: 95, A: 255},
+			Ground: color.RGBA{R: 35, G: 35, B: 38, A: 255},
+		},
+		Lights: []Light{{
+			Kind:      DirectionalLight,
+			Direction: nt3dmath.Vec3{X: 0.62, Y: 0.68, Z: 0.39},
+			Color:     color.RGBA{R: 255, G: 248, B: 235, A: 255},
+			Intensity: 1.4,
+			Shadows:   true,
+		}},
+	}
+	s.SetLook(look)
+
+	arrayTex, layerTable := makeCityLayerTextures(t)
+	mat := &Material{
+		Shading: ShadePBR,
+		Texture: arrayTex,
+		Repeat:  true,
+		Layers:  layerTable,
+		PBR:     PBRStyle{Roughness: 0.8},
+	}
+
+	street, err := BuildCuboid(Cuboid{
+		Size:     nt3dmath.Vec3{X: 120, Y: 120, Z: 1},
+		Color:    color.RGBA{R: 205, G: 202, B: 195, A: 255},
+		Material: &Material{Shading: ShadePBR, PBR: PBRStyle{Roughness: 0.8}},
+	})
+	check(t, err)
+	gid, err := s.SetGeometry("street", street)
+	check(t, err)
+	check(t, s.SetTransform(gid, nt3dmath.Translation(nt3dmath.Vec3{Z: -0.5})))
+
+	rectFP := func(x0, y0, w, d float32) [][2]float32 {
+		return [][2]float32{{x0, y0}, {x0 + w, y0}, {x0 + w, y0 + d}, {x0, y0 + d}}
+	}
+
+	// Foreground wall occludes the rear tall tower at X=2..8, Y=9..15 while leaving
+	// the side annex at X=-14..-9, Y=6..11 in full view.
+	wall := Geometry{Material: mat}
+	appendExtrudedFootprintMesh(&wall, rectFP(-5, -1.5, 28, 3), -3, 24, 2, 4, 0, white)
+	_, err = s.SetGeometry("near-wall", wall)
+	check(t, err)
+
+	// Single merged textured draw holding both the visible side annex and the
+	// camera-occluded tall shadow-casting tower (> 2 m XY gap so each building
+	// forms its own mesh cluster).
+	merged := Geometry{Material: mat}
+	appendExtrudedFootprintMesh(&merged, rectFP(-14, 6, 5, 5), 0, 8, 2, 3, 1, white) // Visible side annex
+	if includeHiddenTower {
+		appendExtrudedFootprintMesh(&merged, rectFP(2, 9, 6, 6), 0, 22, 2, 4, 2, white) // Hidden tall shadow caster
+	}
+	_, err = s.SetGeometry("merged-annex-and-hidden-tower", merged)
+	check(t, err)
+
+	cam := Camera{
+		Projection: Perspective,
+		Target:     nt3dmath.Vec3{X: 0, Y: 0, Z: 4.5},
+		Distance:   17,
+		Azimuth:    -76,
+		Elevation:  -3.0,
+		FOV:        68,
+		Near:       0.5,
+		Far:        300,
+	}
+	return s, cam
+}
+
+// A partly occluded merged multi-building draw (hasVisSpans == true) keeps
+// casting shadows from its camera-occluded clusters onto visible receivers.
+func TestOcclusionPartlyOccludedMergedDrawCastsHiddenClusterShadow(t *testing.T) {
+	s, cam := buildPartlyOccludedMergedShadowScene(t, true)
+	sNoTower, _ := buildPartlyOccludedMergedShadowScene(t, false)
+	const w, h = 192, 128
+
+	fOff, err := s.StillFrameInto(nil, cam, w, h, FrameOptions{SkipHidden: true, SkipCulled: true, Occlude: false})
+	check(t, err)
+	fOn, err := s.StillFrameInto(nil, cam, w, h, FrameOptions{SkipHidden: true, SkipCulled: true, Occlude: true})
+	check(t, err)
+	fNoTower, err := sNoTower.StillFrameInto(nil, cam, w, h, FrameOptions{SkipHidden: true, SkipCulled: true, Occlude: false})
+	check(t, err)
+
+	foundPartial := false
+	for i := range fOn.Draws {
+		d := &fOn.Draws[i]
+		if d.Name == "merged-annex-and-hidden-tower" && !d.state.cameraOccluded && d.state.hasVisSpans {
+			foundPartial = true
+		}
+	}
+	if !foundPartial || fOn.Stats().OccludedClusters == 0 {
+		t.Fatalf("expected merged-annex-and-hidden-tower to be partly occluded, occludedClusters=%d", fOn.Stats().OccludedClusters)
+	}
+
+	imgOff := softwareRender(fOff)
+	imgOn := softwareRender(fOn)
+	imgNoTower := softwareRender(fNoTower)
+	if diffPx, maxDelta := countDiffPixels(imgOff, imgOn); diffPx != 0 {
+		t.Fatalf("partly occluded merged shadow picture differed at %d pixels (max delta %d)", diffPx, maxDelta)
+	}
+	if shadowPx, _ := countDiffPixels(imgOn, imgNoTower); shadowPx < 50 {
+		t.Fatalf("expected hidden cluster of partly occluded merged draw to cast visible street shadow, got only %d shadowed pixels", shadowPx)
+	}
+}

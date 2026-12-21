@@ -7,7 +7,6 @@ import (
 	"errors"
 	"math"
 	"slices"
-	"sync"
 
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
@@ -68,6 +67,14 @@ type OcclusionScratch struct {
 	triSign    [clusterMaxTris]int8
 	triClipped [clusterMaxTris]bool
 	triProj    [clusterMaxTris][9]float32 // gx0,gy0,z0, gx1,gy1,z1, gx2,gy2,z2
+	vertClip   [256]occClipVert
+	vertScreen [256][3]float32
+	vertBehind [256]bool
+	triOpp     [clusterMaxTris * 3]uint8
+	edgeGen    uint32
+	edgeStamp  [1024]uint32
+	edgeKey    [1024]uint16
+	edgeHE     [1024]uint16
 
 	coarseCands []occluderCand
 	autoCands   []occluderCand
@@ -128,14 +135,16 @@ type meshCluster struct {
 	projArea nt3dmath.Vec3 // Half sum of |cross.X|, |cross.Y|, |cross.Z| across cluster triangles.
 	firstTri uint32
 	triCount uint32
-
-	adjOnce sync.Once
-	oppTri  []uint8 // 3*triCount entries: partner local triangle index 0..127, or 0xFF.
+	posOff   uint32
+	triOff   uint32
+	posCount uint8
 }
 
 type meshClusterSet struct {
 	clusters      []meshCluster
 	superClusters []nt3dmath.AABB
+	positions     []nt3dmath.Vec3 // Welded cluster-local unique 3D vertex positions (nil when explicit Occluders exist).
+	triVerts      []uint8         // 3 * cluster triangles: cluster-local position indices 0..posCount-1.
 }
 
 type occluderCand struct {
@@ -422,35 +431,96 @@ func compileOccluders(in []Occluder) []storedOccluder {
 // buildMeshClusters partitions g.Indices in place (without reordering caller
 // indices or perturbing Hit.Primitive triangle numbers) into contiguous
 // clusters of up to 128 triangles, splitting early above 16 triangles whenever
-// adding the next triangle jumps the cluster's AABB diagonal past 96 units.
+// adding the next triangle jumps the cluster's AABB diagonal past 96 units or
+// jumps > 2 units horizontally, and retains compact welded 3D positions + uint8
+// local indices on pointer-free slices so automatic occluders keep working
+// after GPUSession.SetReleaseCPU(true) frees g.Vertices and g.Indices.
 func buildMeshClusters(g *Geometry) *meshClusterSet {
 	nTris := len(g.Indices) / 3
 	if nTris == 0 || len(g.Vertices) == 0 {
 		return nil
 	}
-	dispPad := g.Displacement.MaxDisplacement()
 	const maxDiag2 = float32(clusterSplitDiag * clusterSplitDiag)
+
+	keepAutoGeom := len(g.Occluders) == 0
+	var positions []nt3dmath.Vec3
+	var triVerts []uint8
+	if keepAutoGeom {
+		positions = make([]nt3dmath.Vec3, 0, min(len(g.Vertices), nTris*2))
+		triVerts = make([]uint8, 0, nTris*3)
+	}
+
+	const weldSlots = 512 // Power of 2, > 2 * 255 max unique positions per cluster.
+	var weldGen [weldSlots]uint32
+	var weldPos [weldSlots]nt3dmath.Vec3
+	var weldIdx [weldSlots]uint8
+	curWeldGen := uint32(1)
+	nextWeldGen := func() {
+		curWeldGen++
+		if curWeldGen == 0 {
+			clear(weldGen[:])
+			curWeldGen = 1
+		}
+	}
 
 	clusters := make([]meshCluster, 0, (nTris+clusterMaxTris-1)/clusterMaxTris)
 	var cur nt3dmath.AABB
 	var curArea nt3dmath.Vec3
 	start := 0
 	count := 0
+	posStart := uint32(0)
+	triStart := uint32(0)
+	curPosCount := 0
+
+	weldVertex := func(p nt3dmath.Vec3) uint8 {
+		hx := math.Float32bits(p.X)
+		hy := math.Float32bits(p.Y)
+		hz := math.Float32bits(p.Z)
+		if hx == 0x80000000 {
+			hx = 0
+		}
+		if hy == 0x80000000 {
+			hy = 0
+		}
+		if hz == 0x80000000 {
+			hz = 0
+		}
+		slot := ((hx*0x9E3779B1 ^ hy*0x85EBCA77 ^ hz*0xC2B2AE3D) >> 23) & (weldSlots - 1)
+		for {
+			if weldGen[slot] != curWeldGen {
+				id := uint8(curPosCount)
+				curPosCount++
+				weldGen[slot] = curWeldGen
+				weldPos[slot] = p
+				weldIdx[slot] = id
+				positions = append(positions, p)
+				return id
+			}
+			if weldPos[slot] == p {
+				return weldIdx[slot]
+			}
+			slot = (slot + 1) & (weldSlots - 1)
+		}
+	}
 
 	flush := func() {
 		if count == 0 {
 			return
 		}
-		b := cur
-		if dispPad > 0 && b.IsValid() {
-			b = padGeometryBounds(b, true, dispPad)
-		}
 		clusters = append(clusters, meshCluster{
-			bounds:   b,
+			bounds:   cur,
 			projArea: curArea,
 			firstTri: uint32(start),
 			triCount: uint32(count),
+			posOff:   posStart,
+			triOff:   triStart,
+			posCount: uint8(curPosCount),
 		})
+		count = 0
+		curPosCount = 0
+		posStart = uint32(len(positions))
+		triStart = uint32(len(triVerts))
+		nextWeldGen()
 	}
 
 	verts := g.Vertices
@@ -458,6 +528,7 @@ func buildMeshClusters(g *Geometry) *meshClusterSet {
 	for t := range nTris {
 		i0, i1, i2 := inds[t*3], inds[t*3+1], inds[t*3+2]
 		if int(i0) >= len(verts) || int(i1) >= len(verts) || int(i2) >= len(verts) {
+			flush()
 			continue
 		}
 		p0, p1, p2 := verts[i0].Position, verts[i1].Position, verts[i2].Position
@@ -473,6 +544,9 @@ func buildMeshClusters(g *Geometry) *meshClusterSet {
 			curArea = triArea
 			start = t
 			count = 1
+			if keepAutoGeom {
+				triVerts = append(triVerts, weldVertex(p0), weldVertex(p1), weldVertex(p2))
+			}
 			continue
 		}
 		// Detect horizontal XY jumps between separate buildings merged into one tile
@@ -488,7 +562,7 @@ func buildMeshClusters(g *Geometry) *meshClusterSet {
 		dy := cand.Max.Y - cand.Min.Y
 		dz := cand.Max.Z - cand.Min.Z
 		diag2 := dx*dx + dy*dy + dz*dz
-		if count >= clusterMaxTris || disjointXY || (count >= clusterMinSplit && diag2 > maxDiag2) {
+		if count >= clusterMaxTris || (keepAutoGeom && curPosCount > 252) || disjointXY || (count >= clusterMinSplit && diag2 > maxDiag2) {
 			flush()
 			cur = tb
 			curArea = triArea
@@ -498,6 +572,9 @@ func buildMeshClusters(g *Geometry) *meshClusterSet {
 			cur = cand
 			curArea = curArea.Add(triArea)
 			count++
+		}
+		if keepAutoGeom {
+			triVerts = append(triVerts, weldVertex(p0), weldVertex(p1), weldVertex(p2))
 		}
 	}
 	flush()
@@ -514,59 +591,89 @@ func buildMeshClusters(g *Geometry) *meshClusterSet {
 	return &meshClusterSet{
 		clusters:      clusters,
 		superClusters: supers,
+		positions:     positions,
+		triVerts:      triVerts,
 	}
 }
 
-func (c *meshCluster) ensureAdjacency(g *Geometry) []uint8 {
-	c.adjOnce.Do(func() {
-		n := int(c.triCount)
-		if n <= 0 || len(g.Vertices) == 0 || int(c.firstTri+c.triCount)*3 > len(g.Indices) {
-			return
-		}
-		opp := make([]uint8, n*3)
-		for i := range opp {
-			opp[i] = 0xFF
-		}
-		type dirEdgeKey struct {
-			a, b nt3dmath.Vec3
-		}
-		edgeMap := make(map[dirEdgeKey]int, n*3)
-		verts := g.Vertices
-		inds := g.Indices[c.firstTri*3 : (c.firstTri+c.triCount)*3]
-		for lt := range n {
-			p := [3]nt3dmath.Vec3{
-				verts[inds[lt*3]].Position,
-				verts[inds[lt*3+1]].Position,
-				verts[inds[lt*3+2]].Position,
+func (sc *OcclusionScratch) buildClusterAdjacency(tv []uint8, n int) []uint8 {
+	opp := sc.triOpp[:n*3]
+	for i := range opp {
+		opp[i] = 0xFF
+	}
+	sc.edgeGen++
+	if sc.edgeGen == 0 {
+		clear(sc.edgeStamp[:])
+		sc.edgeGen = 1
+	}
+	gen := sc.edgeGen
+	const mask = uint32(len(sc.edgeStamp) - 1)
+	for lt := range n {
+		v := [3]uint8{tv[lt*3], tv[lt*3+1], tv[lt*3+2]}
+		for e := range 3 {
+			ia, ib := v[e], v[(e+1)%3]
+			if ia == ib {
+				continue
 			}
-			for e := range 3 {
-				pa, pb := p[e], p[(e+1)%3]
-				if pa == pb {
-					continue
+			// Look for opposite directed edge (ib -> ia) already seen in this cluster.
+			rev := uint16(ib)<<8 | uint16(ia)
+			rs := ((uint32(rev) * 0x9E3779B1) >> 22) & mask
+			matched := false
+			for {
+				if sc.edgeStamp[rs] != gen {
+					break
 				}
-				// Look for opposite directed edge (pb -> pa) already seen in this cluster.
-				rev := dirEdgeKey{a: pb, b: pa}
-				if partnerHE, ok := edgeMap[rev]; ok {
-					partnerTri := partnerHE / 3
-					if opp[partnerHE] == 0xFF && partnerTri != lt {
-						opp[lt*3+e] = uint8(partnerTri)
-						opp[partnerHE] = uint8(lt)
-					} else {
-						// Non-manifold triple edge: neither is interior!
-						opp[partnerHE] = 0xFF
-						opp[lt*3+e] = 0xFF
+				if sc.edgeKey[rs] == rev {
+					matched = true
+					partnerHE := sc.edgeHE[rs]
+					if partnerHE != 0xFFFF {
+						partnerTri := int(partnerHE) / 3
+						if opp[partnerHE] == 0xFF && partnerTri != lt {
+							opp[lt*3+e] = uint8(partnerTri)
+							opp[partnerHE] = uint8(lt)
+						} else {
+							// Non-manifold triple edge: neither is interior!
+							opp[partnerHE] = 0xFF
+							opp[lt*3+e] = 0xFF
+							sc.edgeHE[rs] = 0xFFFF
+						}
 					}
-					continue
+					break
 				}
-				fwd := dirEdgeKey{a: pa, b: pb}
-				if _, exists := edgeMap[fwd]; !exists {
-					edgeMap[fwd] = lt*3 + e
+				rs = (rs + 1) & mask
+			}
+			if matched {
+				continue
+			}
+			fwd := uint16(ia)<<8 | uint16(ib)
+			fs := ((uint32(fwd) * 0x9E3779B1) >> 22) & mask
+			for {
+				if sc.edgeStamp[fs] != gen {
+					sc.edgeStamp[fs] = gen
+					sc.edgeKey[fs] = fwd
+					sc.edgeHE[fs] = uint16(lt*3 + e)
+					break
 				}
+				if sc.edgeKey[fs] == fwd {
+					prevHE := sc.edgeHE[fs]
+					if prevHE != 0xFFFF {
+						if partner := opp[prevHE]; partner != 0xFF {
+							for pe := range 3 {
+								if opp[int(partner)*3+pe] == uint8(prevHE/3) {
+									opp[int(partner)*3+pe] = 0xFF
+								}
+							}
+						}
+						opp[prevHE] = 0xFF
+						sc.edgeHE[fs] = 0xFFFF
+					}
+					break
+				}
+				fs = (fs + 1) & mask
 			}
 		}
-		c.oppTri = opp
-	})
-	return c.oppTri
+	}
+	return opp
 }
 
 func (sc *OcclusionScratch) ensureInit() {
@@ -1241,35 +1348,46 @@ func poisonSegmentCells(silStamp *[occW * occH]uint32, silGen uint32, ax, ay, bx
 //
 // taking the maximum upper-bound plane depth across all drawn triangles of the
 // cluster overlapping that cell.
-func (sc *OcclusionScratch) rasterAutoCluster(clip nt3dmath.Mat4, g *Geometry, cl *meshCluster, doubleSided bool, flipSign float32) int {
+func (sc *OcclusionScratch) rasterAutoCluster(clip nt3dmath.Mat4, cset *meshClusterSet, cl *meshCluster, doubleSided bool, flipSign float32) int {
 	n := int(cl.triCount)
-	if n <= 0 || n > clusterMaxTris || len(g.Vertices) == 0 || int(cl.firstTri+cl.triCount)*3 > len(g.Indices) {
+	pCount := int(cl.posCount)
+	if n <= 0 || n > clusterMaxTris || pCount == 0 || cset == nil ||
+		int(cl.posOff)+pCount > len(cset.positions) || int(cl.triOff)+n*3 > len(cset.triVerts) {
 		return 0
 	}
-	opp := cl.ensureAdjacency(g)
-	if len(opp) != n*3 {
-		return 0
-	}
+	pts := cset.positions[cl.posOff : int(cl.posOff)+pCount]
+	tv := cset.triVerts[cl.triOff : int(cl.triOff)+n*3]
+	opp := sc.buildClusterAdjacency(tv, n)
 	silGen := sc.nextSilStamp()
-	verts := g.Vertices
-	inds := g.Indices[cl.firstTri*3 : (cl.firstTri+cl.triCount)*3]
 
-	// Pass 1: project triangles and classify front/back orientation.
+	// Transform each unique cluster vertex position once.
+	for vi, p := range pts {
+		x, y, z, w := clip.Transform(p)
+		sc.vertClip[vi] = occClipVert{x: x, y: y, z: z, w: w}
+		if z < 0 || w < 1e-4 {
+			sc.vertBehind[vi] = true
+		} else {
+			sc.vertBehind[vi] = false
+			iw := 1.0 / w
+			sc.vertScreen[vi] = [3]float32{
+				(x*iw + 1.0) * 0.5 * occW,
+				(1.0 - y*iw) * 0.5 * occH,
+				z * iw,
+			}
+		}
+	}
+
+	// Pass 1: classify front/back orientation and near-clip straddling triangles.
 	anyDrawn := false
 	for lt := range n {
 		sc.triSign[lt] = 0
 		sc.triClipped[lt] = false
-		p0 := verts[inds[lt*3]].Position
-		p1 := verts[inds[lt*3+1]].Position
-		p2 := verts[inds[lt*3+2]].Position
-		x0, y0, z0, w0 := clip.Transform(p0)
-		x1, y1, z1, w1 := clip.Transform(p1)
-		x2, y2, z2, w2 := clip.Transform(p2)
-		if z0 < 0 || z1 < 0 || z2 < 0 || w0 < 1e-4 || w1 < 1e-4 || w2 < 1e-4 {
+		i0, i1, i2 := tv[lt*3], tv[lt*3+1], tv[lt*3+2]
+		if sc.vertBehind[i0] || sc.vertBehind[i1] || sc.vertBehind[i2] {
 			sc.triClipped[lt] = true
 			// If any vertex is in front of near plane, clip and poison its screen edges
 			// so cells straddling a near-clipped triangle are never committed.
-			inTri := [3]occClipVert{{x0, y0, z0, w0}, {x1, y1, z1, w1}, {x2, y2, z2, w2}}
+			inTri := [3]occClipVert{sc.vertClip[i0], sc.vertClip[i1], sc.vertClip[i2]}
 			var clipBuf [8]occClipVert
 			poly := clipPolygonNearZ(inTri[:], clipBuf[:0])
 			for k := range len(poly) {
@@ -1282,14 +1400,11 @@ func (sc *OcclusionScratch) rasterAutoCluster(clip nt3dmath.Mat4, g *Geometry, c
 			}
 			continue
 		}
-		iw0, iw1, iw2 := 1.0/w0, 1.0/w1, 1.0/w2
-		gx0, gy0, gz0 := (x0*iw0+1.0)*0.5*occW, (1.0-y0*iw0)*0.5*occH, z0*iw0
-		gx1, gy1, gz1 := (x1*iw1+1.0)*0.5*occW, (1.0-y1*iw1)*0.5*occH, z1*iw1
-		gx2, gy2, gz2 := (x2*iw2+1.0)*0.5*occW, (1.0-y2*iw2)*0.5*occH, z2*iw2
+		s0, s1, s2 := sc.vertScreen[i0], sc.vertScreen[i1], sc.vertScreen[i2]
+		gx0, gy0, gz0 := s0[0], s0[1], s0[2]
+		gx1, gy1, gz1 := s1[0], s1[1], s1[2]
+		gx2, gy2, gz2 := s2[0], s2[1], s2[2]
 		area := ((gx1-gx0)*(gy2-gy0) - (gy1-gy0)*(gx2-gx0)) * (-flipSign)
-		// For flipSign = -1 (normal orientation), front-facing screen triangles have
-		// (gx1-gx0)*(gy2-gy0) - (gy1-gy0)*(gx2-gx0) < 0 -> area < 0 -> wait:
-		// (-flipSign) = +1 when flipSign = -1, so rawArea < 0 => area < 0!
 		if area < -1e-4 {
 			sc.triSign[lt] = -1
 			anyDrawn = true
@@ -1611,10 +1726,15 @@ func drawCanAutoClusterOcclude(d *Draw) bool {
 		return false
 	}
 	g := &d.Geometry
-	if g.Displacement != nil || d.state.posed != nil || len(g.Vertices) == 0 || len(g.Indices) < 3 {
+	if g.Displacement != nil || d.state.posed != nil || d.indexCount() < 3 {
 		return false
 	}
-	return d.state.meshClusters != nil
+	if d.state.meshClusters == nil && len(g.Vertices) > 0 && len(g.Indices) >= 3 {
+		// Manual Draw constructed without Scene.SetGeometry / NewSharedGeometry.
+		d.state.meshClusters = buildMeshClusters(g)
+	}
+	cset := d.state.meshClusters
+	return cset != nil && len(cset.positions) > 0 && len(cset.triVerts) >= 3
 }
 
 func drawNeverOccludee(d *Draw) bool {
@@ -2216,13 +2336,14 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 				}
 				committed = sc.rasterConvexBox(clip, bb, flipSign)
 			case occKindCluster:
-				cl := &d.state.meshClusters.clusters[cand.occIdx]
+				cset := d.state.meshClusters
+				cl := &cset.clusters[cand.occIdx]
 				if (idx >= 16 || startCells > 0) && !cand.straddles {
 					if hidden, _ := sc.queryBoxHiZ(&clip, cl.bounds.Min, cl.bounds.Max, 0, 0); hidden {
 						continue
 					}
 				}
-				committed = sc.rasterAutoCluster(clip, &d.Geometry, cl, d.Geometry.Material.doubleSided(), flipSign)
+				committed = sc.rasterAutoCluster(clip, cset, cl, d.Geometry.Material.doubleSided(), flipSign)
 			}
 			cells += committed
 			if committed >= 2 {
@@ -2361,6 +2482,7 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 		}
 		outPad := outlineOverhangPixels(g)
 		cPadX, cPadY := outPad*invW, outPad*invH
+		dispPad := g.Displacement.MaxDisplacement()
 
 		sc.tempSpans = sc.tempSpans[:0]
 		culledInDraw := 0
@@ -2368,6 +2490,9 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 		nClusters := len(cset.clusters)
 
 		for si, sb := range cset.superClusters {
+			if dispPad > 0 {
+				sb = padGeometryBounds(sb, true, dispPad)
+			}
 			cStart := si * superClusterSize
 			cEnd := min(nClusters, cStart+superClusterSize)
 			stats.occlusionTested++
@@ -2387,8 +2512,12 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 			}
 			for ci := cStart; ci < cEnd; ci++ {
 				cl := &cset.clusters[ci]
+				cb := cl.bounds
+				if dispPad > 0 {
+					cb = padGeometryBounds(cb, true, dispPad)
+				}
 				stats.occlusionTested++
-				cOcc, _ := sc.queryBoxHiZ(&clip, cl.bounds.Min, cl.bounds.Max, cPadX, cPadY)
+				cOcc, _ := sc.queryBoxHiZ(&clip, cb.Min, cb.Max, cPadX, cPadY)
 				if cOcc {
 					culledInDraw++
 					culledTrisInDraw += int(cl.triCount)

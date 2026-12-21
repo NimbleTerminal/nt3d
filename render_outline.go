@@ -3,6 +3,7 @@
 package nt3d
 
 import (
+	"errors"
 	"math"
 
 	"github.com/gogpu/gputypes"
@@ -319,15 +320,17 @@ func (g *gpuRenderer) prepareCreases(dev *wgpu.Device, f Frame) error {
 	skipReleased := g.shared != nil && g.shared.skipReleasedCPU.Load()
 	for _, d := range g.draws {
 		fd := &f.Draws[d.index]
-		if !g.warming && fd.state.cameraOccluded {
-			continue
-		}
 		geom := &fd.Geometry
 		if !fd.creased() {
 			continue
 		}
 		key, poseRev, disp := creaseKeyForDraw(f, d)
 		staticCrease := poseRev == 0 && !disp.active
+		// Build static creases even when cameraOccluded (e.g. shadow-only casters)
+		// while CPU slices are still live, before releaseUploadedCPU frees them.
+		if !g.warming && fd.state.cameraOccluded && !staticCrease {
+			continue
+		}
 		var c *gpuCrease
 		if staticCrease {
 			c = d.geom.lookupCrease(g.shared, key)
@@ -403,7 +406,7 @@ func (g *gpuRenderer) prepareCreases(dev *wgpu.Device, f Frame) error {
 			}
 		}
 		c.used = g.creaseFrame
-		if c.batch.buffer == nil || d.set.creaseBinds[c] != nil {
+		if (!g.warming && fd.state.cameraOccluded) || c.batch.buffer == nil || d.set.creaseBinds[c] != nil {
 			continue
 		}
 		entries := []wgpu.BindGroupEntry{{Binding: 0, Buffer: g.uniform, Size: uniformSize}, {Binding: 1, Buffer: c.batch.buffer, Size: c.capacity}, {Binding: 2, Buffer: d.set.transform, Size: uint64(d.set.capacity) * instanceRecordSize}}
@@ -415,6 +418,22 @@ func (g *gpuRenderer) prepareCreases(dev *wgpu.Device, f Frame) error {
 			d.set.creaseBinds = map[*gpuCrease]*wgpu.BindGroup{}
 		}
 		d.set.creaseBinds[c] = bind
+	}
+	if g.warming {
+		for idx := range f.extraUploads {
+			ex := &f.extraUploads[idx]
+			if ex.geom.hasOutline() && ex.geom.Outline.Crease > 0 && ex.state.indexCount(&ex.geom) >= 3 && ex.state.posed == nil && ex.geom.Displacement == nil {
+				if node := g.geometries[ex.key]; node != nil {
+					if _, err := g.ensureStaticCrease(dev, node, &ex.geom, &ex.state); err != nil {
+						if errors.Is(err, ErrCPUReleased) && skipReleased {
+							g.shared.skippedReleasedCPU.Add(1)
+							continue
+						}
+						return err
+					}
+				}
+			}
+		}
 	}
 	return nil
 }

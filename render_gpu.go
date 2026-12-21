@@ -2092,7 +2092,7 @@ func (g *gpuRenderer) releaseUploadedCPU(f Frame, activeDraws []int) {
 	}
 	aniso := f.anisotropy()
 	var keyBuf [7]textureKey
-	releaseItem := func(geom *Geometry, st *geometryState) {
+	releaseItem := func(node *gpuGeometry, geom *Geometry, st *geometryState) {
 		var flowMap *Texture
 		if geom.Material != nil && geom.Material.Normal.Flow.Map != nil {
 			flowMap = geom.Material.Normal.Flow.Map.texture
@@ -2105,19 +2105,29 @@ func (g *gpuRenderer) releaseUploadedCPU(f Frame, activeDraws []int) {
 		}
 		// A crease rebuild rereads the vertices of a displaced mesh. GPU
 		// displacement that is not creased does not, and a posed mesh is
-		// kept by the test above.
+		// kept by the test above. Static creased meshes keep their CPU copy
+		// until their static crease edges have been uploaded.
 		if st.posed == nil && st.cpu != nil && geom.Displacement == nil {
+			if geom.hasOutline() && geom.Outline.Crease > 0 && st.indexCount(geom) >= 3 {
+				if node == nil || node.lookupCrease(g.shared, staticCreaseKey(geom, st)) == nil {
+					return
+				}
+			}
 			st.cpu.release(g.shared)
 		}
 	}
 	for _, di := range activeDraws {
 		d := &f.Draws[di]
-		releaseItem(&d.Geometry, &d.state)
+		var node *gpuGeometry
+		if di < len(g.nodes) {
+			node = g.nodes[di]
+		}
+		releaseItem(node, &d.Geometry, &d.state)
 	}
 	if g.warming {
 		for idx := range f.extraUploads {
 			ex := &f.extraUploads[idx]
-			releaseItem(&ex.geom, &ex.state)
+			releaseItem(g.geometries[ex.key], &ex.geom, &ex.state)
 		}
 	}
 }
@@ -2305,6 +2315,9 @@ func (g *gpuRenderer) drawTextured(pass *wgpu.RenderPassEncoder, f Frame, d gpuD
 }
 
 // The high four vertex bits select a shadow face. Ordinary draws use zero.
+// Shadow passes deliberately draw the full mesh (ignoring fd.state.visSpans) so
+// camera-hidden clusters inside a partly occluded merged draw still cast shadows
+// onto visible receivers, matching software buildShadowFace.
 func (g *gpuRenderer) drawTexturedOffset(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw, first uint32) {
 	geom := &f.Draws[d.index].Geometry
 	pass.SetBindGroup(0, d.set.binds[slotTextured], nil)
