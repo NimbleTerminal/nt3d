@@ -414,7 +414,7 @@ func (d *Draw) blendedPoints() bool {
 	return (d.pointCount() > 0 || d.Geometry.GPUPoints != nil) && d.Geometry.PointStyle.Blend != OpaqueBlend
 }
 func (d *Draw) creased() bool {
-	return d.Geometry.Outline.Width > 0 && d.Geometry.Outline.Crease > 0 && d.indexCount() >= 3
+	return d.Geometry.hasOutline() && d.Geometry.Outline.Crease > 0 && d.indexCount() >= 3
 }
 func (d *Draw) hasPrimitives() bool {
 	return d.vertexCount() > 0 || d.boxCount() > 0 || d.lineCount() > 0 || d.arrowCount() > 0 || d.pointCount() > 0 || d.Geometry.GPUBoxes != nil || d.Geometry.GPUPoints != nil || d.Geometry.Volume != nil

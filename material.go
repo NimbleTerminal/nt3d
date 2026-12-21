@@ -139,8 +139,9 @@ type Material struct {
 	// It replaces ambient/environment diffuse; direct and specular light remain.
 	LightMap *LightMap
 	// Layers optionally scales per-layer normal, occlusion, roughness, metallic,
-	// and emission scalars by Geometry.Layer; nil applies the material's own
-	// scalars to every layer. Build with NewLayerTable.
+	// and emission scalars and overrides per-layer outline width and color by
+	// Geometry.Layer; nil applies the material's own scalars and Geometry.Outline
+	// to every layer. Build with NewLayerTable.
 	Layers *LayerTable
 	// Shader optionally customizes per-fragment linear-light RGBA surface color
 	// via a WGSL shader on WebGPU and a pure-Go fallback in software rendering.
@@ -626,6 +627,9 @@ func validateMaterialForMesh(g Geometry, m *Material) error {
 	}
 	if m.Emission.Map != nil && !hasUV {
 		return fmt.Errorf("nt3d: emissive map requires a color texture and vertex UVs")
+	}
+	if err := validateLayerOutline(g.Outline, m); err != nil {
+		return err
 	}
 	g.Material = m
 	if err := validateLightMap(g); err != nil {

@@ -42,7 +42,7 @@ func (pass *softwareMeshPass) drawMesh(m, world, normals *nt3dmath.Mat4, g *Geom
 	isMapped := mapped(*g)
 	for i := 0; i+2 < len(g.Indices); i += 3 {
 		index := [3]uint32(g.Indices[i : i+3])
-		pass.drawTriangle(m, world, normals, vertices, index, g.UV, g.NormalUV, g.LightMapUV, g.Tangents, vertexLayer(g.Layer, index[0]), material, side, g.Outline, isMapped)
+		pass.drawTriangle(m, world, normals, vertices, index, g.UV, g.NormalUV, g.LightMapUV, g.Tangents, g.Layer, material, side, g.Outline, isMapped)
 	}
 }
 
@@ -51,8 +51,23 @@ func (pass *softwareMeshPass) drawMesh(m, world, normals *nt3dmath.Mat4, g *Geom
 // crosses the near plane is cut there, as the GPU does, not discarded.
 // side chooses the faces drawn, and how: opaque front faces, or a
 // transparent geometry's back or front faces.
-func (pass *softwareMeshPass) drawTriangle(m, world, normals *nt3dmath.Mat4, vertices []Vertex, index [3]uint32, uv, normalUV, lightMapUV []UV, tangents []Tangent, layer int, material *Material, side int, outline OutlineStyle, isMapped bool) {
+func (pass *softwareMeshPass) drawTriangle(m, world, normals *nt3dmath.Mat4, vertices []Vertex, index [3]uint32, uv, normalUV, lightMapUV []UV, tangents []Tangent, layers []uint16, material *Material, side int, outline OutlineStyle, isMapped bool) {
+	layer := vertexLayer(layers, index[0])
 	hull := side < 0
+	var cornerOutlines [3]OutlineStyle
+	if hull {
+		faceOutline := material.resolveOutline(outline, layer)
+		if faceOutline.Width <= 0 {
+			return
+		}
+		for k, i := range index {
+			if len(layers) > 0 {
+				cornerOutlines[k] = material.resolveOutline(outline, vertexLayer(layers, i))
+			} else {
+				cornerOutlines[k] = faceOutline
+			}
+		}
+	}
 	back := side == backFaces || hull || side == capFaces
 	blended := side == backFaces || side == frontFaces || side == outlineTransparent
 	var corners [3]clipCorner
@@ -101,8 +116,8 @@ func (pass *softwareMeshPass) drawTriangle(m, world, normals *nt3dmath.Mat4, ver
 				corners[k].tangentW = -corners[k].tangentW
 			}
 		}
-		if hull {
-			expandOutline(&corners[k], normals.Direction(vertices[i].Normal), pass.frame, pass.frame.outlineWidth(outline, corners[k].w, pass.scale))
+		if hull && cornerOutlines[k].Width > 0 {
+			expandOutline(&corners[k], normals.Direction(vertices[i].Normal), pass.frame, pass.frame.outlineWidth(cornerOutlines[k], corners[k].w, pass.scale))
 		}
 	}
 	// Most triangles lie wholly past the near plane: cull those facing
@@ -137,7 +152,7 @@ func (pass *softwareMeshPass) drawTriangle(m, world, normals *nt3dmath.Mat4, ver
 			c = color.RGBA{255, 255, 255, 255}
 		}
 		if hull {
-			c = outline.Color
+			c = cornerOutlines[k].Color
 		}
 		if side == capFaces {
 			// A cap's own color, and a normal to be lit by: each pixel

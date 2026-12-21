@@ -24,13 +24,18 @@ import (
 //
 // Crease, in degrees from 0 (disabled) to 180, also draws a line of the
 // outline's width and color along every edge where the mesh's two faces turn
-// by more than that angle, along open borders, and along edges three or more
-// faces share: the edges inside a silhouette that the hull cannot show, such
-// as a box's near corner. Faces are joined by vertex position. Skinned,
-// morphed, and vertex-displaced meshes extract creases from their deformed
-// positions; cutout meshes alpha-test their crease lines, transmissive meshes
-// draw them over refracted front faces, and transparent meshes retain their
-// vertex and texture opacity.
+// by more than that angle, along open borders, along edges three or more faces
+// share, and along seams where an edge's faces belong to different
+// Geometry.Layer indices: the edges inside a silhouette that the hull cannot
+// show, such as a box's near corner or a flat seam between merged building
+// tiers. On a layered material (Material.Layers), LayerStyle.OutlineWidth,
+// LayerStyle.OutlineColor, and LayerStyle.NoOutline override or disable Width
+// and Color per layer while keeping Units and Crease per geometry; a seam edge
+// between two layers takes the higher layer index's outline style. Faces are
+// joined by vertex position. Skinned, morphed, and vertex-displaced meshes
+// extract creases from their deformed positions; cutout meshes alpha-test
+// their crease lines, transmissive meshes draw them over refracted front faces,
+// and transparent meshes retain their vertex and texture opacity.
 type OutlineStyle struct {
 	Width  float32
 	Color  color.RGBA
@@ -49,6 +54,18 @@ func (o OutlineStyle) validate() error {
 		return fmt.Errorf("nt3d: outline crease must be 0..180 degrees")
 	}
 	return nil
+}
+
+func (g *Geometry) maxOutlineWidth() float32 {
+	w := g.Outline.Width
+	if g.Material != nil && g.Material.Layers != nil && g.Material.Layers.maxOutlineWidth > w {
+		w = g.Material.Layers.maxOutlineWidth
+	}
+	return w
+}
+
+func (g *Geometry) hasOutline() bool {
+	return g.maxOutlineWidth() > 0
 }
 
 // outlineWidth is an outline's expansion on screen, in render pixels, with the
@@ -83,56 +100,75 @@ func unpackOutlineNormal(code uint32) nt3dmath.Vec3 {
 // where vertices at the same position have different normals), or nil when
 // every shared position already has a single normal.
 func outlineNormals(vertices []Vertex) []uint32 {
+	return outlineNormalsWithLayers(vertices, nil)
+}
+
+func outlineNormalsWithLayers(vertices []Vertex, layers []uint16) []uint32 {
 	if len(vertices) < 2 {
 		return nil
+	}
+	type posLayer struct {
+		pos   nt3dmath.Vec3
+		layer uint16
 	}
 	type group struct {
 		first nt3dmath.Vec3
 		split bool
 	}
-	byPos := make(map[nt3dmath.Vec3]group, len(vertices))
+	keyOf := func(i int, pos nt3dmath.Vec3) posLayer {
+		var l uint16
+		if i < len(layers) {
+			l = layers[i]
+		}
+		return posLayer{pos: pos, layer: l}
+	}
+	byPos := make(map[posLayer]group, len(vertices))
 	anySplit := false
-	for _, v := range vertices {
+	for i, v := range vertices {
 		n := v.Normal
 		if n.Dot(n) == 0 {
 			continue
 		}
-		g, ok := byPos[v.Position]
+		k := keyOf(i, v.Position)
+		g, ok := byPos[k]
 		if !ok {
-			byPos[v.Position] = group{first: n}
+			byPos[k] = group{first: n}
 			continue
 		}
 		if g.first != n {
 			g.split = true
 			anySplit = true
-			byPos[v.Position] = g
+			byPos[k] = g
 		}
 	}
 	if !anySplit {
 		return nil
 	}
-	type posNorm struct {
-		pos, norm nt3dmath.Vec3
+	type posLayerNorm struct {
+		key  posLayer
+		norm nt3dmath.Vec3
 	}
-	seen := make(map[posNorm]struct{}, len(vertices))
-	sums := make(map[nt3dmath.Vec3]nt3dmath.Vec3, len(byPos))
-	for _, v := range vertices {
-		if !byPos[v.Position].split || v.Normal.Dot(v.Normal) == 0 {
+	seen := make(map[posLayerNorm]struct{}, len(vertices))
+	sums := make(map[posLayer]nt3dmath.Vec3, len(byPos))
+	for i, v := range vertices {
+		k := keyOf(i, v.Position)
+		if !byPos[k].split || v.Normal.Dot(v.Normal) == 0 {
 			continue
 		}
-		pn := posNorm{pos: v.Position, norm: v.Normal}
+		pn := posLayerNorm{key: k, norm: v.Normal}
 		if _, dup := seen[pn]; dup {
 			continue
 		}
 		seen[pn] = struct{}{}
-		sums[v.Position] = sums[v.Position].Add(v.Normal.Normalize())
+		sums[k] = sums[k].Add(v.Normal.Normalize())
 	}
 	codes := make([]uint32, len(vertices))
 	for i, v := range vertices {
-		if !byPos[v.Position].split {
+		k := keyOf(i, v.Position)
+		if !byPos[k].split {
 			continue
 		}
-		sum := sums[v.Position]
+		sum := sums[k]
 		if sum.Dot(sum) > 1e-6 {
 			codes[i] = packOutlineNormal(sum.Normalize())
 		}
@@ -149,6 +185,26 @@ func (s *Scene) ApplyOutline(root NodeID, style OutlineStyle) error {
 	}
 	if s.nodes[root] == nil {
 		return fmt.Errorf("nt3d: unknown outline root %d", root)
+	}
+	checkNodes := []NodeID{root}
+	for len(checkNodes) > 0 {
+		id := checkNodes[len(checkNodes)-1]
+		checkNodes = checkNodes[:len(checkNodes)-1]
+		n := s.nodes[id]
+		checkNodes = append(checkNodes, n.Children...)
+		if len(n.lod) > 0 {
+			for i := range n.lod {
+				if err := validateLayerOutline(style, n.lod[i].geometry.Material); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if n.geometry != nil {
+			if err := validateLayerOutline(style, n.geometry.Material); err != nil {
+				return err
+			}
+		}
 	}
 	changed := false
 	pending := []NodeID{root}

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Materials and textures
+
+- `LayerStyle` in `Material.Layers` (`NewLayerTable`) now accepts per-layer outline overrides — `OutlineWidth`, `OutlineColor`, and `NoOutline` — so surfaces with distinct outline colors and widths (or unoutlined surfaces) can merge into one draw batch. Zero `OutlineWidth` or `OutlineColor` inherits `Geometry.Outline` (`color.RGBA{A: 255}` is black, and per-layer `OutlineWidth > 0` enables outlines even when `Geometry.Outline.Width` is `0`), `NoOutline` disables silhouette and crease lines on that layer, and `OutlineStyle`'s width bounds (`0..32` for `PixelUnits`, `>= 0` for `WorldUnits`) are enforced across `NewLayerTable`, `Geometry.Validate`, `Scene.ApplyOutline`, and `Scene.ApplyMaterial`. `Units` and `Crease` stay on `Geometry.Outline` because one measurement space (and culling overhang) and one topological edge threshold govern the merged mesh as a whole.
+
+- With `Outline.Crease > 0`, edges shared by faces on different `Geometry.Layer` indices now draw a crease line even when coplanar, and split-normal silhouette contours average within each `(position, layer)` so a merged multi-surface mesh draws the same silhouettes and seam lines as separate meshes on WebGPU (native, browser, TinyGo, and iOS) and software alike. A seam crease between two layers belongs to the higher layer index (keeping that face's UVs and opacity, with crease segments emitted in ascending layer order), so callers can order layers to match separate-mesh draw order.
+
 ## v0.16.2 (2026-12-20)
 
 A merged mesh can now draw several repeating surfaces in one batch through

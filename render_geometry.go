@@ -1217,7 +1217,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 		if geom.GPUBoxes == nil && geom.GPUPoints == nil && len(node.sets) < wantSets {
 			return true
 		}
-		if geom.Outline.Width > 0 && geom.Outline.Crease > 0 && st.indexCount(geom) >= 3 && st.posed == nil && geom.Displacement == nil {
+		if geom.hasOutline() && geom.Outline.Crease > 0 && st.indexCount(geom) >= 3 && st.posed == nil && geom.Displacement == nil {
 			if node.lookupCrease(g.shared, staticCreaseKey(geom, st)) == nil {
 				return true
 			}
@@ -1298,7 +1298,7 @@ func (g *gpuRenderer) uploadFrame(dev *wgpu.Device, f Frame, budgetBytes int64) 
 				node.warmSets = len(node.sets)
 			}
 		}
-		if geom.Outline.Width > 0 && geom.Outline.Crease > 0 && st.indexCount(&geom) >= 3 && st.posed == nil && geom.Displacement == nil {
+		if geom.hasOutline() && geom.Outline.Crease > 0 && st.indexCount(&geom) >= 3 && st.posed == nil && geom.Displacement == nil {
 			cb, cErr := g.ensureStaticCrease(dev, node, &geom, st)
 			itemBytes += cb
 			if cErr != nil {
@@ -1956,7 +1956,7 @@ func (g *gpuRenderer) uploadPinnedSharedGeometry(dev *wgpu.Device, sg *SharedGeo
 		node.used = savedUsed
 		node.warmSets = len(node.sets)
 	}
-	if geom.Outline.Width > 0 && geom.Outline.Crease > 0 && st.indexCount(&geom) >= 3 && geom.Displacement == nil {
+	if geom.hasOutline() && geom.Outline.Crease > 0 && st.indexCount(&geom) >= 3 && geom.Displacement == nil {
 		cb, cErr := g.ensureStaticCrease(dev, node, &geom, &st)
 		uploaded += cb
 		if cErr != nil {
@@ -2209,6 +2209,9 @@ func appendTransformRecordWithNormal(data []byte, world nt3dmath.Mat4, specular,
 	if unlit {
 		normal[14] += 64
 	}
+	if outline.Units == WorldUnits {
+		normal[14] += 128
+	}
 	normal[15] = float32(tag)
 	normal[3], normal[7], normal[11] = normalStrength, float32(extension), reflectivity
 	data = appendFloats(data, world[:]...)
@@ -2305,7 +2308,7 @@ func appendMeshRecords(dst []byte, flowScratch []UV, geom Geometry, st *geometry
 	blended := transparent(&geom)
 	var outlineCodes []uint32
 	if st.posed == nil && st.splitOutlines(&geom) {
-		outlineCodes = outlineNormals(geom.Vertices)
+		outlineCodes = outlineNormalsWithLayers(geom.Vertices, geom.Layer)
 	}
 	isMapped := mapped(geom)
 	isExt := isMapped && extended(geom)

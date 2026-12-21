@@ -749,7 +749,7 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, activeDraws []int)
 				if err := g.ensureHookPipeline(dev, prog, hookPipeOIT); err != nil {
 					return err
 				}
-				if geom.Outline.Width != 0 {
+				if geom.hasOutline() {
 					if err := g.ensureHookPipeline(dev, prog, hookPipeOITOutline); err != nil {
 						return err
 					}
@@ -766,7 +766,7 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, activeDraws []int)
 				if err := g.ensureHookPipeline(dev, prog, hookPipeBlendFront); err != nil {
 					return err
 				}
-				if geom.Outline.Width != 0 {
+				if geom.hasOutline() {
 					if err := g.ensureHookPipeline(dev, prog, hookPipeOutlineBlend); err != nil {
 						return err
 					}
@@ -797,7 +797,7 @@ func (g *gpuRenderer) prepareHooks(dev *wgpu.Device, f Frame, activeDraws []int)
 					return err
 				}
 			}
-			if geom.Outline.Width != 0 {
+			if geom.hasOutline() {
 				if err := g.ensureHookPipeline(dev, prog, hookOutlinePipeKind(outlinePipelineKindDraw(d))); err != nil {
 					return err
 				}

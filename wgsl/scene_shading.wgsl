@@ -87,8 +87,25 @@ fn pbrToonSheen(n:vec3<f32>,p:vec3<f32>,l:Light,invAlpha:f32)->f32 {
 // any branch on a varying.
 // BEGIN_LAYER_SCALARS_2D
 fn layerFactorsA(layer:u32)->vec4<f32> {let _l=layer;return vec4<f32>(1.0);}
-fn layerEmissiveMul(layer:u32)->f32 {let _l=layer;return 1.0;}
+fn layerFactorsB(layer:u32)->vec4<f32> {let _l=layer;return vec4<f32>(1.0,-1.0,-1.0,0.0);}
 // END_LAYER_SCALARS_2D
+fn layerOutlineWidth(inst:Instance,layer:u32,clipW:f32)->f32 {
+ let overrideW=layerFactorsB(layer).y;
+ var raw=abs(inst.outline.w);
+ if overrideW>=0.0 {raw=overrideW;}
+ if raw<=0.0 {return 0.0;}
+ if isWorldOutline(inst.normal[3].z) || inst.outline.w<0.0 {
+  let row=vec3<f32>(u.matrix[0][1],u.matrix[1][1],u.matrix[2][1]);
+  return clamp(raw*length(row)*u.viewport.y*0.5/max(clipW,0.00001),0.0,32.0);
+ }
+ return raw;
+}
+fn layerOutlineColor(inst:Instance,layer:u32)->vec3<f32> {
+ let packed=layerFactorsB(layer).z;
+ if packed<0.0 {return inst.outline.rgb;}
+ let c=u32(packed);
+ return vec3<f32>(f32((c>>16u)&255u),f32((c>>8u)&255u),f32(c&255u))/255.0;
+}
 fn finish(o:Out,rgb:vec3<f32>)->vec3<f32> {return shadeSurface(o,rgb,o.normal,vec3<f32>(1.0),vec3<f32>(1.0),vec4<f32>(0.0));}
 fn finishNormal(o:Out,rgb:vec3<f32>,shadeNormal:vec3<f32>)->vec3<f32> {return shadeSurface(o,rgb,shadeNormal,vec3<f32>(1.0),vec3<f32>(1.0),vec4<f32>(0.0));}
 fn shadeSurface(o:Out,rgb:vec3<f32>,shadeNormal:vec3<f32>,orm:vec3<f32>,emSample:vec3<f32>,baked:vec4<f32>)->vec3<f32> {
@@ -96,7 +113,7 @@ fn shadeSurface(o:Out,rgb:vec3<f32>,shadeNormal:vec3<f32>,orm:vec3<f32>,emSample
  let nx=dpdx(shadeNormal);let ny=dpdy(shadeNormal);
  let gnx=dpdx(o.normal);let gny=dpdy(o.normal);
  let wx=dpdx(o.world);let wy=dpdy(o.world);
- let lf=layerFactorsA(o.layer);let emMul=layerEmissiveMul(o.layer);
+ let lf=layerFactorsA(o.layer);let emMul=layerFactorsB(o.layer).x;
  var toon=vec4<f32>(0.0);var style=vec4<f32>(0.0);var pbr=vec4<f32>(0.0);var coat=vec2<f32>(0.0);var sheen=vec4<f32>(0.0);var emissive=vec3<f32>(0.0);var specPacked=0.0;var unlit=false;
  if o.optics.w>0.5 {let inst=instances[u32(o.optics.w)-1u];toon=inst.toon;style=inst.toonStyle;pbr=inst.pbr;coat=inst.coat.xy;sheen=inst.sheen;emissive=inst.emissive.rgb;specPacked=inst.emissive.w;unlit=isUnlit(inst.normal[3].z);}
  if !unlit && dot(o.normal,o.normal)>0.0 {

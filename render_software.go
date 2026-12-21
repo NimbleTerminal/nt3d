@@ -416,7 +416,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		for _, b := range g.Boxes {
 			v := boxVertices(b)
 			for j := 0; j < len(v); j += 3 {
-				mesh.drawTriangle(&local.Matrix, &world, &normals, v, [3]uint32{uint32(j), uint32(j + 1), uint32(j + 2)}, nil, nil, nil, nil, 0, nil, opaqueFaces, OutlineStyle{}, false)
+				mesh.drawTriangle(&local.Matrix, &world, &normals, v, [3]uint32{uint32(j), uint32(j + 1), uint32(j + 2)}, nil, nil, nil, nil, nil, nil, opaqueFaces, OutlineStyle{}, false)
 			}
 		}
 		lineStep := 2 * sampled(len(g.Lines)/2, 20000)
@@ -447,7 +447,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 	// geometry so nearer surfaces hide them regardless of scene order.
 	drawOutline := func(gi int, side int) {
 		g := &f.Draws[gi].Geometry
-		if !drawn[gi] || g.Outline.Width == 0 {
+		if !drawn[gi] || !g.hasOutline() {
 			return
 		}
 		world := f.Draws[gi].world()
@@ -463,7 +463,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		}
 		verts := displacedVertices(g, world)
 		if f.Draws[gi].state.posed == nil && g.Displacement == nil {
-			if codes := outlineNormals(verts); codes != nil {
+			if codes := outlineNormalsWithLayers(verts, g.Layer); codes != nil {
 				verts = slices.Clone(verts)
 				for i, code := range codes {
 					if code != 0 {
@@ -502,20 +502,26 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		local := f
 		local.Matrix = f.Matrix.Mul(world)
 		m := &local.Matrix
-		ink := color.RGBA{g.Outline.Color.R, g.Outline.Color.G, g.Outline.Color.B, 255}
 		isTrans := transparent(g)
 		_, creaseBaseAlpha, _ := baseColorFactors(g.Material, false)
 		hasTex := g.Material != nil && g.Material.Texture != nil
 		hasMatShader := g.Material != nil && g.Material.Shader != nil
 		isCutout := !isTrans && g.Material != nil && g.Material.cutout() && (hasTex || hasMatShader)
-		inkWork := [3]float32{dst.fromPixel(ink.R), dst.fromPixel(ink.G), dst.fromPixel(ink.B)}
 		for i := 0; i+1 < len(segments); i += 2 {
 			a, b := segments[i], segments[i+1]
-			width := g.Outline.Width * px
-			if g.Outline.Units == WorldUnits {
-				mid := a.pos.Add(b.pos).Scale(.5)
-				width = f.outlineWidth(g.Outline, m[3]*mid.X+m[7]*mid.Y+m[11]*mid.Z+m[15], px)
+			segStyle := g.Material.resolveOutline(g.Outline, int(a.layer))
+			if segStyle.Width <= 0 {
+				continue
 			}
+			width := segStyle.Width * px
+			if segStyle.Units == WorldUnits {
+				mid := a.pos.Add(b.pos).Scale(.5)
+				width = f.outlineWidth(segStyle, m[3]*mid.X+m[7]*mid.Y+m[11]*mid.Z+m[15], px)
+			}
+			if width <= 0 {
+				continue
+			}
+			ink := color.RGBA{segStyle.Color.R, segStyle.Color.G, segStyle.Color.B, 255}
 			wa, wb := world.Point(a.pos), world.Point(b.pos)
 			from, to, kept := clipSpan(f.Draws[gi].Clip, &world, a.pos, b.pos)
 			if !isTrans && !isCutout {
@@ -527,6 +533,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 			if !kept {
 				continue
 			}
+			inkWork := [3]float32{dst.fromPixel(ink.R), dst.fromPixel(ink.G), dst.fromPixel(ink.B)}
 			rasterCreaseStroke(local, a.pos, b.pos, width, lineBias, func(x, y int, z, wt float32) {
 				if from > 0 && wt < from || to < 1 && wt > to {
 					return

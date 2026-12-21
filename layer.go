@@ -5,17 +5,20 @@ package nt3d
 import (
 	"errors"
 	"fmt"
+	"image/color"
 	"slices"
 )
 
 const maxTextureLayers = 1 << 16
 
-// LayerStyle scales a Material's map and PBR scalars for one layer of a
-// layered material (see Material.Layers and NewLayerTable).
+// LayerStyle scales a Material's map and PBR scalars and optionally overrides
+// Geometry.Outline's width and color for one layer of a layered material
+// (see Material.Layers and NewLayerTable).
 //
-// A zero multiplier leaves the material's own scalar unchanged (multiplier 1),
-// so a zero LayerStyle applies the material's scalars as they are; set the
-// corresponding No flag to force that scalar to 0 on this layer.
+// A zero scalar multiplier leaves the material's own scalar unchanged
+// (multiplier 1), and zero OutlineWidth or OutlineColor inherits
+// Geometry.Outline's Width or Color; set the corresponding No flag to disable
+// that feature on this layer.
 // PBR fields (OcclusionStrength, NoOcclusion, Roughness, NoRoughness,
 // Metallic, NoMetallic) require Material.Shading == ShadePBR.
 type LayerStyle struct {
@@ -47,17 +50,31 @@ type LayerStyle struct {
 	EmissionIntensity float32
 	// NoEmission disables surface emission on this layer.
 	NoEmission bool
+
+	// OutlineWidth overrides Geometry.Outline.Width for this layer, measured in
+	// Geometry.Outline.Units (0..32 when PixelUnits, >= 0 when WorldUnits).
+	// Zero inherits Geometry.Outline.Width; set NoOutline to disable outlines
+	// on this layer.
+	OutlineWidth float32
+	// OutlineColor overrides Geometry.Outline.Color for this layer (RGB; alpha
+	// is ignored, so color.RGBA{A: 255} is black while the zero value inherits
+	// Geometry.Outline.Color).
+	OutlineColor color.RGBA
+	// NoOutline disables silhouette outlines and crease lines belonging to
+	// this layer.
+	NoOutline bool
 }
 
-// LayerTable is an immutable per-layer scalar table for Material.Layers,
-// indexed by Geometry.Layer. Because LayerTable is immutable and referenced
-// by pointer, Material remains comparable by value and GPU renderers upload
-// and cache the table once.
+// LayerTable is an immutable per-layer scalar and outline table for
+// Material.Layers, indexed by Geometry.Layer. Because LayerTable is immutable
+// and referenced by pointer, Material remains comparable by value and GPU
+// renderers upload and cache the table once.
 type LayerTable struct {
-	layers  []LayerStyle
-	packed  [][2][4]float32
-	usesPBR bool
-	id      uint64
+	layers          []LayerStyle
+	packed          [][2][4]float32
+	maxOutlineWidth float32
+	usesPBR         bool
+	id              uint64
 }
 
 func resolveLayerMul(v float32, off bool) float32 {
@@ -70,8 +87,25 @@ func resolveLayerMul(v float32, off bool) float32 {
 	return v
 }
 
-// NewLayerTable validates and snapshots a per-layer scalar table for Material.Layers,
-// with one entry per layer.
+func packLayerOutlineWidth(s LayerStyle) float32 {
+	if s.NoOutline {
+		return 0
+	}
+	if s.OutlineWidth > 0 {
+		return s.OutlineWidth
+	}
+	return -1
+}
+
+func packLayerOutlineColor(c color.RGBA) float32 {
+	if c == (color.RGBA{}) {
+		return -1
+	}
+	return float32(uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B))
+}
+
+// NewLayerTable validates and snapshots a per-layer scalar and outline table
+// for Material.Layers, with one entry per layer.
 func NewLayerTable(layers []LayerStyle) (*LayerTable, error) {
 	if len(layers) == 0 {
 		return nil, errors.New("nt3d: empty material layer table")
@@ -81,8 +115,9 @@ func NewLayerTable(layers []LayerStyle) (*LayerTable, error) {
 	}
 	packed := make([][2][4]float32, len(layers))
 	usesPBR := false
+	var maxOutlineWidth float32
 	for i, s := range layers {
-		if !validFloat(s.NormalStrength, s.OcclusionStrength, s.Roughness, s.Metallic, s.EmissionIntensity) {
+		if !validFloat(s.NormalStrength, s.OcclusionStrength, s.Roughness, s.Metallic, s.EmissionIntensity, s.OutlineWidth) {
 			return nil, fmt.Errorf("nt3d: non-finite scalar in LayerStyle %d", i)
 		}
 		if s.OcclusionStrength < 0 || s.OcclusionStrength > 1 {
@@ -90,6 +125,12 @@ func NewLayerTable(layers []LayerStyle) (*LayerTable, error) {
 		}
 		if s.Roughness < 0 || s.Metallic < 0 || s.EmissionIntensity < 0 {
 			return nil, fmt.Errorf("nt3d: LayerStyle %d roughness, metallic, and emission intensity must be nonnegative", i)
+		}
+		if s.OutlineWidth < 0 {
+			return nil, fmt.Errorf("nt3d: LayerStyle %d outline width must be nonnegative", i)
+		}
+		if !s.NoOutline && s.OutlineWidth > maxOutlineWidth {
+			maxOutlineWidth = s.OutlineWidth
 		}
 		if s.OcclusionStrength != 0 || s.NoOcclusion || s.Roughness != 0 || s.NoRoughness || s.Metallic != 0 || s.NoMetallic {
 			usesPBR = true
@@ -102,14 +143,17 @@ func NewLayerTable(layers []LayerStyle) (*LayerTable, error) {
 		}
 		packed[i][1] = [4]float32{
 			resolveLayerMul(s.EmissionIntensity, s.NoEmission),
-			0, 0, 0,
+			packLayerOutlineWidth(s),
+			packLayerOutlineColor(s.OutlineColor),
+			0,
 		}
 	}
 	return &LayerTable{
-		layers:  slices.Clone(layers),
-		packed:  packed,
-		usesPBR: usesPBR,
-		id:      nextRevision.Add(1),
+		layers:          slices.Clone(layers),
+		packed:          packed,
+		maxOutlineWidth: maxOutlineWidth,
+		usesPBR:         usesPBR,
+		id:              nextRevision.Add(1),
 	}, nil
 }
 
@@ -140,6 +184,38 @@ func (t *LayerTable) factors(layer int) (normalMul, occMul, roughMul, metalMul, 
 	layer = max(0, min(layer, len(t.packed)-1))
 	p := &t.packed[layer]
 	return p[0][0], p[0][1], p[0][2], p[0][3], p[1][0]
+}
+
+func (t *LayerTable) resolveOutline(base OutlineStyle, layer int) OutlineStyle {
+	if t == nil || len(t.layers) == 0 {
+		return base
+	}
+	layer = max(0, min(layer, len(t.layers)-1))
+	s := t.layers[layer]
+	out := base
+	if s.NoOutline {
+		out.Width = 0
+	} else if s.OutlineWidth > 0 {
+		out.Width = s.OutlineWidth
+	}
+	if s.OutlineColor != (color.RGBA{}) {
+		out.Color = s.OutlineColor
+	}
+	return out
+}
+
+func (m *Material) resolveOutline(base OutlineStyle, layer int) OutlineStyle {
+	if m == nil || m.Layers == nil {
+		return base
+	}
+	return m.Layers.resolveOutline(base, layer)
+}
+
+func validateLayerOutline(o OutlineStyle, m *Material) error {
+	if o.Units == PixelUnits && m != nil && m.Layers != nil && m.Layers.maxOutlineWidth > 32 {
+		return errors.New("nt3d: outline width must be 0..32 pixels")
+	}
+	return nil
 }
 
 // materialLayerInfo validates that all multi-layer maps and any LayerTable on m

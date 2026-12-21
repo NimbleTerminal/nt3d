@@ -3,7 +3,9 @@
 package nt3d
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -15,7 +17,7 @@ import (
 // creased reports whether a geometry draws crease lines: an outlined indexed
 // triangle mesh with a positive crease angle.
 func creased(g *Geometry) bool {
-	return g.Outline.Width > 0 && g.Outline.Crease > 0 && len(g.Indices) >= 3
+	return g.hasOutline() && g.Outline.Crease > 0 && len(g.Indices) >= 3
 }
 
 // creaseVertex is one endpoint of an extracted crease segment, carrying its
@@ -60,8 +62,10 @@ func creaseSegmentsWithLayers(vertices []Vertex, indices []uint32, uvs []UV, lay
 	type edge struct {
 		normal nt3dmath.Vec3 // The first face's.
 		a, b   creaseVertex
+		layer  uint16
 		faces  int
 		sharp  bool
+		seam   bool
 	}
 	less := func(a, b nt3dmath.Vec3) bool {
 		if a.X != b.X {
@@ -72,22 +76,18 @@ func creaseSegmentsWithLayers(vertices []Vertex, indices []uint32, uvs []UV, lay
 		}
 		return a.Z < b.Z
 	}
-	endpoint := func(idx uint32) creaseVertex {
+	endpoint := func(idx uint32, faceLayer uint16) creaseVertex {
 		v := vertices[idx]
 		var uv UV
 		if int(idx) < len(uvs) {
 			uv = uvs[idx]
-		}
-		var layer uint16
-		if int(idx) < len(layers) {
-			layer = layers[idx]
 		}
 		return creaseVertex{
 			pos:     v.Position,
 			normal:  v.Normal,
 			uv:      uv,
 			opacity: float32(v.Color.A) / 255,
-			layer:   layer,
+			layer:   faceLayer,
 		}
 	}
 	limit := float32(math.Cos(float64(degrees) * math.Pi / 180))
@@ -102,6 +102,10 @@ func creaseSegmentsWithLayers(vertices []Vertex, indices []uint32, uvs []UV, lay
 			continue
 		}
 		n = n.Scale(1 / l)
+		var faceLayer uint16
+		if int(idx[0]) < len(layers) {
+			faceLayer = layers[idx[0]]
+		}
 		for c := range 3 {
 			i0, i1 := idx[c], idx[(c+1)%3]
 			k := key{p[c], p[(c+1)%3]}
@@ -114,13 +118,43 @@ func creaseSegmentsWithLayers(vertices []Vertex, indices []uint32, uvs []UV, lay
 			}
 			e := edges[k]
 			if e == nil {
-				edges[k] = &edge{normal: n, a: endpoint(i0), b: endpoint(i1), faces: 1}
+				edges[k] = &edge{
+					normal: n,
+					a:      endpoint(i0, faceLayer),
+					b:      endpoint(i1, faceLayer),
+					layer:  faceLayer,
+					faces:  1,
+				}
 				order = append(order, k)
 				continue
 			}
 			e.faces++
 			e.sharp = e.sharp || e.normal.Dot(n) < limit
+			if faceLayer != e.layer {
+				e.seam = true
+				if faceLayer > e.layer {
+					e.layer = faceLayer
+					e.a = endpoint(i0, faceLayer)
+					e.b = endpoint(i1, faceLayer)
+				}
+			}
 		}
+	}
+	if len(layers) > 0 {
+		var chosen []*edge
+		for _, k := range order {
+			if e := edges[k]; e.faces != 2 || e.sharp || e.seam {
+				chosen = append(chosen, e)
+			}
+		}
+		slices.SortStableFunc(chosen, func(a, b *edge) int {
+			return cmp.Compare(a.layer, b.layer)
+		})
+		out := make([]creaseVertex, 0, len(chosen)*2)
+		for _, e := range chosen {
+			out = append(out, e.a, e.b)
+		}
+		return out
 	}
 	var out []creaseVertex
 	for _, k := range order {

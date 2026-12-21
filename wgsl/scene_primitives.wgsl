@@ -141,6 +141,7 @@ fn creaseOutput(vi:u32,ii:u32)->Out {
  let a=items[seg*2u];let b=items[seg*2u+1u];
  let inst=instances[ii];let index=f32(ii);
  let flags=u32(a.color.y);
+ let layer=u32(a.color.w);
  let uva=vec2<f32>(a.a.w,a.b.w);let uvb=vec2<f32>(b.a.w,b.b.w);
  var pa=a.a.xyz;var pb=b.a.xyz;
  if nt3dHasDisplace && (flags&2u)!=0u {
@@ -148,16 +149,13 @@ fn creaseOutput(vi:u32,ii:u32)->Out {
   pb=nt3d_displace(pb,b.b.xyz,(inst.world*vec4<f32>(pb,1.0)).xyz,uvb).position;
  }
  let ca=clipPosition(pa,index);let cb=clipPosition(pb,index);
+ let width=layerOutlineWidth(inst,layer,0.5*(ca.w+cb.w));
+ if width<=0.0 {var o:Out;o.clip=vec4<f32>(0.0,0.0,2.0,1.0);o.flags=vec4<f32>(0.0);return o;}
  let s=clipStroke(ca,cb);
- var width=inst.outline.w;
- if width<0.0 {
-  let row=vec3<f32>(u.matrix[0][1],u.matrix[1][1],u.matrix[2][1]);
-  width=clamp(-width*length(row)*u.viewport.y*0.5/max(0.5*(ca.w+cb.w),0.00001),0.0,32.0);
- }
- let ink=vec4<f32>(inst.outline.rgb,1.0);
+ let ink=vec4<f32>(layerOutlineColor(inst,layer),1.0);
  var o=strokeOutput(corner,ca,cb,ink,ink,width,0.0,-0.00001,worldPosition(pa,index),worldPosition(pb,index));
  o.rect.w=f32(clipSet(inst.normal[3].z));
- o.layer=u32(a.color.w);
+ o.layer=layer;
  if s.visible!=0u {
   let atEnd=corner==2u || corner==4u || corner==5u;
   let param=select(s.t0,s.t1,atEnd);

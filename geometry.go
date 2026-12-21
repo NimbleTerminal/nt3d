@@ -390,6 +390,9 @@ func validateGeometryCert(g Geometry, certifiedMesh bool) error {
 	if err := checkMaterial(g.Material, len(g.UV) == len(g.Vertices)); err != nil {
 		return err
 	}
+	if err := validateLayerOutline(g.Outline, g.Material); err != nil {
+		return err
+	}
 	if !certifiedMesh && len(g.Layer) > 0 {
 		layerCount := g.Material.layerCount()
 		for _, l := range g.Layer {

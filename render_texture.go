@@ -762,7 +762,7 @@ func arrayMaterialEntries() []gputypes.BindGroupLayoutEntry {
 	}
 	entries = append(entries, gputypes.BindGroupLayoutEntry{
 		Binding:    10,
-		Visibility: wgpu.ShaderStageFragment,
+		Visibility: wgpu.ShaderStageVertex | wgpu.ShaderStageFragment,
 		Buffer: &gputypes.BufferBindingLayout{
 			Type:           gputypes.BufferBindingTypeReadOnlyStorage,
 			MinBindingSize: 32,
@@ -810,8 +810,12 @@ func (g *gpuRenderer) ensureArrayTexturePipelines(dev *wgpu.Device) error {
 	if g.shared.defaultLayerBuffer == nil {
 		var def [32]byte
 		one := math.Float32bits(1)
+		negOne := math.Float32bits(-1)
 		for _, off := range []int{0, 4, 8, 12, 16} {
 			binary.LittleEndian.PutUint32(def[off:], one)
+		}
+		for _, off := range []int{20, 24} {
+			binary.LittleEndian.PutUint32(def[off:], negOne)
 		}
 		buf, err := dev.CreateBuffer(&wgpu.BufferDescriptor{
 			Label: "nt3d default layer style",

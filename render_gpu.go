@@ -87,10 +87,10 @@ fn layerFactorsA(layer:u32)->vec4<f32> {
  if n==0u {return vec4<f32>(1.0);}
  return nt3dLayerStyles[min(layer,n-1u)*2u];
 }
-fn layerEmissiveMul(layer:u32)->f32 {
+fn layerFactorsB(layer:u32)->vec4<f32> {
  let n=arrayLength(&nt3dLayerStyles)/2u;
- if n==0u {return 1.0;}
- return nt3dLayerStyles[min(layer,n-1u)*2u+1u].x;
+ if n==0u {return vec4<f32>(1.0,-1.0,-1.0,0.0);}
+ return nt3dLayerStyles[min(layer,n-1u)*2u+1u];
 }`
 
 	layeredMapDeclWGSL = `
@@ -176,7 +176,7 @@ type scenePipelineSet struct {
 	blendPipelines             [2]*wgpu.RenderPipeline
 	pointBlends                [2][4]*wgpu.RenderPipeline // by blend, then shape; [0][resolvedSplats] draws the shared slot's resolved splats
 	dropPipeline               *wgpu.RenderPipeline
-	outlinePipelines           [17]*wgpu.RenderPipeline
+	outlinePipelines           [18]*wgpu.RenderPipeline
 	texturePipeline            *wgpu.RenderPipeline
 	textureDoublePipeline      *wgpu.RenderPipeline
 	cutoutPipeline             *wgpu.RenderPipeline
@@ -820,7 +820,7 @@ type gpuRenderer struct {
 	plan                       blendPlan // The frame's blended work, as the sort and the draws see it.
 	lod                        lodPlan   // The splats of plan's slots the sort keys: its points are their total.
 	dropPipeline               *wgpu.RenderPipeline
-	outlinePipelines           [17]*wgpu.RenderPipeline
+	outlinePipelines           [18]*wgpu.RenderPipeline
 	creaseFrame                uint64 // Counts frames, to tell which crease edges are in use.
 	shadowLayout               *wgpu.BindGroupLayout
 	noShadow, shadowTarget     shadowTarget

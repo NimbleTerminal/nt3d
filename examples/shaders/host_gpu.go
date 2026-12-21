@@ -176,8 +176,8 @@ func addLayeredShaderExtras(scene *nt3d.Scene) error {
 		return err
 	}
 	layers, err := nt3d.NewLayerTable([]nt3d.LayerStyle{
-		{Roughness: 0.9},
-		{Roughness: 0.5, NoNormal: true},
+		{Roughness: 0.9, OutlineWidth: 1.2, OutlineColor: color.RGBA{R: 28, G: 32, B: 38, A: 255}},
+		{Roughness: 0.5, NoNormal: true, OutlineWidth: 2.0, OutlineColor: color.RGBA{R: 72, G: 44, B: 30, A: 255}},
 	})
 	if err != nil {
 		return err
@@ -225,6 +225,17 @@ func addLayeredShaderExtras(scene *nt3d.Scene) error {
 	})
 	cutoutMesh.Outline = nt3d.OutlineStyle{Width: 1.5, Color: color.RGBA{R: 20, G: 20, B: 25, A: 255}, Crease: 35}
 	if _, err := scene.SetGeometry("layered_cutout", cutoutMesh); err != nil {
+		return err
+	}
+	opaqueCreaseMesh := quadMesh(-0.28, &nt3d.Material{
+		Shading: nt3d.ShadePBR,
+		Texture: albedo,
+		Repeat:  true,
+		PBR:     nt3d.PBRStyle{Roughness: 0.85},
+		Layers:  layers,
+	})
+	opaqueCreaseMesh.Outline = nt3d.OutlineStyle{Width: 1.5, Color: color.RGBA{R: 20, G: 20, B: 25, A: 255}, Crease: 35}
+	if _, err := scene.SetGeometry("layered_opaque_crease", opaqueCreaseMesh); err != nil {
 		return err
 	}
 	if _, err := scene.SetGeometry("layered_hook", quadMesh(-0.35, &nt3d.Material{

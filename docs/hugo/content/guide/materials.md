@@ -76,11 +76,12 @@ albedo, err := nt3d.NewTextureArray([]image.Image{brickImg, slateImg}, nt3d.Text
 normals, err := nt3d.NewNormalMapArray([]image.Image{brickNormal, slateNormal}, nt3d.TextureOptions{})
 orm, err := nt3d.NewORMMapArray([]image.Image{brickORM, slateORM}, nt3d.TextureOptions{})
 layers, err := nt3d.NewLayerTable([]nt3d.LayerStyle{
-    {Roughness: 0.9},
-    {Roughness: 0.45, NoNormal: true},
+    {Roughness: 0.9, OutlineWidth: 0.9, OutlineColor: color.RGBA{R: 30, G: 32, B: 36, A: 255}},
+    {Roughness: 0.45, NoNormal: true, OutlineWidth: 1.1, OutlineColor: color.RGBA{R: 62, G: 44, B: 32, A: 255}},
 })
 
 tile.Layer = vertexLayers // []uint16, one layer index per vertex (nil means layer 0)
+tile.Outline = nt3d.OutlineStyle{Width: 1.0, Color: color.RGBA{R: 24, G: 26, B: 30, A: 255}, Crease: 35}
 tile.Material = &nt3d.Material{
     Shading: nt3d.ShadePBR,
     Texture: albedo,
@@ -93,7 +94,7 @@ tile.Material = &nt3d.Material{
 
 - **Construction and in-place updates.** Every image passed to `NewTextureArray`, `NewNormalMapArray`, or `NewORMMapArray` must share the first layer's width and height; a mismatch returns an error naming the first layer index that differs. `Texture.Layers()` returns `len(layers)` (`1` for ordinary textures, `0` for `nil`). `NoMipmaps`, `GPUMipmaps`, and `KeepCPU` work per layer, and `Texture.UpdateLayer(i, img)` replaces one layer's pixels and mip chain in place without rebuilding or re-uploading the others. Uploading or rendering a texture whose layer count exceeds the GPU device's `MaxTextureArrayLayers` limit returns an error rather than clamping.
 - **Per-vertex layer selection.** `Geometry.Layer` (`[]uint16`) gives each vertex's 0-based layer index, or `nil` for layer `0`. Every multi-layer map on `Material` (`Texture`, `Normal.Map`, `PBR.ORMMap`, `Emission.Map`) samples that vertex's layer; any single-layer map mixed onto the same material ignores the index and samples layer `0`. All multi-layer maps on a material (and any `Material.Layers` table) must agree on the layer count, and any vertex index out of range is rejected by validation. `Repeat`, `UV`, `NormalUV`, `Tint`, cutouts, outlines, crease lines, `MergeGeometry`, `SharedGeometry`, LOD tiers, `GPUSession.SetReleaseCPU(true)`, and CPU/GPU picking work per vertex as usual.
-- **Per-layer surface scalars.** `Material.Layers` (`*LayerTable`, built once with `NewLayerTable([]LayerStyle)`) optionally scales the material's own surface multipliers by vertex layer (`NormalStrength` / `NoNormal`, `OcclusionStrength` / `NoOcclusion`, `Roughness` / `NoRoughness`, `Metallic` / `NoMetallic`, and `EmissionIntensity` / `NoEmission`, where a zero multiplier means `1`). Leaving `Material.Layers` `nil` applies `Material`'s own scalars unchanged across every layer.
+- **Per-layer surface scalars and outlines.** `Material.Layers` (`*LayerTable`, built once with `NewLayerTable([]LayerStyle)`) optionally scales the material's own surface multipliers by vertex layer (`NormalStrength` / `NoNormal`, `OcclusionStrength` / `NoOcclusion`, `Roughness` / `NoRoughness`, `Metallic` / `NoMetallic`, and `EmissionIntensity` / `NoEmission`, where a zero multiplier means `1`) and can give each layer its own [outline](#outlines) width and color (`OutlineWidth`, `OutlineColor`, or `NoOutline` to disable outlines on that layer; unset fields inherit `Geometry.Outline`, while `Units` and `Crease` stay on `Geometry.Outline`). With `Outline.Crease > 0`, an edge whose faces belong to different layers also draws a [crease line](#crease-lines), taking the higher layer index's outline style. Leaving `Material.Layers` `nil` applies `Material`'s own scalars and `Geometry.Outline` unchanged across every layer.
 
 ## Transparency and cutouts
 
@@ -305,7 +306,16 @@ current pose and shared buffers; pass a zero style to turn it off.
 
 Vertices that share a position with split normals (such as `BuildCuboid`,
 cylinders, cones, and faceted meshes) expand along their averaged unit normal
-on both renderers so their corners stay joined without gaps. Open
+on both renderers so their corners stay joined without gaps; on a layered mesh,
+contour normals average within each `(position, layer)` so merged surfaces keep
+the silhouettes they had apart. A [layered material](#layered-textures)'s
+`Material.Layers` (`LayerStyle.OutlineWidth`, `LayerStyle.OutlineColor`,
+`LayerStyle.NoOutline`) can override `Width` and `Color` per layer or opt a
+layer out of outlines (`color.RGBA{A: 255}` is black while the zero value
+inherits `Geometry.Outline.Color`, and per-layer `OutlineWidth > 0` activates
+outlines even when `Geometry.Outline.Width` is `0`); `Units` and `Crease` stay
+on `Geometry.Outline` because one coordinate space and culling overhang and one
+edge-extraction threshold govern the mesh as a whole. Open
 sheets do not acquire a full contour. It outlines the expanded geometry,
 not alpha-mask boundaries; a back surface can show through
 holes or glass. Outlines do not change picking or cast shadows. Wireframe
@@ -322,10 +332,17 @@ mesh.Outline = nt3d.OutlineStyle{Width: 2, Color: ink, Crease: 30}
 
 `Crease` is an angle in degrees, 0 (off) to 180. Every edge where the mesh's
 two faces turn by more than that gets a line in the outline's color and
-width, in either unit. So does every open border, whatever the angle, and
-every edge three or more faces share. Faces are joined by vertex position,
+width, in either unit. So does every open border, whatever the angle, every
+edge three or more faces share, and every seam edge where the two faces'
+`Geometry.Layer` indices differ (such as a flat horizontal seam where a
+building's lower tier meets the shaft above). On a layered mesh, each crease
+line uses its layer's resolved outline width and color (or is skipped when that
+layer sets `NoOutline`), and a seam edge between two layers belongs to the
+**higher layer index** — with crease segments drawn in ascending layer order —
+so callers can order their layers to match what separate meshes drew. Faces are
+joined by vertex position,
 so meshes with a vertex per face corner (`BuildCuboid`, faceted imports)
-work, and the diagonal across a flat quad never gets a line. Lines are depth
+work, and the diagonal across a flat quad on one layer never gets a line. Lines are depth
 tested and fogged like the hull, and like it leave picking and shadows
 alone. `Scene.ApplyOutline` changes the angle on geometry already in a scene;
 nodes that show one `SharedGeometry` may each use their own.

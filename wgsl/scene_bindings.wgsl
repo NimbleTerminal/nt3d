@@ -62,6 +62,7 @@ fn procedural(z:f32)->bool {return (u32(z)&1u)==1u;}
 fn clipSet(z:f32)->u32 {return (u32(z)>>1u)&15u;}
 fn onTop(z:f32)->bool {return (u32(z)&32u)!=0u;}
 fn isUnlit(z:f32)->bool {return (u32(z)&64u)!=0u;}
+fn isWorldOutline(z:f32)->bool {return (u32(z)&128u)!=0u;}
 fn clipCuts(which:u32,world:vec3<f32>)->bool {
  if which==0u {return false;}
  let first=(which-1u)*clipPlanes;
@@ -72,7 +73,7 @@ fn clipCuts(which:u32,world:vec3<f32>)->bool {
 // The vertex stage leaves the planes' set in rect.w, which nothing else of
 // a mesh, a box, a line or a point reads, beside the world position the
 // fragment is at: on a line its center line's, on a point its center's.
-fn clipped(o:Out)->bool {return clipCuts(u32(o.rect.w),o.world);}
+fn clipped(o:Out)->bool {return o.flags.z<0.0 || clipCuts(u32(o.rect.w),o.world);}
 fn worldPosition(pos:vec3<f32>,index:f32)->vec3<f32> {return (instances[u32(index)].world*vec4<f32>(pos,1.0)).xyz;}
 fn output(pos: vec3<f32>, normal: vec3<f32>, color: vec4<f32>) -> Out {
  var o: Out; o.clip=clipPosition(pos,color.w);

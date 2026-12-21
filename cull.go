@@ -5,8 +5,8 @@ package nt3d
 // overhang is how far, in render pixels, a geometry's screen-sized marks
 // (points, line widths, arrow heads) may reach past its bounds, plus one.
 func overhang(g *Geometry, st *geometryState) float32 {
-	r := g.Outline.Width
-	if g.Outline.Units == WorldUnits && g.Outline.Width > 0 {
+	r := g.maxOutlineWidth()
+	if g.Outline.Units == WorldUnits && r > 0 {
 		r = 32 // As far as a world-unit outline reaches on screen.
 	}
 	if st.lineCount(g) > 0 {

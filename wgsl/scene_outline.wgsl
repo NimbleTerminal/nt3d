@@ -13,17 +13,12 @@ fn outlineOutput(input:Out,vi:u32,ii:u32,code:u32)->Out {
  }
  let d=u.matrix*vec4<f32>(n,0.0);
  let direction=(d.xy*o.clip.w-o.clip.xy*d.w)*u.viewport.xy;
- var width=inst.outline.w;
- if width<0.0 {
-  let row=vec3<f32>(u.matrix[0][1],u.matrix[1][1],u.matrix[2][1]);
-  width=clamp(-width*length(row)*u.viewport.y*0.5/max(o.clip.w,0.00001),0.0,32.0);
- }
- if o.clip.w>0.00001 && length(direction)>0.000001 {
+ let width=layerOutlineWidth(inst,o.layer,o.clip.w);
+ if width>0.0 && o.clip.w>0.00001 && length(direction)>0.000001 {
   o.clip=vec4<f32>(o.clip.xy+normalize(direction)*width*2.0/u.viewport.xy*o.clip.w,o.clip.zw);
  }
- o.color=vec4<f32>(decode(inst.outline.rgb),o.color.a);
- o.normal=vec3<f32>(0.0);o.flags.w=0.0;o.optics=vec4<f32>(0.0);
- if width<=0.0 {o.clip=vec4<f32>(0.0,0.0,2.0,1.0);}
+ o.color=vec4<f32>(decode(layerOutlineColor(inst,o.layer)),o.color.a);
+ o.normal=vec3<f32>(0.0);o.flags.z=select(0.0,-1.0,width<=0.0);o.flags.w=0.0;o.optics=vec4<f32>(0.0);
  return o;
 }
 @vertex fn vs_outline(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out {return outlineOutput(meshOutput(vi,ii,1.0),vi,ii,u32(items[vi].color.w));}

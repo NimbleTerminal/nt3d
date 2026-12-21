@@ -1436,3 +1436,66 @@ func ExampleNewTextureArray() {
 	fmt.Println("layers:", albedo.Layers(), "batches:", frame.Stats().Batches, "wall redder:", wall.R > roof.R, "roof bluer:", roof.B > wall.B)
 	// Output: layers: 2 batches: 1 wall redder: true roof bluer: true
 }
+
+// A building's lower tier and upper shaft can be merged into one mesh while
+// keeping each surface's own outline width and color in NewLayerTable; with
+// Outline.Crease > 0, the flat seam where the two layers meet draws a crease
+// line using the higher layer's outline style.
+func ExampleNewLayerTable() {
+	lowInk := color.RGBA{R: 40, G: 44, B: 52, A: 255}
+	highInk := color.RGBA{R: 92, G: 48, B: 28, A: 255}
+	layers, err := nt3d.NewLayerTable([]nt3d.LayerStyle{
+		{OutlineWidth: 1.5, OutlineColor: lowInk},
+		{OutlineWidth: 2.5, OutlineColor: highInk},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	stone := color.RGBA{R: 230, G: 228, B: 222, A: 255}
+	n := nt3dmath.Vec3{Z: 1}
+	facade := nt3d.Geometry{
+		Vertices: []nt3d.Vertex{
+			// Lower tier (Y in [-1, 0], layer 0)
+			{Position: nt3dmath.Vec3{X: -0.8, Y: -0.8}, Normal: n, Color: stone},
+			{Position: nt3dmath.Vec3{X: 0.8, Y: -0.8}, Normal: n, Color: stone},
+			{Position: nt3dmath.Vec3{X: 0.8, Y: 0}, Normal: n, Color: stone},
+			{Position: nt3dmath.Vec3{X: -0.8, Y: 0}, Normal: n, Color: stone},
+			// Coplanar upper shaft (Y in [0, 0.8], layer 1)
+			{Position: nt3dmath.Vec3{X: -0.8, Y: 0}, Normal: n, Color: stone},
+			{Position: nt3dmath.Vec3{X: 0.8, Y: 0}, Normal: n, Color: stone},
+			{Position: nt3dmath.Vec3{X: 0.8, Y: 0.8}, Normal: n, Color: stone},
+			{Position: nt3dmath.Vec3{X: -0.8, Y: 0.8}, Normal: n, Color: stone},
+		},
+		Indices:  []uint32{0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7},
+		Layer:    []uint16{0, 0, 0, 0, 1, 1, 1, 1},
+		Material: &nt3d.Material{Shading: nt3d.ShadeUnlit, Layers: layers},
+		Outline:  nt3d.OutlineStyle{Crease: 35},
+	}
+
+	scene := nt3d.NewScene()
+	if _, err := scene.SetGeometry("facade", facade); err != nil {
+		log.Fatal(err)
+	}
+	cam := nt3d.Camera{
+		Projection: nt3d.Orthographic,
+		Pose:       nt3dmath.Translation(nt3dmath.Vec3{Z: 3}),
+		Xmag:       1,
+		Ymag:       1,
+		Near:       0.1,
+		Far:        10,
+	}
+	frame, err := scene.StillFrame(cam, 64, 64)
+	if err != nil {
+		log.Fatal(err)
+	}
+	frame.Linear = false
+	sw := nt3d.NewSoftwareRenderer()
+	defer sw.Close()
+	img, err := sw.Render(frame)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("batches:", frame.Stats().Batches, "seam pixel:", rgba(img, 32, 32) == highInk, "upper face:", rgba(img, 32, 16) == stone)
+	// Output: batches: 1 seam pixel: true upper face: true
+}

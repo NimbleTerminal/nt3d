@@ -160,7 +160,7 @@ func (g *gpuRenderer) prepareOIT(dev *wgpu.Device, f Frame, drawn []bool) error 
 				} else {
 					needTex = true
 				}
-				if geom.Outline.Width != 0 && fd.indexCount() > 0 {
+				if geom.hasOutline() && fd.indexCount() > 0 {
 					needOutline[slot] = true
 					if fd.creased() {
 						needCrease[slot] = true
@@ -169,7 +169,7 @@ func (g *gpuRenderer) prepareOIT(dev *wgpu.Device, f Frame, drawn []bool) error 
 			}
 		} else {
 			needMesh = true
-			if geom.Outline.Width != 0 && fd.indexCount() > 0 {
+			if geom.hasOutline() && fd.indexCount() > 0 {
 				needOutline[0] = true
 				if fd.creased() {
 					needCrease[0] = true
@@ -403,7 +403,7 @@ func (g *gpuRenderer) encodeOITPass(f Frame, encoder *wgpu.CommandEncoder, depth
 		if !fd.transparent() {
 			continue
 		}
-		if geom.Outline.Width != 0 && fd.indexCount() > 0 {
+		if geom.hasOutline() && fd.indexCount() > 0 {
 			if mapped(*geom) {
 				if d.geom.batches[slotTextured].count > 0 {
 					op := outlinePipes[1]

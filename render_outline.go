@@ -37,6 +37,8 @@ func layeredOutlineSlot(kind int, m *Material) int {
 		return 15
 	case capMapPipeline:
 		return 16
+	case creasePipeline:
+		return 17
 	default:
 		return kind
 	}
@@ -58,7 +60,7 @@ func creasePipelineKindDraw(d *Draw) int {
 
 func creaseNeedsMaterialBindDraw(d *Draw) bool {
 	g := &d.Geometry
-	if hasShaderHook(*g) {
+	if hasShaderHook(*g) || g.Material.layered() {
 		return true
 	}
 	if !mapped(*g) {
@@ -83,7 +85,7 @@ func (g *gpuRenderer) prepareOutlines(dev *wgpu.Device, f Frame, activeDraws []i
 				return err
 			}
 		}
-		if geom.Outline.Width == 0 || d.indexCount() == 0 {
+		if !geom.hasOutline() || d.indexCount() == 0 {
 			continue
 		}
 		if (f.OIT && d.transparent()) || hasShaderHook(*geom) {
@@ -143,6 +145,9 @@ func (g *gpuRenderer) prepareOutline(dev *wgpu.Device, geom *Geometry, baseKind 
 		layout, vertex, fragment = texLayout, "vs_outline_map", "fs_outline_blend"
 	case creasePipeline:
 		vertex, cull = "vs_crease", gputypes.CullModeNone
+		if isLayered {
+			layout = texLayout
+		}
 	case creaseCutoutPipeline:
 		layout, vertex, fragment, cull = texLayout, "vs_crease", "fs_outline_cutout", gputypes.CullModeNone
 	case creaseBlendPipeline:
@@ -512,7 +517,7 @@ func (g *gpuRenderer) drawCap(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) 
 func (g *gpuRenderer) drawOutline(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) {
 	fd := &f.Draws[d.index]
 	geom := &fd.Geometry
-	if geom.Outline.Width == 0 || fd.indexCount() == 0 {
+	if !geom.hasOutline() || fd.indexCount() == 0 {
 		return
 	}
 	kind := outlinePipelineKindDraw(fd)
