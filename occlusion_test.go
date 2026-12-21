@@ -1226,3 +1226,361 @@ func TestOcclusionFeaturesPickInstancingLODClipOnTop(t *testing.T) {
 		}
 	}
 }
+
+// appendTerrainStrip94 appends an independent 47-quad (94-triangle) narrow
+// ground strip (~length x width x ~1 m undulation) with unshared boundary
+// vertices so each strip forms one 94-triangle cluster with 96 open half-edges.
+func appendTerrainStrip94(g *Geometry, x0, y0, dx, dy, wx, wy, zBase, zAmp float32, layer uint16, col color.RGBA) {
+	const quads = 47
+	up := nt3dmath.Vec3{Z: 1}
+	base := uint32(len(g.Vertices))
+	for i := 0; i <= quads; i++ {
+		t := float32(i) / float32(quads)
+		cx := x0 + dx*t
+		cy := y0 + dy*t
+		zL := zBase + zAmp*float32(math.Sin(float64(cx)*0.07+float64(cy)*0.05))
+		zR := zBase + zAmp*float32(math.Sin(float64(cx+wx)*0.07+float64(cy+wy)*0.05))
+		g.Vertices = append(g.Vertices,
+			Vertex{Position: nt3dmath.Vec3{X: cx, Y: cy, Z: zL}, Normal: up, Color: col},
+			Vertex{Position: nt3dmath.Vec3{X: cx + wx, Y: cy + wy, Z: zR}, Normal: up, Color: col},
+		)
+		g.UV = append(g.UV, UV{U: t * 12, V: 0}, UV{U: t * 12, V: 1})
+		g.Layer = append(g.Layer, layer, layer)
+	}
+	for i := range quads {
+		v := base + uint32(i*2)
+		g.Indices = append(g.Indices, v, v+2, v+3, v, v+3, v+1)
+	}
+}
+
+// appendLBuildingMesh appends a concave 6-corner L-shaped building with closed
+// outward walls and either a 4-triangle L-roof or open top+bottom edges (12
+// open half-edges, matching wall-only merged city meshes).
+func appendLBuildingMesh(g *Geometry, x0, y0, w, d, wingW, wingD, z0, z1 float32, floors int, layer uint16, col color.RGBA, withRoof bool) {
+	// L-shape CCW vertices:
+	//   (x0, y0) -> (x0+w, y0) -> (x0+w, y0+wingD) -> (x0+wingW, y0+wingD) -> (x0+wingW, y0+d) -> (x0, y0+d)
+	fp := [6][2]float32{
+		{x0, y0},
+		{x0 + w, y0},
+		{x0 + w, y0 + wingD},
+		{x0 + wingW, y0 + wingD},
+		{x0 + wingW, y0 + d},
+		{x0, y0 + d},
+	}
+	if floors < 1 {
+		floors = 1
+	}
+	for e := range 6 {
+		ax, ay := fp[e][0], fp[e][1]
+		bx, by := fp[(e+1)%6][0], fp[(e+1)%6][1]
+		dx, dy := bx-ax, by-ay
+		nrm := nt3dmath.Vec3{X: dy, Y: -dx, Z: 0}.Normalize()
+		for fb := range floors {
+			fz0 := z0 + (z1-z0)*float32(fb)/float32(floors)
+			fz1 := z0 + (z1-z0)*float32(fb+1)/float32(floors)
+			base := uint32(len(g.Vertices))
+			g.Vertices = append(g.Vertices,
+				Vertex{Position: nt3dmath.Vec3{X: ax, Y: ay, Z: fz0}, Normal: nrm, Color: col},
+				Vertex{Position: nt3dmath.Vec3{X: bx, Y: by, Z: fz0}, Normal: nrm, Color: col},
+				Vertex{Position: nt3dmath.Vec3{X: bx, Y: by, Z: fz1}, Normal: nrm, Color: col},
+				Vertex{Position: nt3dmath.Vec3{X: ax, Y: ay, Z: fz1}, Normal: nrm, Color: col},
+			)
+			g.UV = append(g.UV, UV{U: 0, V: float32(fb)}, UV{U: 2, V: float32(fb)}, UV{U: 2, V: float32(fb + 1)}, UV{U: 0, V: float32(fb + 1)})
+			g.Layer = append(g.Layer, layer, layer, layer, layer)
+			g.Indices = append(g.Indices, base, base+1, base+2, base, base+2, base+3)
+		}
+	}
+	if !withRoof {
+		return
+	}
+	// Roof partitioned into two rectangles: [0, 1, 2, 3] + [0, 3, 4, 5].
+	roofBase := uint32(len(g.Vertices))
+	up := nt3dmath.Vec3{Z: 1}
+	for _, p := range fp {
+		g.Vertices = append(g.Vertices, Vertex{Position: nt3dmath.Vec3{X: p[0], Y: p[1], Z: z1}, Normal: up, Color: col})
+		g.UV = append(g.UV, UV{U: p[0] * 0.05, V: p[1] * 0.05})
+		g.Layer = append(g.Layer, layer)
+	}
+	g.Indices = append(g.Indices,
+		roofBase+0, roofBase+1, roofBase+2,
+		roofBase+0, roofBase+2, roofBase+3,
+		roofBase+0, roofBase+3, roofBase+4,
+		roofBase+0, roofBase+4, roofBase+5,
+	)
+}
+
+// Regression test for automatic mesh-cluster occlusion (no Geometry.Occluders,
+// no Boxes) in a city whose ground is built from many separate per-tile draws
+// of long, narrow triangle strips (94 triangles, ~94 m x 2 m x ~1 m, 96 open
+// half-edges) and sidewalk ribbon meshes that straddle the near plane under
+// street-level cameras (15-55 m up, pitched -3 to +15 deg, sun shadows on).
+// Straddling terrain strips and ribbons must not crowd out foreground building
+// wall clusters, street views must achieve substantial triangle savings with
+// zero pixel differences, and high 1,700 m views must not waste budget on
+// hundreds of narrow ground strips.
+func TestOcclusionAutoClustersWithTerrainStripsAndSidewalkRibbons(t *testing.T) {
+	s := NewScene()
+	look := DefaultLook()
+	look.Background = color.RGBA{R: 150, G: 180, B: 215, A: 255}
+	look.Lighting = Lighting{
+		Ambient: Ambient{
+			Sky:    color.RGBA{R: 105, G: 120, B: 140, A: 255},
+			Ground: color.RGBA{R: 46, G: 44, B: 42, A: 255},
+		},
+		Lights: []Light{{
+			Kind:      DirectionalLight,
+			Direction: nt3dmath.Vec3{X: 0.48, Y: 0.36, Z: 0.80},
+			Color:     color.RGBA{R: 255, G: 246, B: 232, A: 255},
+			Intensity: 1.2,
+			Shadows:   true,
+		}},
+	}
+	s.SetLook(look)
+
+	arrayTex, layerTable := makeCityLayerTextures(t)
+	tileMat := &Material{
+		Shading: ShadePBR,
+		Texture: arrayTex,
+		Repeat:  true,
+		Layers:  layerTable,
+		PBR:     PBRStyle{Roughness: 0.78},
+	}
+	wallOutline := OutlineStyle{Width: 1.5, Color: color.RGBA{R: 24, G: 22, B: 20, A: 255}}
+
+	const grid = 6
+	const tileSpan = float32(96.0) // 96 m tiles -> 96 m x 2 m terrain strips!
+	halfSpan := float32(grid) * tileSpan * 0.5
+
+	for gy := range grid {
+		for gx := range grid {
+			tx0 := -halfSpan + float32(gx)*tileSpan
+			ty0 := -halfSpan + float32(gy)*tileSpan
+
+			// 1. Separate terrain draw per tile: 48 strips of 96 m x 2 m (94 tris each)
+			// running along Y (and alternating X on odd tiles) so hundreds of strips
+			// straddle the near plane under/behind any street-level camera.
+			terrain := Geometry{Material: tileMat}
+			terrainCol := color.RGBA{R: 120, G: 124, B: 128, A: 255}
+			for st := range 48 {
+				if (gx+gy)%2 == 0 {
+					sx := tx0 + float32(st)*2.0
+					appendTerrainStrip94(&terrain, sx, ty0, 0, tileSpan, 2.0, 0, 0, 0.35, 2, terrainCol)
+				} else {
+					sy := ty0 + float32(st)*2.0
+					appendTerrainStrip94(&terrain, tx0, sy, tileSpan, 0, 0, 2.0, 0, 0.35, 2, terrainCol)
+				}
+			}
+			if _, err := s.SetGeometry(fmt.Sprintf("terrain-%d-%d", gx, gy), terrain); err != nil {
+				t.Fatal(err)
+			}
+
+			// 2. Separate sidewalk/road ribbon draw per tile: four axis-aligned 1.8 m
+			// sidewalk ribbons plus two diagonal 45-degree 2 m strips (whose local
+			// AABBs span the whole 96 m x 96 m tile!).
+			ribbons := Geometry{Material: tileMat}
+			ribCol := color.RGBA{R: 175, G: 172, B: 166, A: 255}
+			bx0, by0 := tx0+11.0, ty0+11.0
+			bw := tileSpan - 22.0 // 74 m block
+			appendTerrainStrip94(&ribbons, bx0-1.8, by0, 0, bw, 1.8, 0, 0.22, 0.05, 0, ribCol)
+			appendTerrainStrip94(&ribbons, bx0+bw, by0, 0, bw, 1.8, 0, 0.22, 0.05, 0, ribCol)
+			appendTerrainStrip94(&ribbons, bx0, by0-1.8, bw, 0, 0, 1.8, 0.22, 0.05, 0, ribCol)
+			appendTerrainStrip94(&ribbons, bx0, by0+bw, bw, 0, 0, 1.8, 0.22, 0.05, 0, ribCol)
+			appendTerrainStrip94(&ribbons, tx0, ty0, tileSpan, tileSpan, -1.4, 1.4, 0.12, 0.25, 0, ribCol)
+			appendTerrainStrip94(&ribbons, tx0+tileSpan, ty0, -tileSpan, tileSpan, 1.4, 1.4, 0.12, 0.25, 0, ribCol)
+			if _, err := s.SetGeometry(fmt.Sprintf("sidewalk-%d-%d", gx, gy), ribbons); err != nil {
+				t.Fatal(err)
+			}
+
+			// 3. Merged building walls draw per tile (4 concave L-buildings per block,
+			// half open-top wall-only tubes with 12 open half-edges, zero Geometry.Occluders,
+			// layered materials + outlines).
+			walls := Geometry{Material: tileMat, Outline: wallOutline}
+			for ly := range 2 {
+				for lx := range 2 {
+					seed := uint32(gx*59 + gy*113 + lx*17 + ly*29 + 7)
+					lotX := bx0 + float32(lx)*38.0
+					lotY := by0 + float32(ly)*38.0
+					w := float32(32.0 + float32(seed%4))
+					d := float32(32.0 + float32((seed>>2)%4))
+					h := float32(42.0 + float32((seed*13)%68))
+					layer := uint16((int(seed) + lx + ly) % 3)
+					withRoof := (lx+ly)%2 == 0
+					appendLBuildingMesh(&walls, lotX, lotY, w, d, w*0.62, d*0.62, 0, h, 8, layer, white, withRoof)
+				}
+			}
+			if _, err := s.SetGeometry(fmt.Sprintf("buildings-%d-%d", gx, gy), walls); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	// Four street-level cameras at 15-52 m altitude, pitched -3 to +14 deg,
+	// positioned along the 22 m avenues (x, y multiples of 96) glancing across near facades.
+	streetViews := []struct {
+		name string
+		cam  Camera
+	}{
+		{
+			name: "square-south-16m",
+			cam: Camera{
+				Projection: Perspective,
+				Target:     nt3dmath.Vec3{X: 18, Y: -30, Z: 19},
+				Distance:   62,
+				Azimuth:    -75, // Eye near (2, -90, 15.8), pitch +3 deg
+				Elevation:  -3.0,
+				FOV:        55,
+				Near:       0.5,
+				Far:        2500,
+			},
+		},
+		{
+			name: "square-north-24m",
+			cam: Camera{
+				Projection: Perspective,
+				Target:     nt3dmath.Vec3{X: -22, Y: 35, Z: 18},
+				Distance:   68,
+				Azimuth:    106, // Eye near (-3, 100, 24), pitch -5 deg
+				Elevation:  5.0,
+				FOV:        55,
+				Near:       0.5,
+				Far:        2500,
+			},
+		},
+		{
+			name: "avenue-midblock-36m",
+			cam: Camera{
+				Projection: Perspective,
+				Target:     nt3dmath.Vec3{X: 35, Y: 18, Z: 21},
+				Distance:   75,
+				Azimuth:    -164, // Eye near (-37, -3, 36.5), pitch -12 deg
+				Elevation:  12.0,
+				FOV:        55,
+				Near:       0.5,
+				Far:        2500,
+			},
+		},
+		{
+			name: "edge-looking-in-52m",
+			cam: Camera{
+				Projection: Perspective,
+				Target:     nt3dmath.Vec3{X: 20, Y: 15, Z: 24},
+				Distance:   115,
+				Azimuth:    -68, // Eye near (-23, -91, 52), pitch -14 deg
+				Elevation:  14.0,
+				FOV:        55,
+				Near:       0.5,
+				Far:        2500,
+			},
+		},
+	}
+
+	var scratch OcclusionScratch
+	var draws []Draw
+	for _, tc := range streetViews {
+		// Check 640x360 frame stats (matching downstream viewport) and 240x135 software exact parity.
+		fOff640, err := s.StillFrameInto(nil, tc.cam, 640, 360, FrameOptions{
+			SkipHidden: true,
+			SkipCulled: true,
+			Occlude:    false,
+		})
+		check(t, err)
+		fOn640, err := s.StillFrameInto(draws[:0], tc.cam, 640, 360, FrameOptions{
+			SkipHidden:       true,
+			SkipCulled:       true,
+			Occlude:          true,
+			OcclusionScratch: &scratch,
+		})
+		check(t, err)
+		draws = fOn640.Draws
+
+		stOff := fOff640.Stats()
+		stOn := fOn640.Stats()
+		savedPct := 100.0 * float64(stOn.OccludedTriangles) / float64(max(1, stOff.Triangles))
+		t.Logf("%s: tris %d -> %d (-%.1f%%), draws %d -> %d (-%d), occludedClusters=%d, autoCands=%d",
+			tc.name, stOff.Triangles, stOn.Triangles, savedPct,
+			stOff.DrawnInstances, stOn.DrawnInstances, stOn.OccludedDraws,
+			stOn.OccludedClusters, len(scratch.autoCands))
+		if stOn.OccludedClusters == 0 || savedPct < 25.0 {
+			t.Fatalf("%s: auto-cluster occlusion saved only %.1f%% triangles (%d / %d, occludedClusters=%d); straddling strips crowded out wall occluders",
+				tc.name, savedPct, stOn.OccludedTriangles, stOff.Triangles, stOn.OccludedClusters)
+		}
+
+		// Pixel-for-pixel exact software verification (with sun shadows enabled!).
+		fOffImg, err := s.StillFrameInto(nil, tc.cam, 240, 135, FrameOptions{
+			SkipHidden: true,
+			SkipCulled: true,
+			Occlude:    false,
+		})
+		check(t, err)
+		fOnImg, err := s.StillFrameInto(nil, tc.cam, 240, 135, FrameOptions{
+			SkipHidden:       true,
+			SkipCulled:       true,
+			Occlude:          true,
+			OcclusionScratch: &scratch,
+		})
+		check(t, err)
+		if diffPx, maxDelta := countDiffPixels(softwareRender(fOffImg), softwareRender(fOnImg)); diffPx != 0 {
+			t.Fatalf("%s: Occlude true differed from Occlude false at %d pixels (max delta %d)", tc.name, diffPx, maxDelta)
+		}
+	}
+
+	// High wide view (1,700 m up, looking down over all 36 multi-strip terrain draws):
+	// narrow 2 m strips and distant buildings must not flood rasterization.
+	highCam := Camera{
+		Projection: Perspective,
+		Target:     nt3dmath.Vec3{Z: 20},
+		Distance:   1800,
+		Azimuth:    -55,
+		Elevation:  70,
+		FOV:        55,
+		Near:       2.0,
+		Far:        5000,
+	}
+	fHighOff, err := s.StillFrameInto(nil, highCam, 240, 135, FrameOptions{
+		SkipHidden: true,
+		SkipCulled: true,
+		Occlude:    false,
+	})
+	check(t, err)
+	fHighOn, err := s.StillFrameInto(draws[:0], highCam, 240, 135, FrameOptions{
+		SkipHidden:       true,
+		SkipCulled:       true,
+		Occlude:          true,
+		OcclusionScratch: &scratch,
+	})
+	check(t, err)
+	t.Logf("high-1700m: autoCands=%d, OcclusionTested=%d", len(scratch.autoCands), fHighOn.Stats().OcclusionTested)
+	if len(scratch.autoCands) > 8 {
+		t.Fatalf("1,700 m high view selected %d auto candidates from narrow ground strips, want <= 8", len(scratch.autoCands))
+	}
+	if diffPx, maxDelta := countDiffPixels(softwareRender(fHighOff), softwareRender(fHighOn)); diffPx != 0 {
+		t.Fatalf("1,700 m high view differed at %d pixels (max delta %d)", diffPx, maxDelta)
+	}
+
+	// Steady-state zero-allocation check on unlit FrameInto with straddling terrain strips.
+	unlit := s.Look()
+	unlit.Lighting.Lights = nil
+	s.SetLook(unlit)
+	fWarm, err := s.FrameInto(draws[:0], streetViews[0].cam, 640, 360, FrameOptions{
+		SkipHidden:       true,
+		SkipCulled:       true,
+		Occlude:          true,
+		OcclusionScratch: &scratch,
+	})
+	check(t, err)
+	draws = fWarm.Draws
+	if allocs := testing.AllocsPerRun(15, func() {
+		f, err := s.FrameInto(draws[:0], streetViews[0].cam, 640, 360, FrameOptions{
+			SkipHidden:       true,
+			SkipCulled:       true,
+			Occlude:          true,
+			OcclusionScratch: &scratch,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		draws = f.Draws
+	}); allocs != 0 {
+		t.Fatalf("auto-cluster terrain-strip FrameInto allocated %.1f allocs/op, want 0", allocs)
+	}
+}

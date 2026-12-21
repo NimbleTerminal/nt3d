@@ -125,6 +125,7 @@ type storedOccluder struct {
 
 type meshCluster struct {
 	bounds   nt3dmath.AABB
+	projArea nt3dmath.Vec3 // Half sum of |cross.X|, |cross.Y|, |cross.Z| across cluster triangles.
 	firstTri uint32
 	triCount uint32
 
@@ -432,6 +433,7 @@ func buildMeshClusters(g *Geometry) *meshClusterSet {
 
 	clusters := make([]meshCluster, 0, (nTris+clusterMaxTris-1)/clusterMaxTris)
 	var cur nt3dmath.AABB
+	var curArea nt3dmath.Vec3
 	start := 0
 	count := 0
 
@@ -445,6 +447,7 @@ func buildMeshClusters(g *Geometry) *meshClusterSet {
 		}
 		clusters = append(clusters, meshCluster{
 			bounds:   b,
+			projArea: curArea,
 			firstTri: uint32(start),
 			triCount: uint32(count),
 		})
@@ -458,6 +461,8 @@ func buildMeshClusters(g *Geometry) *meshClusterSet {
 			continue
 		}
 		p0, p1, p2 := verts[i0].Position, verts[i1].Position, verts[i2].Position
+		cr := p1.Sub(p0).Cross(p2.Sub(p0))
+		triArea := nt3dmath.Vec3{X: 0.5 * abs(cr.X), Y: 0.5 * abs(cr.Y), Z: 0.5 * abs(cr.Z)}
 		var tb nt3dmath.AABB
 		tb.Include(p0)
 		tb.Include(p1)
@@ -465,10 +470,17 @@ func buildMeshClusters(g *Geometry) *meshClusterSet {
 
 		if count == 0 {
 			cur = tb
+			curArea = triArea
 			start = t
 			count = 1
 			continue
 		}
+		// Detect horizontal XY jumps between separate buildings merged into one tile
+		// mesh without splitting a single building's roof, base cap, or shared walls.
+		const jumpGap = float32(2.0)
+		disjointXY := count >= 8 && (tb.Min.X > cur.Max.X+jumpGap || tb.Max.X < cur.Min.X-jumpGap ||
+			tb.Min.Y > cur.Max.Y+jumpGap || tb.Max.Y < cur.Min.Y-jumpGap)
+
 		cand := cur
 		cand.Include(tb.Min)
 		cand.Include(tb.Max)
@@ -476,13 +488,15 @@ func buildMeshClusters(g *Geometry) *meshClusterSet {
 		dy := cand.Max.Y - cand.Min.Y
 		dz := cand.Max.Z - cand.Min.Z
 		diag2 := dx*dx + dy*dy + dz*dz
-		if count >= clusterMaxTris || (count >= clusterMinSplit && diag2 > maxDiag2) {
+		if count >= clusterMaxTris || disjointXY || (count >= clusterMinSplit && diag2 > maxDiag2) {
 			flush()
 			cur = tb
+			curArea = triArea
 			start = t
 			count = 1
 		} else {
 			cur = cand
+			curArea = curArea.Add(triArea)
 			count++
 		}
 	}
@@ -884,15 +898,16 @@ func (sc *OcclusionScratch) stampConvexPolyCorners(
 	return stamped
 }
 
-func (sc *OcclusionScratch) commitStampedCells(stamp uint32, gxMin, gxMax, gyMin, gyMax int) {
+func (sc *OcclusionScratch) commitStampedCells(stamp uint32, gxMin, gxMax, gyMin, gyMax int) int {
 	if gxMin >= gxMax || gyMin >= gyMax {
-		return
+		return 0
 	}
 	const stride = occW + 1
 	m0Max := sc.maxMip[0]
 	m0Min := sc.minMip[0]
 	txEnd := min(occW, gxMax)
 	tyEnd := min(occH, gyMax)
+	committed := 0
 	for ty := max(0, gyMin); ty < tyEnd; ty++ {
 		r0 := ty * stride
 		r1 := (ty + 1) * stride
@@ -905,6 +920,7 @@ func (sc *OcclusionScratch) commitStampedCells(stamp uint32, gxMin, gxMax, gyMin
 				cell := dRow + tx
 				if dMax < m0Max[cell] {
 					m0Max[cell] = dMax
+					committed++
 				}
 				dMin := min(sc.cMinD[i00], sc.cMinD[i10], sc.cMinD[i01], sc.cMinD[i11])
 				if dMin < m0Min[cell] {
@@ -913,6 +929,7 @@ func (sc *OcclusionScratch) commitStampedCells(stamp uint32, gxMin, gxMax, gyMin
 			}
 		}
 	}
+	return committed
 }
 
 var boxFaceVerts = [6][4]uint8{
@@ -934,7 +951,7 @@ var boxFaceNeighbors = [6][4]uint8{
 	{0, 3, 1, 2}, // +X: (1->2:-Z, 2->6:+Y, 6->5:+Z, 5->1:-Y)
 }
 
-func (sc *OcclusionScratch) rasterConvexBox(clip nt3dmath.Mat4, b nt3dmath.AABB, wantSign float32) {
+func (sc *OcclusionScratch) rasterConvexBox(clip nt3dmath.Mat4, b nt3dmath.AABB, wantSign float32) int {
 	corners := [8]nt3dmath.Vec3{
 		{X: b.Min.X, Y: b.Min.Y, Z: b.Min.Z},
 		{X: b.Max.X, Y: b.Min.Y, Z: b.Min.Z},
@@ -986,8 +1003,7 @@ func (sc *OcclusionScratch) rasterConvexBox(clip nt3dmath.Mat4, b nt3dmath.AABB,
 			ext := [4]bool{!faceFront[nb[0]], !faceFront[nb[1]], !faceFront[nb[2]], !faceFront[nb[3]]}
 			sc.stampConvexPolyCorners(pts[:], ext[:], wantSign, stamp, &gxMin, &gxMax, &gyMin, &gyMax)
 		}
-		sc.commitStampedCells(stamp, gxMin, gxMax, gyMin, gyMax)
-		return
+		return sc.commitStampedCells(stamp, gxMin, gxMax, gyMin, gyMax)
 	}
 
 	// Near-plane straddling fallback: clip and commit each front face independently
@@ -999,6 +1015,7 @@ func (sc *OcclusionScratch) rasterConvexBox(clip nt3dmath.Mat4, b nt3dmath.AABB,
 	for i := range extBuf {
 		extBuf[i] = true
 	}
+	committed := 0
 	for f := range 6 {
 		fv := boxFaceVerts[f]
 		inBuf = [4]occClipVert{cv[fv[0]], cv[fv[1]], cv[fv[2]], cv[fv[3]]}
@@ -1019,15 +1036,16 @@ func (sc *OcclusionScratch) rasterConvexBox(clip nt3dmath.Mat4, b nt3dmath.AABB,
 		gxMin, gxMax := occW+1, -1
 		gyMin, gyMax := occH+1, -1
 		if sc.stampConvexPolyCorners(pts, extBuf[:len(poly)], wantSign, stamp, &gxMin, &gxMax, &gyMin, &gyMax) {
-			sc.commitStampedCells(stamp, gxMin, gxMax, gyMin, gyMax)
+			committed += sc.commitStampedCells(stamp, gxMin, gxMax, gyMin, gyMax)
 		}
 	}
+	return committed
 }
 
-func (sc *OcclusionScratch) rasterConvexPrism(clip nt3dmath.Mat4, fp [][2]float32, z0, z1, wantSign float32) {
+func (sc *OcclusionScratch) rasterConvexPrism(clip nt3dmath.Mat4, fp [][2]float32, z0, z1, wantSign float32) int {
 	n := len(fp)
 	if n < 3 {
-		return
+		return 0
 	}
 	if cap(sc.prismCV) < 2*n {
 		sc.prismCV = make([]occClipVert, 2*n)
@@ -1131,13 +1149,13 @@ func (sc *OcclusionScratch) rasterConvexPrism(clip nt3dmath.Mat4, fp [][2]float3
 			}
 			sc.stampConvexPolyCorners(capPts, capExt, wantSign, stamp, &gxMin, &gxMax, &gyMin, &gyMax)
 		}
-		sc.commitStampedCells(stamp, gxMin, gxMax, gyMin, gyMax)
-		return
+		return sc.commitStampedCells(stamp, gxMin, gxMax, gyMin, gyMax)
 	}
 
 	// Near-plane straddling fallback: clip and commit each face individually.
 	var quadIn [4]occClipVert
 	var clipBuf [24]occClipVert
+	committed := 0
 	commitFace := func(faceIn []occClipVert) {
 		poly := clipPolygonNearZ(faceIn, clipBuf[:0])
 		if len(poly) < 3 {
@@ -1164,7 +1182,7 @@ func (sc *OcclusionScratch) rasterConvexPrism(clip nt3dmath.Mat4, fp [][2]float3
 		gxMin, gxMax := occW+1, -1
 		gyMin, gyMax := occH+1, -1
 		if sc.stampConvexPolyCorners(pts, ext, wantSign, stamp, &gxMin, &gxMax, &gyMin, &gyMax) {
-			sc.commitStampedCells(stamp, gxMin, gxMax, gyMin, gyMax)
+			committed += sc.commitStampedCells(stamp, gxMin, gxMax, gyMin, gyMax)
 		}
 	}
 	for i := range n {
@@ -1182,6 +1200,7 @@ func (sc *OcclusionScratch) rasterConvexPrism(clip nt3dmath.Mat4, fp [][2]float3
 		botIn[i] = cv[n-i]
 	}
 	commitFace(botIn)
+	return committed
 }
 
 func poisonSegmentCells(silStamp *[occW * occH]uint32, silGen uint32, ax, ay, bx, by float32) {
@@ -1222,14 +1241,14 @@ func poisonSegmentCells(silStamp *[occW * occH]uint32, silGen uint32, ax, ay, bx
 //
 // taking the maximum upper-bound plane depth across all drawn triangles of the
 // cluster overlapping that cell.
-func (sc *OcclusionScratch) rasterAutoCluster(clip nt3dmath.Mat4, g *Geometry, cl *meshCluster, doubleSided bool, flipSign float32) {
+func (sc *OcclusionScratch) rasterAutoCluster(clip nt3dmath.Mat4, g *Geometry, cl *meshCluster, doubleSided bool, flipSign float32) int {
 	n := int(cl.triCount)
 	if n <= 0 || n > clusterMaxTris || len(g.Vertices) == 0 || int(cl.firstTri+cl.triCount)*3 > len(g.Indices) {
-		return
+		return 0
 	}
 	opp := cl.ensureAdjacency(g)
 	if len(opp) != n*3 {
-		return
+		return 0
 	}
 	silGen := sc.nextSilStamp()
 	verts := g.Vertices
@@ -1281,7 +1300,7 @@ func (sc *OcclusionScratch) rasterAutoCluster(clip nt3dmath.Mat4, g *Geometry, c
 		sc.triProj[lt] = [9]float32{gx0, gy0, gz0, gx1, gy1, gz1, gx2, gy2, gz2}
 	}
 	if !anyDrawn {
-		return
+		return 0
 	}
 
 	// Pass 2: poison cells touched by any open boundary or front/back silhouette edge.
@@ -1400,11 +1419,12 @@ func (sc *OcclusionScratch) rasterAutoCluster(clip nt3dmath.Mat4, g *Geometry, c
 		}
 	}
 	if gxMin > gxMax || gyMin > gyMax {
-		return
+		return 0
 	}
 	covTag := silGen*2 + 1
 	m0Max := sc.maxMip[0]
 	m0Min := sc.minMip[0]
+	committed := 0
 	for ty := gyMin; ty <= gyMax; ty++ {
 		row := ty * occW
 		for tx := gxMin; tx <= gxMax; tx++ {
@@ -1412,6 +1432,7 @@ func (sc *OcclusionScratch) rasterAutoCluster(clip nt3dmath.Mat4, g *Geometry, c
 			if sc.silStamp[cell] != silGen && sc.autoCovGen[cell] == covTag {
 				if sc.autoMaxD[cell] < m0Max[cell] {
 					m0Max[cell] = sc.autoMaxD[cell]
+					committed++
 				}
 				if sc.autoMinD[cell] < m0Min[cell] {
 					m0Min[cell] = sc.autoMinD[cell]
@@ -1419,6 +1440,7 @@ func (sc *OcclusionScratch) rasterAutoCluster(clip nt3dmath.Mat4, g *Geometry, c
 			}
 		}
 	}
+	return committed
 }
 
 func (sc *OcclusionScratch) nextSilStampSafe() uint32 {
@@ -1612,7 +1634,51 @@ func drawCanCastShadow(d *Draw) bool {
 	return d.indexCount() >= 3 && !d.transparent() && !d.transmitting()
 }
 
-func occluderScreenScore(clip *nt3dmath.Mat4, b nt3dmath.AABB) (nearZ, score float32, straddles, ok bool) {
+type clippedScreenBox struct {
+	cx0, cy0, cx1, cy1 float32
+	minZ               float32
+	wMin, wMax         float32
+	frontFrac          float32
+	straddles          bool
+}
+
+func clipPolyPlane(in []occClipVert, dst []occClipVert, eval func(occClipVert) float32) []occClipVert {
+	if len(in) < 3 {
+		return dst[:0]
+	}
+	out := dst[:0]
+	prev := in[len(in)-1]
+	prevVal := eval(prev)
+	prevIn := prevVal >= 0
+	for _, cur := range in {
+		curVal := eval(cur)
+		curIn := curVal >= 0
+		if curIn != prevIn {
+			denom := prevVal - curVal
+			if denom != 0 {
+				t := prevVal / denom
+				out = append(out, occClipVert{
+					x: prev.x + t*(cur.x-prev.x),
+					y: prev.y + t*(cur.y-prev.y),
+					z: prev.z + t*(cur.z-prev.z),
+					w: prev.w + t*(cur.w-prev.w),
+				})
+			}
+		}
+		if curIn {
+			out = append(out, cur)
+		}
+		prev, prevVal, prevIn = cur, curVal, curIn
+	}
+	return out
+}
+
+// occluderScreenBox projects b through clip and, when b crosses the near plane,
+// clips b's faces against the active frustum planes (z >= 0, w >= 1e-3,
+// -w <= x <= w, -w <= y <= w) so behind-camera and off-screen parts (such as
+// terrain strips running underneath a street camera) never inflate its screen
+// area, nearZ, or depth range.
+func occluderScreenBox(clip *nt3dmath.Mat4, b nt3dmath.AABB) (res clippedScreenBox, ok bool) {
 	dx, dy, dz := b.Max.X-b.Min.X, b.Max.Y-b.Min.Y, b.Max.Z-b.Min.Z
 	bx := clip[0]*b.Min.X + clip[4]*b.Min.Y + clip[8]*b.Min.Z + clip[12]
 	by := clip[1]*b.Min.X + clip[5]*b.Min.Y + clip[9]*b.Min.Z + clip[13]
@@ -1622,10 +1688,13 @@ func occluderScreenScore(clip *nt3dmath.Mat4, b nt3dmath.AABB) (nearZ, score flo
 	vx, vy, vz, vw := clip[4]*dy, clip[5]*dy, clip[6]*dy, clip[7]*dy
 	wx, wy, wz, ww := clip[8]*dz, clip[9]*dz, clip[10]*dz, clip[11]*dz
 
-	minX, maxX := float32(1.0), float32(-1.0)
-	minY, maxY := float32(1.0), float32(-1.0)
+	allOut := uint8(0x7F) // bits: 0:z<0, 1:w<1e-3, 2:x<-w, 3:x>w, 4:y<-w, 5:y>w, 6:z>w
+	anyOut := uint8(0)
+	rawMinW, rawMaxW := float32(1e30), float32(-1e30)
+	minX, maxX := float32(1e30), float32(-1e30)
+	minY, maxY := float32(1e30), float32(-1e30)
 	minZ := float32(1.0)
-	anyFront := false
+
 	for mask := range 8 {
 		cx, cy, cz, cw := bx, by, bz, bw
 		if mask&1 != 0 {
@@ -1646,47 +1715,263 @@ func occluderScreenScore(clip *nt3dmath.Mat4, b nt3dmath.AABB) (nearZ, score flo
 			cz += wz
 			cw += ww
 		}
-		if cw <= 1e-3 || cz < 0 {
-			straddles = true
-			continue
+		if cw < rawMinW {
+			rawMinW = cw
 		}
-		anyFront = true
-		invW := 1.0 / cw
-		nx, ny, nz := cx*invW, cy*invW, cz*invW
-		if nx < minX {
-			minX = nx
+		if cw > rawMaxW {
+			rawMaxW = cw
 		}
-		if nx > maxX {
-			maxX = nx
+		var out uint8
+		if cz < 0 {
+			out |= 1 << 0
 		}
-		if ny < minY {
-			minY = ny
+		if cw < 1e-3 {
+			out |= 1 << 1
 		}
-		if ny > maxY {
-			maxY = ny
+		if cx < -cw {
+			out |= 1 << 2
 		}
-		if nz < minZ {
-			minZ = nz
+		if cx > cw {
+			out |= 1 << 3
+		}
+		if cy < -cw {
+			out |= 1 << 4
+		}
+		if cy > cw {
+			out |= 1 << 5
+		}
+		if cz > cw {
+			out |= 1 << 6
+		}
+		allOut &= out
+		anyOut |= out
+		if out&0x03 == 0 {
+			invW := 1.0 / cw
+			nx, ny, nz := cx*invW, cy*invW, cz*invW
+			if nx < minX {
+				minX = nx
+			}
+			if nx > maxX {
+				maxX = nx
+			}
+			if ny < minY {
+				minY = ny
+			}
+			if ny > maxY {
+				maxY = ny
+			}
+			if nz < minZ {
+				minZ = nz
+			}
 		}
 	}
-	if !anyFront {
+	if allOut != 0 {
+		return res, false
+	}
+
+	if anyOut&0x03 == 0 {
+		// Fast path: all 8 corners lie in front of the near plane (w >= 1e-3, z >= 0),
+		// so perspective division is convex and clamping NDC to [-1, 1] needs no face clipping.
+		cx0, cx1 := max(-1.0, minX), min(1.0, maxX)
+		cy0, cy1 := max(-1.0, minY), min(1.0, maxY)
+		if cx1 <= cx0 || cy1 <= cy0 {
+			return res, false
+		}
+		frontFrac := float32(1.0)
+		if anyOut&0x3C != 0 {
+			rawArea := max(1e-5, (maxX-minX)*(maxY-minY))
+			visArea := (cx1 - cx0) * (cy1 - cy0)
+			frontFrac = min(1.0, max(0.05, visArea/rawArea))
+		}
+		return clippedScreenBox{
+			cx0: cx0, cy0: cy0, cx1: cx1, cy1: cy1,
+			minZ: max(0.0, minZ), wMin: max(1e-3, rawMinW), wMax: max(1e-3, rawMaxW),
+			frontFrac: frontFrac, straddles: false,
+		}, true
+	}
+
+	return occluderScreenBoxStraddling(clip, b, anyOut, rawMinW, rawMaxW)
+}
+
+func occluderScreenBoxStraddling(clip *nt3dmath.Mat4, b nt3dmath.AABB, anyOut uint8, rawMinW, rawMaxW float32) (res clippedScreenBox, ok bool) {
+	dx, dy, dz := b.Max.X-b.Min.X, b.Max.Y-b.Min.Y, b.Max.Z-b.Min.Z
+	bx := clip[0]*b.Min.X + clip[4]*b.Min.Y + clip[8]*b.Min.Z + clip[12]
+	by := clip[1]*b.Min.X + clip[5]*b.Min.Y + clip[9]*b.Min.Z + clip[13]
+	bz := clip[2]*b.Min.X + clip[6]*b.Min.Y + clip[10]*b.Min.Z + clip[14]
+	bw := clip[3]*b.Min.X + clip[7]*b.Min.Y + clip[11]*b.Min.Z + clip[15]
+	ux, uy, uz, uw := clip[0]*dx, clip[1]*dx, clip[2]*dx, clip[3]*dx
+	vx, vy, vz, vw := clip[4]*dy, clip[5]*dy, clip[6]*dy, clip[7]*dy
+	wx, wy, wz, ww := clip[8]*dz, clip[9]*dz, clip[10]*dz, clip[11]*dz
+
+	var cv [8]occClipVert
+	for mask := range 8 {
+		cx, cy, cz, cw := bx, by, bz, bw
+		if mask&1 != 0 {
+			cx += ux
+			cy += uy
+			cz += uz
+			cw += uw
+		}
+		if mask&2 != 0 {
+			cx += vx
+			cy += vy
+			cz += vz
+			cw += vw
+		}
+		if mask&4 != 0 {
+			cx += wx
+			cy += wy
+			cz += wz
+			cw += ww
+		}
+		cv[mask] = occClipVert{x: cx, y: cy, z: cz, w: cw}
+	}
+
+	minX, maxX := float32(1.0), float32(-1.0)
+	minY, maxY := float32(1.0), float32(-1.0)
+	minZ := float32(1.0)
+	wMin, wMax := float32(1e30), float32(0)
+	anyVert := false
+
+	var bufA, bufB [16]occClipVert
+	for f := range 6 {
+		fv := boxFaceVerts[f]
+		poly := append(bufA[:0], cv[fv[0]], cv[fv[1]], cv[fv[2]], cv[fv[3]])
+		dst := bufB[:]
+		nextDst := func(next []occClipVert) ([]occClipVert, []occClipVert) {
+			if len(next) > 0 && &next[0] == &bufB[0] {
+				return next, bufA[:]
+			}
+			return next, bufB[:]
+		}
+		if anyOut&(1<<0) != 0 {
+			poly, dst = nextDst(clipPolyPlane(poly, dst, func(v occClipVert) float32 { return v.z }))
+		}
+		if anyOut&(1<<1) != 0 {
+			poly, dst = nextDst(clipPolyPlane(poly, dst, func(v occClipVert) float32 { return v.w - 1e-3 }))
+		}
+		if anyOut&(1<<2) != 0 {
+			poly, dst = nextDst(clipPolyPlane(poly, dst, func(v occClipVert) float32 { return v.x + v.w }))
+		}
+		if anyOut&(1<<3) != 0 {
+			poly, dst = nextDst(clipPolyPlane(poly, dst, func(v occClipVert) float32 { return v.w - v.x }))
+		}
+		if anyOut&(1<<4) != 0 {
+			poly, dst = nextDst(clipPolyPlane(poly, dst, func(v occClipVert) float32 { return v.y + v.w }))
+		}
+		if anyOut&(1<<5) != 0 {
+			poly, _ = nextDst(clipPolyPlane(poly, dst, func(v occClipVert) float32 { return v.w - v.y }))
+		}
+		for _, c := range poly {
+			if c.w <= 1e-4 {
+				continue
+			}
+			anyVert = true
+			invW := 1.0 / c.w
+			nx := min(1.0, max(-1.0, c.x*invW))
+			ny := min(1.0, max(-1.0, c.y*invW))
+			nz := max(0.0, c.z*invW)
+			if nx < minX {
+				minX = nx
+			}
+			if nx > maxX {
+				maxX = nx
+			}
+			if ny < minY {
+				minY = ny
+			}
+			if ny > maxY {
+				maxY = ny
+			}
+			if nz < minZ {
+				minZ = nz
+			}
+			if c.w < wMin {
+				wMin = c.w
+			}
+			if c.w > wMax {
+				wMax = c.w
+			}
+		}
+	}
+	if !anyVert || maxX <= minX || maxY <= minY {
+		return res, false
+	}
+	frontFrac := float32(1.0)
+	if rawSpan := rawMaxW - rawMinW; rawSpan > 1e-3 {
+		visSpan := max(0.0, min(wMax, rawMaxW)-max(wMin, rawMinW))
+		frontFrac = min(1.0, max(0.05, visSpan/rawSpan))
+	}
+	return clippedScreenBox{
+		cx0: minX, cy0: minY, cx1: maxX, cy1: maxY,
+		minZ: minZ, wMin: max(1e-3, wMin), wMax: max(1e-3, wMax),
+		frontFrac: frontFrac, straddles: true,
+	}, true
+}
+
+func occluderScreenScore(clip *nt3dmath.Mat4, b nt3dmath.AABB) (nearZ, score float32, straddles, ok bool) {
+	sb, ok := occluderScreenBox(clip, b)
+	if !ok {
 		return 0, 0, false, false
 	}
-	if straddles {
-		return 0, 4.0, true, true
-	}
-	cx0, cx1 := max(-1.0, minX), min(1.0, maxX)
-	cy0, cy1 := max(-1.0, minY), min(1.0, maxY)
-	if cx1 <= cx0 || cy1 <= cy0 {
-		return 0, 0, false, false
-	}
-	area := (cx1 - cx0) * (cy1 - cy0) // Max screen NDC area is 4.0.
+	area := (sb.cx1 - sb.cx0) * (sb.cy1 - sb.cy0) // Max screen NDC area is 4.0.
 	// Require each occluder to cover at least ~3x3 cells of the 128x72 grid (~0.004 of NDC area 4.0),
 	// so high wide views (1,700 m up, where individual buildings are tiny) exit in microseconds!
 	if area < 0.0045 {
 		return 0, 0, false, false
 	}
-	return max(0.0, minZ), area / (0.04 + max(0.0, minZ)), false, true
+	return sb.minZ, area / (0.04 + sb.minZ), sb.straddles, true
+}
+
+// autoClusterScreenScore scores an automatic mesh cluster using both its
+// frustum-clipped screen box and its Cauchy-Binet view-projected 3D surface
+// area, filtering out grazing horizontal ground strips and narrow open ribbons
+// (< ~1.6 Hi-Z cells thick) whose boundary edges poison all cells they touch.
+func autoClusterScreenScore(clip *nt3dmath.Mat4, cl *meshCluster) (nearZ, score float32, straddles, ok bool) {
+	sb, ok := occluderScreenBox(clip, cl.bounds)
+	if !ok {
+		return 0, 0, false, false
+	}
+	cellsW := (sb.cx1 - sb.cx0) * (0.5 * occW)
+	cellsH := (sb.cy1 - sb.cy0) * (0.5 * occH)
+	if cellsW < 2.1 || cellsH < 2.1 {
+		return 0, 0, false, false
+	}
+	xm := 0.5 * (sb.cx0 + sb.cx1)
+	ym := 0.5 * (sb.cy0 + sb.cy1)
+	rx := nt3dmath.Vec3{
+		X: clip[0] - xm*clip[3],
+		Y: clip[4] - xm*clip[7],
+		Z: clip[8] - xm*clip[11],
+	}
+	ry := nt3dmath.Vec3{
+		X: clip[1] - ym*clip[3],
+		Y: clip[5] - ym*clip[7],
+		Z: clip[9] - ym*clip[11],
+	}
+	cr := rx.Cross(ry)
+	denom := max(1e-4, sb.wMin*sb.wMax)
+	ndcSurf := sb.frontFrac * (abs(cr.X)*cl.projArea.X + abs(cr.Y)*cl.projArea.Y + abs(cr.Z)*cl.projArea.Z) / denom
+
+	boxCells := cellsW * cellsH
+	effCells := min(boxCells, ndcSurf*(occW*occH*0.25))
+	if effCells < 8.0 {
+		return 0, 0, false, false
+	}
+	diagCells := float32(math.Sqrt(float64(cellsW*cellsW + cellsH*cellsH)))
+	if effCells < 1.55*diagCells {
+		return 0, 0, false, false
+	}
+	interiorCells := effCells - 1.4*diagCells
+	if interiorCells <= 2.0 {
+		return 0, 0, false, false
+	}
+	areaNDC := interiorCells * (4.0 / (occW * occH))
+	score = areaNDC / (0.05 + sb.minZ)
+	if sb.straddles {
+		score *= 0.45
+	}
+	return sb.minZ, score, sb.straddles, true
 }
 
 func includeLightSpaceBox(dst *nt3dmath.AABB, b nt3dmath.AABB, right, up, forward nt3dmath.Vec3) {
@@ -1726,6 +2011,7 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 	}
 
 	hasExplicitOccluderDraws := false
+	hasAutoClusterDraws := false
 	for i := range f.Draws {
 		d := &f.Draws[i]
 		if d.Hidden {
@@ -1798,10 +2084,34 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 			}
 		}
 		if drawCanAutoClusterOcclude(d) {
+			hasAutoClusterDraws = true
+		}
+	}
+
+	// When explicit Occluders are present on scene geometry and none is large/near
+	// enough to pass the solid-angle screen filter (e.g. a 1,700 m high wide view),
+	// skip falling back to an unannotated ground plane.
+	if hasExplicitOccluderDraws && len(sc.coarseCands) == 0 {
+		return
+	}
+	if len(sc.coarseCands) == 0 && !hasAutoClusterDraws {
+		return
+	}
+
+	collectAutoCandidates := func() (earlyExit bool) {
+		for i := range f.Draws {
+			if !sc.drawInfo[i].inFrustum {
+				continue
+			}
+			d := &f.Draws[i]
+			if len(d.state.occluders) > 0 || !drawCanAutoClusterOcclude(d) {
+				continue
+			}
+			clip := sc.drawInfo[i].clip
 			cset := d.state.meshClusters
 			for ci := range cset.clusters {
-				nearZ, score, straddles, ok := occluderScreenScore(&clip, cset.clusters[ci].bounds)
-				if ok && score >= 0.025 {
+				nearZ, score, straddles, ok := autoClusterScreenScore(&clip, &cset.clusters[ci])
+				if ok && score >= 0.015 {
 					sc.autoCands = append(sc.autoCands, occluderCand{
 						drawIdx:   i,
 						occIdx:    ci,
@@ -1813,73 +2123,63 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 				}
 			}
 		}
-	}
-
-	// When explicit Occluders are present on scene geometry and none is large/near
-	// enough to pass the solid-angle screen filter (e.g. a 1,700 m high wide view),
-	// skip falling back to an unannotated ground plane.
-	if hasExplicitOccluderDraws && len(sc.coarseCands) == 0 {
-		return
-	}
-	// If only a single draw contributed automatic cluster candidates (such as a
-	// flat ground slab beneath an aerial view), check whether any other draw in
-	// view actually lies below that ground slab away from f.Eye; if not, nothing
-	// can be occluded by it.
-	if len(sc.coarseCands) == 0 && len(sc.autoCands) > 0 && len(sc.autoCands) <= 4 {
-		onlyDraw := sc.autoCands[0].drawIdx
-		sameDraw := true
-		for k := 1; k < len(sc.autoCands); k++ {
-			if sc.autoCands[k].drawIdx != onlyDraw {
-				sameDraw = false
-				break
-			}
-		}
-		if sameDraw && f.Draws[onlyDraw].Geometry.Bounds.IsValid() {
-			gb := f.Draws[onlyDraw].Geometry.Bounds.Transformed(f.Draws[onlyDraw].world())
-			if f.Eye.Z > gb.Max.Z {
-				anythingBelow := false
-				for i := range f.Draws {
-					if i == onlyDraw || !sc.drawInfo[i].inFrustum || !f.Draws[i].Geometry.Bounds.IsValid() {
-						continue
-					}
-					ob := f.Draws[i].Geometry.Bounds.Transformed(f.Draws[i].world())
-					if ob.Min.Z < gb.Max.Z-0.05 {
-						anythingBelow = true
-						break
-					}
+		// If only a single draw contributed automatic cluster candidates (such as a
+		// flat ground slab beneath an aerial view), check whether any other draw in
+		// view actually lies below that ground slab away from f.Eye; if not, nothing
+		// can be occluded by it.
+		if len(sc.coarseCands) == 0 && len(sc.autoCands) > 0 && len(sc.autoCands) <= 4 {
+			onlyDraw := sc.autoCands[0].drawIdx
+			sameDraw := true
+			for k := 1; k < len(sc.autoCands); k++ {
+				if sc.autoCands[k].drawIdx != onlyDraw {
+					sameDraw = false
+					break
 				}
-				if !anythingBelow {
-					return
+			}
+			if sameDraw && f.Draws[onlyDraw].Geometry.Bounds.IsValid() {
+				gb := f.Draws[onlyDraw].Geometry.Bounds.Transformed(f.Draws[onlyDraw].world())
+				if f.Eye.Z > gb.Max.Z {
+					anythingBelow := false
+					for i := range f.Draws {
+						if i == onlyDraw || !sc.drawInfo[i].inFrustum || !f.Draws[i].Geometry.Bounds.IsValid() {
+							continue
+						}
+						ob := f.Draws[i].Geometry.Bounds.Transformed(f.Draws[i].world())
+						if ob.Min.Z < gb.Max.Z-0.05 {
+							anythingBelow = true
+							break
+						}
+					}
+					if !anythingBelow {
+						return true
+					}
 				}
 			}
 		}
-	}
-
-	if len(sc.coarseCands) == 0 && len(sc.autoCands) == 0 {
-		return // High wide view or empty/distant scene: exit in microseconds without touching Hi-Z!
+		return len(sc.coarseCands) == 0 && len(sc.autoCands) == 0
 	}
 
 	// Step 2: Select top occluders by screen solid-angle/proximity score, then
 	// rasterize front-to-back into the 128x72 Dual-Hi-Z buffer (skipping occluders
 	// already hidden behind nearer rasterized occluders!).
-	sc.resetHiZ()
-	sc.silGen = sc.nextSilStampSafe() - 1 // Ensure silGen will not overflow 31 bits during this frame.
+	hiZReady := false
+	ensureHiZ := func() {
+		if !hiZReady {
+			sc.resetHiZ()
+			sc.silGen = sc.nextSilStampSafe() - 1 // Ensure silGen will not overflow 31 bits during this frame.
+			hiZReady = true
+		}
+	}
 
-	rasterList := func(list []occluderCand, capCount int) int {
-		if len(list) == 0 || capCount <= 0 {
-			return 0
-		}
-		if len(list) > capCount {
-			slices.SortFunc(list, func(a, b occluderCand) int {
-				return cmp.Compare(b.score, a.score)
-			})
-			list = list[:capCount]
-		}
-		slices.SortFunc(list, func(a, b occluderCand) int {
+	rasterBatch := func(batch []occluderCand, maxUseful int, startUseful, startCells int) (useful, cells int) {
+		useful, cells = startUseful, startCells
+		slices.SortFunc(batch, func(a, b occluderCand) int {
 			return cmp.Compare(a.nearZ, b.nearZ)
 		})
-		written := 0
-		for idx, cand := range list {
+		for idx, cand := range batch {
+			if useful >= maxUseful {
+				break
+			}
 			d := &f.Draws[cand.drawIdx]
 			world := d.world()
 			clip := sc.drawInfo[cand.drawIdx].clip
@@ -1887,55 +2187,116 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 			if world.Determinant3() < 0 {
 				flipSign = 1.0
 			}
-			// Periodically refresh mips every 16 occluders so farther occluder candidates self-cull!
 			if idx > 0 && idx%16 == 0 {
 				sc.buildHiZMips()
 			}
+			committed := 0
 			switch cand.kind {
 			case occKindStored:
 				occ := &d.state.occluders[cand.occIdx]
-				if idx >= 16 && !cand.straddles {
+				if (idx >= 16 || startCells > 0) && !cand.straddles {
 					if hidden, _ := sc.queryBoxHiZ(&clip, occ.bounds.Min, occ.bounds.Max, 0, 0); hidden {
 						continue
 					}
 				}
 				if occ.isBox {
-					sc.rasterConvexBox(clip, occ.bounds, flipSign)
+					committed = sc.rasterConvexBox(clip, occ.bounds, flipSign)
 				} else {
-					sc.rasterConvexPrism(clip, occ.footprint, occ.minZ, occ.maxZ, flipSign)
+					committed = sc.rasterConvexPrism(clip, occ.footprint, occ.minZ, occ.maxZ, flipSign)
 				}
-				written++
 			case occKindBox:
 				box := d.Geometry.Boxes[cand.occIdx]
 				var bb nt3dmath.AABB
 				bb.Include(box.Min)
 				bb.Include(box.Min.Add(box.Size))
-				if idx >= 16 && !cand.straddles {
+				if (idx >= 16 || startCells > 0) && !cand.straddles {
 					if hidden, _ := sc.queryBoxHiZ(&clip, bb.Min, bb.Max, 0, 0); hidden {
 						continue
 					}
 				}
-				sc.rasterConvexBox(clip, bb, flipSign)
-				written++
+				committed = sc.rasterConvexBox(clip, bb, flipSign)
 			case occKindCluster:
 				cl := &d.state.meshClusters.clusters[cand.occIdx]
-				if idx >= 16 && !cand.straddles {
+				if (idx >= 16 || startCells > 0) && !cand.straddles {
 					if hidden, _ := sc.queryBoxHiZ(&clip, cl.bounds.Min, cl.bounds.Max, 0, 0); hidden {
 						continue
 					}
 				}
-				sc.rasterAutoCluster(clip, &d.Geometry, cl, d.Geometry.Material.doubleSided(), flipSign)
-				written++
+				committed = sc.rasterAutoCluster(clip, &d.Geometry, cl, d.Geometry.Material.doubleSided(), flipSign)
+			}
+			cells += committed
+			if committed >= 2 {
+				useful++
 			}
 		}
-		return written
+		return useful, cells
 	}
 
-	written := rasterList(sc.coarseCands, maxCoarseOccluders)
-	if written < 4 && len(sc.autoCands) > 0 {
-		written += rasterList(sc.autoCands, maxAutoOccluders-written)
+	rasterList := func(list []occluderCand, capCount int, capStraddlers bool) (useful, cells int) {
+		if len(list) == 0 || capCount <= 0 {
+			return 0, 0
+		}
+		if len(list) > capCount {
+			slices.SortFunc(list, func(a, b occluderCand) int {
+				return cmp.Compare(b.score, a.score)
+			})
+			// Prevent near-plane straddlers from monopolizing the first batch ahead
+			// of clean foreground wall clusters.
+			if capStraddlers {
+				maxStrad := max(4, capCount/4)
+				stradSeen := 0
+				for i := 0; i < capCount; i++ {
+					if !list[i].straddles {
+						continue
+					}
+					stradSeen++
+					if stradSeen <= maxStrad {
+						continue
+					}
+					// Swap excess straddler with the highest-scoring non-straddler past capCount.
+					swapped := false
+					for j := capCount; j < len(list); j++ {
+						if !list[j].straddles {
+							list[i], list[j] = list[j], list[i]
+							swapped = true
+							break
+						}
+					}
+					if !swapped {
+						break
+					}
+				}
+			}
+		}
+		firstEnd := min(len(list), capCount)
+		useful, cells = rasterBatch(list[:firstEnd], capCount, 0, 0)
+		// Fall through to a second batch when the primary batch committed few cells
+		// (for example, open-edged ribbons or overlapping fragments).
+		if useful < capCount/2 && cells < 3200 && len(list) > firstEnd {
+			sc.buildHiZMips()
+			secondEnd := min(len(list), firstEnd+capCount)
+			useful, cells = rasterBatch(list[firstEnd:secondEnd], capCount, useful, cells)
+		}
+		return useful, cells
 	}
-	if written == 0 {
+
+	usefulWritten, totalCommitted := 0, 0
+	if len(sc.coarseCands) > 0 {
+		ensureHiZ()
+		usefulWritten, totalCommitted = rasterList(sc.coarseCands, maxCoarseOccluders, false)
+	}
+	if usefulWritten < 4 && hasAutoClusterDraws {
+		if collectAutoCandidates() {
+			return
+		}
+		if len(sc.autoCands) > 0 {
+			ensureHiZ()
+			u2, c2 := rasterList(sc.autoCands, maxAutoOccluders-usefulWritten, true)
+			usefulWritten += u2
+			totalCommitted += c2
+		}
+	}
+	if totalCommitted == 0 {
 		return
 	}
 	sc.buildHiZMips()
@@ -2259,13 +2620,14 @@ func coalesceDrawSpans(spans []triSpan, _ int) ([]triSpan, int) {
 	if len(spans) == 0 {
 		return nil, 0
 	}
-	// First pass: bridge tiny <= 64-triangle gaps ( less than half a cluster ).
+	// First pass: bridge tiny <= 16-triangle slivers without un-culling whole
+	// 40-100 triangle occluded building clusters inside a merged tile.
 	w := 1
 	for i := 1; i < len(spans); i++ {
 		prev := &spans[w-1]
 		prevEnd := prev.firstTri + prev.triCount
 		gap := spans[i].firstTri - prevEnd
-		if gap <= 64 {
+		if gap <= 16 {
 			prev.triCount = (spans[i].firstTri + spans[i].triCount) - prev.firstTri
 		} else {
 			spans[w] = spans[i]

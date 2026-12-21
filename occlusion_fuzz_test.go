@@ -54,7 +54,7 @@ func FuzzOcclusion(f *testing.F) {
 
 		nTiles := int(r.u8()%6) + 2
 		for ti := range nTiles {
-			kind := r.u8() % 5
+			kind := r.u8() % 6
 			tx := (float32(r.u8())/255.0 - 0.5) * 40.0
 			ty := (float32(r.u8())/255.0 - 0.5) * 40.0
 			tz := (float32(r.u8())/255.0 - 0.5) * 10.0
@@ -134,6 +134,19 @@ func FuzzOcclusion(f *testing.F) {
 				if err != nil {
 					continue
 				}
+			case 4:
+				// Narrow straddling ground strip + concave L-building walls (auto-cluster mode).
+				g.Material = &Material{Shading: ShadePBR, DoubleSided: r.bit(), PBR: PBRStyle{Roughness: 0.75}}
+				if r.bit() {
+					appendTerrainStrip94(&g, -20, -2, 40, 0, 0, 1.8, -1.5, 0.3, 0, col)
+				} else {
+					w := 4.0 + float32(r.u8()%8)
+					d := 4.0 + float32(r.u8()%8)
+					h := 4.0 + float32(r.u8()%14)
+					appendLBuildingMesh(&g, -w*0.5, -d*0.5, w, d, w*0.6, d*0.6, 0, h, 3, 0, col, r.bit())
+				}
+				g.UV = nil
+				g.Layer = nil
 			default:
 				// Box primitives + points/lines.
 				g.Boxes = []Box{{
@@ -158,7 +171,7 @@ func FuzzOcclusion(f *testing.F) {
 			if r.u8() < 32 {
 				_ = s.SetNodeClip(id, []ClipPlane{{Normal: nt3dmath.Vec3{X: 1, Y: 0.2}, Offset: tx}})
 			}
-			if kind == 4 && r.u8() < 32 {
+			if kind == 5 && r.u8() < 32 {
 				_ = s.SetNodeOnTop(id, true)
 			}
 		}
