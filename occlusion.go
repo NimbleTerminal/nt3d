@@ -14,7 +14,7 @@ import (
 const (
 	occW    = 128
 	occH    = 72
-	occMips = 6 // 128x72, 64x36, 32x18, 16x9, 8x4, 4x2
+	occMips = 6 // 128x72, 64x36, 32x18, 16x9, 8x5, 4x3
 
 	clusterMaxTris   = 128
 	clusterMinSplit  = 16
@@ -1034,14 +1034,11 @@ func (sc *OcclusionScratch) stampConvexPolyCorners(
 	dzdx := (uz*vy - uy*vz) * invDet
 	dzdy := (ux*vz - uz*vx) * invDet
 
-	// Precompute half-plane equations e_i(x, y) = nx_i*(x - ax_i) + ny_i*(y - ay_i) >= thresh_i.
-	// For wantSign < 0 (area < 0, Y-down screen space, CW on screen):
-	// edge vector d = (bx - ax, by - ay); interior normal is (-dy, dx)*(-wantSign) = (dy, -dx) when wantSign = -1?
-	// Check: p0=(0,0), p1=(1,0), p2=(0,-1) -> area = 1*(-1) - 0*0 = -1 (wantSign = -1).
-	// Edge p0->p1: d=(1,0). Interior point (0.2, -0.2) has (p - p0) = (0.2, -0.2).
-	// (x - ax)*dy - (y - ay)*dx = 0.2*0 - (-0.2)*1 = +0.2 > 0!
-	// Wait: for edge a->b, (bx-ax)*(py-ay) - (by-ay)*(px-ax) has the SAME sign as area!
-	// Check: a=(0,0), b=(1,0), p=(0.2,-0.2): (1)*( -0.2 ) - (0)*(0.2) = -0.2, times wantSign(-1) = +0.2 > 0!
+	// Each edge a->b is a half-plane: a point p is inside where
+	// ((px - ax)*dy - (py - ay)*dx) * -wantSign is at least the edge's margin,
+	// with (dx, dy) = b - a. The cross product of an edge with a point of the
+	// polygon has the sign of the polygon's area, which wantSign is, so the
+	// product is positive inside whichever way the polygon winds on screen.
 	if cap(sc.polyNX) < n {
 		sc.polyNX = make([]float32, n)
 		sc.polyNY = make([]float32, n)
@@ -3104,9 +3101,10 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 			continue
 		}
 		if len(sc.tempSpans) == 0 {
-			// Mesh triangles are all occluded, while non-mesh primitives on the same Draw remain visible.
-			// Keep a zero-count sentinel? No: leave mesh empty by recording a single 0-triangle span?
-			// Better: a non-nil empty slice cannot distinguish from nil, so hasVisSpans bool on geometryState handles 0-triangle mesh cleanly!
+			// Every mesh triangle is occluded, while the draw's other
+			// primitives are still seen. hasVisSpans says that the spans were
+			// found: no spans then means no triangles, where a nil slice
+			// alone would mean all of them.
 			d.state.hasVisSpans = true
 			d.state.visSpans = nil
 			d.state.visTriangles = 0
