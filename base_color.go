@@ -36,43 +36,10 @@ func (s *Scene) setSceneGeometryBaseColor(old *sceneGeometry, deform *deformatio
 // colors unchanged; use color.RGBA{R: 255, G: 255, B: 255, A: alpha} to fade an
 // AlphaTransparent node down to A == 0, or color.RGBA{A: 255} for opaque black.
 func (s *Scene) SetNodeBaseColor(id NodeID, c color.RGBA) error {
-	n, ok := s.nodes[id]
-	if !ok {
-		return fmt.Errorf("nt3d: unknown node %d", id)
-	}
-	if n.geometry == nil {
-		return fmt.Errorf("nt3d: base color requires a triangle mesh node")
-	}
-	if len(n.lod) > 0 {
-		anyMesh, changed := false, false
-		for i := range n.lod {
-			lg := n.lod[i].geometry
-			if !lg.hasColorableMesh() {
-				continue
-			}
-			anyMesh = true
-			if g := s.setSceneGeometryBaseColor(lg, nil, c); g != nil {
-				n.lod[i].geometry = g
-				changed = true
-			}
-		}
-		if !anyMesh {
-			return fmt.Errorf("nt3d: base color requires a triangle mesh node")
-		}
-		if changed {
-			n.geometry = n.lod[0].geometry
-			s.changed(false, false)
-		}
-		return nil
-	}
-	if !n.geometry.hasColorableMesh() {
-		return fmt.Errorf("nt3d: base color requires a triangle mesh node")
-	}
-	if g := s.setSceneGeometryBaseColor(n.geometry, n.deformation, c); g != nil {
-		n.geometry = g
-		s.changed(false, false)
-	}
-	return nil
+	return s.setNodeInstanceStyle(id, "nt3d: base color requires a triangle mesh node", (*sceneGeometry).hasColorableMesh,
+		func(g *sceneGeometry, deform *deformationState) *sceneGeometry {
+			return s.setSceneGeometryBaseColor(g, deform, c)
+		})
 }
 
 // NodeBaseColor returns the BaseColor set on id's material, or the zero
@@ -93,33 +60,8 @@ func (s *Scene) NodeBaseColor(id NodeID) (color.RGBA, error) {
 // and SharedGeometry instancing. Like every Apply method it remembers nothing,
 // so a mesh added afterwards keeps its own BaseColor.
 func (s *Scene) ApplyBaseColor(root NodeID, c color.RGBA) error {
-	if s.nodes[root] == nil {
-		return fmt.Errorf("nt3d: unknown base color root %d", root)
-	}
-	changed := false
-	s.dirtyStack = append(s.dirtyStack[:0], root)
-	for len(s.dirtyStack) > 0 {
-		id := s.dirtyStack[len(s.dirtyStack)-1]
-		s.dirtyStack = s.dirtyStack[:len(s.dirtyStack)-1]
-		n := s.nodes[id]
-		s.dirtyStack = append(s.dirtyStack, n.Children...)
-		if len(n.lod) > 0 {
-			for i := range n.lod {
-				if g := s.setSceneGeometryBaseColor(n.lod[i].geometry, nil, c); g != nil {
-					n.lod[i].geometry = g
-					changed = true
-				}
-			}
-			n.geometry = n.lod[0].geometry
-			continue
-		}
-		if g := s.setSceneGeometryBaseColor(n.geometry, n.deformation, c); g != nil {
-			n.geometry = g
-			changed = true
-		}
-	}
-	if changed {
-		s.changed(false, false)
-	}
-	return nil
+	return s.applyInstanceStyle(root, "base color",
+		func(g *sceneGeometry, deform *deformationState) *sceneGeometry {
+			return s.setSceneGeometryBaseColor(g, deform, c)
+		})
 }

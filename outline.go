@@ -183,59 +183,27 @@ func (s *Scene) ApplyOutline(root NodeID, style OutlineStyle) error {
 	if err := style.validate(); err != nil {
 		return err
 	}
-	if s.nodes[root] == nil {
-		return fmt.Errorf("nt3d: unknown outline root %d", root)
-	}
-	checkNodes := []NodeID{root}
-	for len(checkNodes) > 0 {
-		id := checkNodes[len(checkNodes)-1]
-		checkNodes = checkNodes[:len(checkNodes)-1]
-		n := s.nodes[id]
-		checkNodes = append(checkNodes, n.Children...)
-		if len(n.lod) > 0 {
-			for i := range n.lod {
-				if err := validateLayerOutline(style, n.lod[i].geometry.Material); err != nil {
-					return err
-				}
-			}
-			continue
+	// Nothing is changed unless every geometry's layers can take the style.
+	var invalid error
+	if err := s.applyInstanceStyle(root, "outline", func(g *sceneGeometry, _ *deformationState) *sceneGeometry {
+		if invalid == nil {
+			invalid = validateLayerOutline(style, g.Material)
 		}
-		if n.geometry != nil {
-			if err := validateLayerOutline(style, n.geometry.Material); err != nil {
-				return err
-			}
-		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	changed := false
-	pending := []NodeID{root}
-	for len(pending) > 0 {
-		id := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		n := s.nodes[id]
-		pending = append(pending, n.Children...)
-		if len(n.lod) > 0 {
-			for i := range n.lod {
-				if n.lod[i].geometry.Outline != style {
-					g := cloneSceneGeometry(n.lod[i].geometry)
-					g.Outline = style
-					n.lod[i].geometry = g
-					changed = true
-				}
-			}
-			n.geometry = n.lod[0].geometry
-			continue
-		}
-		if n.geometry != nil && n.geometry.Outline != style {
-			g := cloneSceneGeometry(n.geometry)
-			g.Outline = style
-			n.geometry = g
-			changed = true
-		}
+	if invalid != nil {
+		return invalid
 	}
-	if changed {
-		s.changed(false, false)
-	}
-	return nil
+	return s.applyInstanceStyle(root, "outline", func(g *sceneGeometry, _ *deformationState) *sceneGeometry {
+		if g.Outline == style {
+			return nil
+		}
+		restyled := cloneSceneGeometry(g)
+		restyled.Outline = style
+		return restyled
+	})
 }
 
 const (

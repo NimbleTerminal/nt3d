@@ -3,6 +3,7 @@
 package nt3d
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -162,61 +163,11 @@ func (s *Scene) SetNodeORMMap(id NodeID, t *Texture) error {
 	if !ok {
 		return fmt.Errorf("nt3d: unknown node %d", id)
 	}
-	if !t.valid() || !t.data || !t.orm || n.geometry == nil {
-		return fmt.Errorf("nt3d: ORM replacement requires NewORMMap and ORM-mapped geometry")
+	missing := errors.New("nt3d: ORM replacement requires NewORMMap and ORM-mapped geometry")
+	if !t.valid() || !t.data || !t.orm {
+		return missing
 	}
-	if len(n.lod) > 0 {
-		anyMapped := false
-		for i := range n.lod {
-			lg := n.lod[i].geometry
-			if lg.Material == nil || lg.Material.PBR.ORMMap == nil {
-				continue
-			}
-			anyMapped = true
-			cand := *lg.Material
-			cand.PBR.ORMMap = t
-			if err := checkStoredLayerCompatibility(lg, &cand); err != nil {
-				return err
-			}
-		}
-		if !anyMapped {
-			return fmt.Errorf("nt3d: ORM replacement requires NewORMMap and ORM-mapped geometry")
-		}
-		changed := false
-		for i := range n.lod {
-			lg := n.lod[i].geometry
-			if lg.Material == nil || lg.Material.PBR.ORMMap == nil || lg.Material.PBR.ORMMap == t {
-				continue
-			}
-			g := cloneSceneGeometry(lg)
-			g.Material = cloneMaterial(g.Material)
-			g.Material.PBR.ORMMap = t
-			n.lod[i].geometry = g
-			changed = true
-		}
-		if changed {
-			n.geometry = n.lod[0].geometry
-			s.changed(false, true)
-		}
-		return nil
-	}
-	if n.geometry.Material == nil || n.geometry.Material.PBR.ORMMap == nil {
-		return fmt.Errorf("nt3d: ORM replacement requires NewORMMap and ORM-mapped geometry")
-	}
-	if n.geometry.Material.PBR.ORMMap == t {
-		return nil
-	}
-	cand := *n.geometry.Material
-	cand.PBR.ORMMap = t
-	if err := checkStoredLayerCompatibility(n.geometry, &cand); err != nil {
-		return err
-	}
-	g := cloneSceneGeometry(n.geometry)
-	g.Material = cloneMaterial(g.Material)
-	g.Material.PBR.ORMMap = t
-	n.geometry = g
-	s.changed(false, true)
-	return nil
+	return s.replaceNodeMap(n, t, func(m *Material) **Texture { return &m.PBR.ORMMap }, missing)
 }
 
 // SetNodeEmissiveMap replaces a node's existing emissive map without reuploading mesh buffers.
@@ -225,61 +176,11 @@ func (s *Scene) SetNodeEmissiveMap(id NodeID, t *Texture) error {
 	if !ok {
 		return fmt.Errorf("nt3d: unknown node %d", id)
 	}
-	if !t.valid() || t.data || n.geometry == nil {
-		return fmt.Errorf("nt3d: emissive replacement requires a color texture and emissive-mapped geometry")
+	missing := errors.New("nt3d: emissive replacement requires a color texture and emissive-mapped geometry")
+	if !t.valid() || t.data {
+		return missing
 	}
-	if len(n.lod) > 0 {
-		anyMapped := false
-		for i := range n.lod {
-			lg := n.lod[i].geometry
-			if lg.Material == nil || lg.Material.Emission.Map == nil {
-				continue
-			}
-			anyMapped = true
-			cand := *lg.Material
-			cand.Emission.Map = t
-			if err := checkStoredLayerCompatibility(lg, &cand); err != nil {
-				return err
-			}
-		}
-		if !anyMapped {
-			return fmt.Errorf("nt3d: emissive replacement requires a color texture and emissive-mapped geometry")
-		}
-		changed := false
-		for i := range n.lod {
-			lg := n.lod[i].geometry
-			if lg.Material == nil || lg.Material.Emission.Map == nil || lg.Material.Emission.Map == t {
-				continue
-			}
-			g := cloneSceneGeometry(lg)
-			g.Material = cloneMaterial(g.Material)
-			g.Material.Emission.Map = t
-			n.lod[i].geometry = g
-			changed = true
-		}
-		if changed {
-			n.geometry = n.lod[0].geometry
-			s.changed(false, true)
-		}
-		return nil
-	}
-	if n.geometry.Material == nil || n.geometry.Material.Emission.Map == nil {
-		return fmt.Errorf("nt3d: emissive replacement requires a color texture and emissive-mapped geometry")
-	}
-	if n.geometry.Material.Emission.Map == t {
-		return nil
-	}
-	cand := *n.geometry.Material
-	cand.Emission.Map = t
-	if err := checkStoredLayerCompatibility(n.geometry, &cand); err != nil {
-		return err
-	}
-	g := cloneSceneGeometry(n.geometry)
-	g.Material = cloneMaterial(g.Material)
-	g.Material.Emission.Map = t
-	n.geometry = g
-	s.changed(false, true)
-	return nil
+	return s.replaceNodeMap(n, t, func(m *Material) **Texture { return &m.Emission.Map }, missing)
 }
 
 // SetNodeNormalMap replaces a node's existing normal map without uploading mesh
@@ -290,61 +191,11 @@ func (s *Scene) SetNodeNormalMap(id NodeID, t *Texture) error {
 	if !ok {
 		return fmt.Errorf("nt3d: unknown node %d", id)
 	}
-	if !t.valid() || !t.data || t.orm || n.geometry == nil {
-		return fmt.Errorf("nt3d: normal replacement requires a normal map and normal-mapped geometry")
+	missing := errors.New("nt3d: normal replacement requires a normal map and normal-mapped geometry")
+	if !t.valid() || !t.data || t.orm {
+		return missing
 	}
-	if len(n.lod) > 0 {
-		anyMapped := false
-		for i := range n.lod {
-			lg := n.lod[i].geometry
-			if lg.Material == nil || lg.Material.Normal.Map == nil {
-				continue
-			}
-			anyMapped = true
-			cand := *lg.Material
-			cand.Normal.Map = t
-			if err := checkStoredLayerCompatibility(lg, &cand); err != nil {
-				return err
-			}
-		}
-		if !anyMapped {
-			return fmt.Errorf("nt3d: normal replacement requires a normal map and normal-mapped geometry")
-		}
-		changed := false
-		for i := range n.lod {
-			lg := n.lod[i].geometry
-			if lg.Material == nil || lg.Material.Normal.Map == nil || lg.Material.Normal.Map == t {
-				continue
-			}
-			g := cloneSceneGeometry(lg)
-			g.Material = cloneMaterial(g.Material)
-			g.Material.Normal.Map = t
-			n.lod[i].geometry = g
-			changed = true
-		}
-		if changed {
-			n.geometry = n.lod[0].geometry
-			s.changed(false, true)
-		}
-		return nil
-	}
-	if n.geometry.Material == nil || n.geometry.Material.Normal.Map == nil {
-		return fmt.Errorf("nt3d: normal replacement requires a normal map and normal-mapped geometry")
-	}
-	if n.geometry.Material.Normal.Map == t {
-		return nil
-	}
-	cand := *n.geometry.Material
-	cand.Normal.Map = t
-	if err := checkStoredLayerCompatibility(n.geometry, &cand); err != nil {
-		return err
-	}
-	g := cloneSceneGeometry(n.geometry)
-	g.Material = cloneMaterial(g.Material)
-	g.Material.Normal.Map = t
-	n.geometry = g
-	s.changed(false, true)
-	return nil
+	return s.replaceNodeMap(n, t, func(m *Material) **Texture { return &m.Normal.Map }, missing)
 }
 
 // The basis is derived from the current triangle, including deformed positions.

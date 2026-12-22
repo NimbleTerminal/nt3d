@@ -100,43 +100,10 @@ func (s *Scene) SetNodeUV(id NodeID, style UVStyle) error {
 	if err := style.validate(); err != nil {
 		return err
 	}
-	n, ok := s.nodes[id]
-	if !ok {
-		return fmt.Errorf("nt3d: unknown node %d", id)
-	}
-	if n.geometry == nil {
-		return fmt.Errorf("nt3d: UV transform requires a mapped mesh node")
-	}
-	if len(n.lod) > 0 {
-		anyMapped, changed := false, false
-		for i := range n.lod {
-			lg := n.lod[i].geometry
-			if !lg.hasMappedMeshUV() {
-				continue
-			}
-			anyMapped = true
-			if g := s.setSceneGeometryUV(lg, nil, style); g != nil {
-				n.lod[i].geometry = g
-				changed = true
-			}
-		}
-		if !anyMapped {
-			return fmt.Errorf("nt3d: UV transform requires a mapped mesh node")
-		}
-		if changed {
-			n.geometry = n.lod[0].geometry
-			s.changed(false, false)
-		}
-		return nil
-	}
-	if !n.geometry.hasMappedMeshUV() {
-		return fmt.Errorf("nt3d: UV transform requires a mapped mesh node")
-	}
-	if g := s.setSceneGeometryUV(n.geometry, n.deformation, style); g != nil {
-		n.geometry = g
-		s.changed(false, false)
-	}
-	return nil
+	return s.setNodeInstanceStyle(id, "nt3d: UV transform requires a mapped mesh node", (*sceneGeometry).hasMappedMeshUV,
+		func(g *sceneGeometry, deform *deformationState) *sceneGeometry {
+			return s.setSceneGeometryUV(g, deform, style)
+		})
 }
 
 // NodeUV returns the UVStyle set on id's material, or the zero UVStyle if none
@@ -160,33 +127,8 @@ func (s *Scene) ApplyUV(root NodeID, style UVStyle) error {
 	if err := style.validate(); err != nil {
 		return err
 	}
-	if s.nodes[root] == nil {
-		return fmt.Errorf("nt3d: unknown UV root %d", root)
-	}
-	changed := false
-	s.dirtyStack = append(s.dirtyStack[:0], root)
-	for len(s.dirtyStack) > 0 {
-		id := s.dirtyStack[len(s.dirtyStack)-1]
-		s.dirtyStack = s.dirtyStack[:len(s.dirtyStack)-1]
-		n := s.nodes[id]
-		s.dirtyStack = append(s.dirtyStack, n.Children...)
-		if len(n.lod) > 0 {
-			for i := range n.lod {
-				if g := s.setSceneGeometryUV(n.lod[i].geometry, nil, style); g != nil {
-					n.lod[i].geometry = g
-					changed = true
-				}
-			}
-			n.geometry = n.lod[0].geometry
-			continue
-		}
-		if g := s.setSceneGeometryUV(n.geometry, n.deformation, style); g != nil {
-			n.geometry = g
-			changed = true
-		}
-	}
-	if changed {
-		s.changed(false, false)
-	}
-	return nil
+	return s.applyInstanceStyle(root, "UV",
+		func(g *sceneGeometry, deform *deformationState) *sceneGeometry {
+			return s.setSceneGeometryUV(g, deform, style)
+		})
 }

@@ -727,59 +727,146 @@ func (s *Scene) SetNodeTexture(id NodeID, t *Texture) error {
 	if !ok {
 		return fmt.Errorf("nt3d: unknown node %d", id)
 	}
-	if !t.valid() || t.data || n.geometry == nil {
-		return errors.New("nt3d: texture replacement requires a valid texture and textured geometry")
+	missing := errors.New("nt3d: texture replacement requires a valid texture and textured geometry")
+	if !t.valid() || t.data {
+		return missing
 	}
+	return s.replaceNodeMap(n, t, func(m *Material) **Texture { return &m.Texture }, missing)
+}
+
+// replaceNodeMap replaces one map of a node's material, the one slot names,
+// with t: in every geometry the node stores that has such a map, which is a
+// plain node's one geometry or each of its levels of detail. A geometry
+// without the map is left as it is, and a node that has it nowhere is the
+// error missing, as is one that has no geometry. Nothing is changed unless
+// every geometry's layers fit the new map, and nothing where the node shows
+// t already. The mesh buffers are kept: only the material becomes the
+// node's own.
+func (s *Scene) replaceNodeMap(n *sceneNode, t *Texture, slot func(*Material) **Texture, missing error) error {
+	if n.geometry == nil {
+		return missing
+	}
+	stored := func(i int) **sceneGeometry {
+		if len(n.lod) > 0 {
+			return &n.lod[i].geometry
+		}
+		return &n.geometry
+	}
+	count := max(1, len(n.lod))
+	found := false
+	for i := range count {
+		g := *stored(i)
+		if g.Material == nil || *slot(g.Material) == nil {
+			continue
+		}
+		found = true
+		if *slot(g.Material) == t {
+			continue
+		}
+		candidate := *g.Material
+		*slot(&candidate) = t
+		if err := checkStoredLayerCompatibility(g, &candidate); err != nil {
+			return err
+		}
+	}
+	if !found {
+		return missing
+	}
+	changed := false
+	for i := range count {
+		at := stored(i)
+		if (*at).Material == nil || *slot((*at).Material) == nil || *slot((*at).Material) == t {
+			continue
+		}
+		g := cloneSceneGeometry(*at)
+		g.Material = cloneMaterial(g.Material)
+		*slot(g.Material) = t
+		*at = g
+		changed = true
+	}
+	if changed {
+		if len(n.lod) > 0 {
+			n.geometry = n.lod[0].geometry
+		}
+		s.changed(false, true)
+	}
+	return nil
+}
+
+// editStored gives edit each geometry the node stores: each of its levels of
+// detail, or its one geometry with the deformation that poses it. Where edit
+// returns a geometry it takes the place of the one it was given; nil leaves
+// that one as it is. It reports whether any was replaced.
+func (n *sceneNode) editStored(edit func(g *sceneGeometry, deform *deformationState) *sceneGeometry) bool {
 	if len(n.lod) > 0 {
-		anyTextured := false
-		for i := range n.lod {
-			lg := n.lod[i].geometry
-			if !textured(lg.Geometry) {
-				continue
-			}
-			anyTextured = true
-			cand := *lg.Material
-			cand.Texture = t
-			if err := checkStoredLayerCompatibility(lg, &cand); err != nil {
-				return err
-			}
-		}
-		if !anyTextured {
-			return errors.New("nt3d: texture replacement requires a valid texture and textured geometry")
-		}
 		changed := false
 		for i := range n.lod {
-			if !textured(n.lod[i].geometry.Geometry) || n.lod[i].geometry.Material.Texture == t {
-				continue
+			if g := edit(n.lod[i].geometry, nil); g != nil {
+				n.lod[i].geometry = g
+				changed = true
 			}
-			g := cloneSceneGeometry(n.lod[i].geometry)
-			g.Material = cloneMaterial(g.Material)
-			g.Material.Texture = t
-			n.lod[i].geometry = g
+		}
+		n.geometry = n.lod[0].geometry
+		return changed
+	}
+	if n.geometry == nil {
+		return false
+	}
+	if g := edit(n.geometry, n.deformation); g != nil {
+		n.geometry = g
+		return true
+	}
+	return false
+}
+
+// setNodeInstanceStyle sets something of a node's material that is the
+// node's own and costs no upload, as its UV transform and its base color
+// are: set gives the geometry that has it, or nil where a geometry has it
+// already, for every geometry of the node that takes says can take it. A
+// node none of whose geometry can is an error, which says what it requires.
+func (s *Scene) setNodeInstanceStyle(id NodeID, requires string, takes func(*sceneGeometry) bool, set func(*sceneGeometry, *deformationState) *sceneGeometry) error {
+	n, ok := s.nodes[id]
+	if !ok {
+		return fmt.Errorf("nt3d: unknown node %d", id)
+	}
+	found := false
+	changed := n.editStored(func(g *sceneGeometry, deform *deformationState) *sceneGeometry {
+		if !takes(g) {
+			return nil
+		}
+		found = true
+		return set(g, deform)
+	})
+	if !found {
+		return errors.New(requires)
+	}
+	if changed {
+		s.changed(false, false)
+	}
+	return nil
+}
+
+// applyInstanceStyle does to every node of root's subtree, root included,
+// what setNodeInstanceStyle does to one, passing over the geometry that
+// cannot take the style: set returns nil for it.
+func (s *Scene) applyInstanceStyle(root NodeID, what string, set func(*sceneGeometry, *deformationState) *sceneGeometry) error {
+	if s.nodes[root] == nil {
+		return fmt.Errorf("nt3d: unknown %s root %d", what, root)
+	}
+	changed := false
+	s.dirtyStack = append(s.dirtyStack[:0], root)
+	for len(s.dirtyStack) > 0 {
+		id := s.dirtyStack[len(s.dirtyStack)-1]
+		s.dirtyStack = s.dirtyStack[:len(s.dirtyStack)-1]
+		n := s.nodes[id]
+		s.dirtyStack = append(s.dirtyStack, n.Children...)
+		if n.editStored(set) {
 			changed = true
 		}
-		if changed {
-			n.geometry = n.lod[0].geometry
-			s.changed(false, true)
-		}
-		return nil
 	}
-	if !textured(n.geometry.Geometry) {
-		return errors.New("nt3d: texture replacement requires a valid texture and textured geometry")
+	if changed {
+		s.changed(false, false)
 	}
-	if n.geometry.Material.Texture == t {
-		return nil
-	}
-	cand := *n.geometry.Material
-	cand.Texture = t
-	if err := checkStoredLayerCompatibility(n.geometry, &cand); err != nil {
-		return err
-	}
-	g := cloneSceneGeometry(n.geometry)
-	g.Material = cloneMaterial(g.Material)
-	g.Material.Texture = t
-	n.geometry = g
-	s.changed(false, true)
 	return nil
 }
 

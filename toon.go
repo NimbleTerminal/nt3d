@@ -105,9 +105,6 @@ func (s *Scene) ApplyToon(root NodeID, style ToonStyle) error {
 	if err := style.validate(); err != nil {
 		return err
 	}
-	if s.nodes[root] == nil {
-		return fmt.Errorf("nt3d: unknown toon root %d", root)
-	}
 	// restyle is old with the style, or nil when it has it already.
 	restyle := func(old *sceneGeometry) *sceneGeometry {
 		if old == nil {
@@ -143,32 +140,7 @@ func (s *Scene) ApplyToon(root NodeID, style ToonStyle) error {
 		}
 		return g
 	}
-	changed := false
-	pending := []NodeID{root}
-	for len(pending) > 0 {
-		id := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		n := s.nodes[id]
-		pending = append(pending, n.Children...)
-		if len(n.lod) > 0 {
-			for i := range n.lod {
-				if g := restyle(n.lod[i].geometry); g != nil {
-					n.lod[i].geometry = g
-					changed = true
-				}
-			}
-			n.geometry = n.lod[0].geometry
-			continue
-		}
-		if g := restyle(n.geometry); g != nil {
-			n.geometry = g
-			changed = true
-		}
-	}
-	if changed {
-		s.changed(false, false)
-	}
-	return nil
+	return s.applyInstanceStyle(root, "toon", func(g *sceneGeometry, _ *deformationState) *sceneGeometry { return restyle(g) })
 }
 
 // toonParams is the style a material's lit triangles are shaded with: zero
