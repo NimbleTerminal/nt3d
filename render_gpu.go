@@ -1854,11 +1854,12 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 }
 
 // drawBlended draws a transparent mesh, its outline then back faces then
-// front faces, or additive points, unsorted.
+// front faces, or additive points, unsorted. Under order-independent
+// transparency the mesh is drawn by that pass, and only the points here.
 func (g *gpuRenderer) drawBlended(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) {
 	fd := &f.Draws[d.index]
 	geom := &fd.Geometry
-	if fd.transparent() {
+	if fd.transparent() && !f.OIT {
 		g.drawOutline(pass, f, d)
 		for side := range 2 {
 			if mapped(*geom) {
@@ -1876,9 +1877,7 @@ func (g *gpuRenderer) drawBlended(pass *wgpu.RenderPassEncoder, f Frame, d gpuDr
 				g.drawMeshSpansGPU(pass, fd, d, b.count, 0)
 			}
 		}
-		if !f.OIT {
-			g.drawCrease(pass, f, d)
-		}
+		g.drawCrease(pass, f, d)
 	}
 	if fd.blendedPoints() && geom.PointStyle.Blend == AdditiveBlend {
 		if d.set.gpuPoints != nil {

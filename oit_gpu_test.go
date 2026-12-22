@@ -5,6 +5,7 @@
 package nt3d
 
 import (
+	"image"
 	"image/color"
 	"testing"
 
@@ -99,4 +100,28 @@ func TestGPUOITOrderInvarianceMSAAAndSoftwareParity(t *testing.T) {
 	if mad := meanAbsDiff(gpu4RB, sw4RB); mad > 4.0 {
 		t.Fatalf("GPU 4x MSAA OIT vs Software mean abs diff %.2f exceeds tolerance", mad)
 	}
+}
+
+// The GPU, like software, draws a transparent mesh that also carries additive
+// points once under order-independent transparency: as it does when the
+// points are another geometry's.
+func TestGPUOITDrawsATransparentMeshWithAdditivePointsOnce(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	sess, err := NewGPUSession(dev)
+	check(t, err)
+	defer sess.Close()
+
+	pane := quad(.45, -2, color.RGBA{255, 60, 40, 110}, &Material{Shading: ShadeUnlit, Alpha: AlphaTransparent}, false)
+	sparks := styled(PointStyle{Units: WorldUnits, Blend: AdditiveBlend}, Point{Position: nt3dmath.Vec3{X: .8, Y: .8, Z: -2}, Radius: .04, Color: white})
+	together := pane
+	together.Points, together.PointStyle = sparks.Points, sparks.PointStyle
+	render := func(rev uint64, geometries ...Geometry) image.Image {
+		f := depthFrame(96, 96, geometries...)
+		f.Revision, f.Linear, f.OIT = rev, true, true
+		f.Background = color.RGBA{20, 22, 28, 255}
+		img, err := sess.RenderToImage(f)
+		check(t, err)
+		return img
+	}
+	assertImagesMatch(t, "one geometry against two", render(1, together), render(2, pane, sparks), 2)
 }

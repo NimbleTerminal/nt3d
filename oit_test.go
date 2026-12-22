@@ -123,3 +123,21 @@ func TestOITOpaqueOcclusionPointsTexturedOutlineAndWireframe(t *testing.T) {
 		t.Fatalf("RenderWireframe failed with OIT=true: %v", err)
 	}
 }
+
+// A transparent mesh that also carries additive points is drawn once under
+// order-independent transparency, as it is when the points are another
+// geometry's: the points put the geometry among the frame's blended work,
+// which must not draw its mesh over again.
+func TestOITDrawsATransparentMeshWithAdditivePointsOnce(t *testing.T) {
+	pane := quad(.6, 0, color.RGBA{255, 60, 40, 110}, glass, false)
+	sparks := styled(PointStyle{Units: WorldUnits, Blend: AdditiveBlend}, Point{Position: nt3dmath.Vec3{X: 2.4, Z: .2}, Radius: .05, Color: white})
+	together := pane
+	together.Points, together.PointStyle = sparks.Points, sparks.PointStyle
+	render := func(geometries ...Geometry) image.Image {
+		f := blendScene(t, nil, geometries...)
+		f.OIT = true
+		f.Complete = true
+		return softwareRender(f)
+	}
+	assertImagesMatch(t, "one geometry against two", render(together), render(pane, sparks), 1)
+}

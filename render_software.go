@@ -770,7 +770,9 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 				continue
 			}
 			m := f.Matrix.Mul(world)
-			if transparent(g) {
+			// Under order-independent transparency the mesh is already
+			// drawn: the geometry is here for its additive points.
+			if transparent(g) && !f.OIT {
 				drawOutline(gi, outlineTransparent)
 				verts := displacedVertices(g, world)
 				inverse, _ := world.InverseAffine()
@@ -779,9 +781,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 					mesh.clip = f.Draws[gi].Clip
 					mesh.drawMeshSpans(&m, &world, &normals, &f.Draws[gi], g, verts, g.Material, side)
 				}
-				if !f.OIT {
-					drawCrease(gi)
-				}
+				drawCrease(gi)
 			}
 			if blendedPoints(g) && g.PointStyle.Blend == AdditiveBlend {
 				pointClip, pointOnTop = f.Draws[gi].Clip, f.Draws[gi].OnTop
