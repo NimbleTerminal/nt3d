@@ -10,5 +10,5 @@
 //
 // Calling Path.Eval or Path.EvalWith at any timestamp t is stateless,
 // frame-rate independent, and safe for concurrent callers without locks.
-// Package nt3dcam depends only on the Go standard library.
+// Package nt3dcam depends only on the Go standard library and nt3d/math.
 package nt3dcam

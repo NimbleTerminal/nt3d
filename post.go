@@ -169,7 +169,7 @@ func bloomMipGain(levels int, radius float32) float32 {
 }
 
 // bloomSoftWeight returns the soft-knee threshold multiplier for a linear RGB
-// color, matching post.wgsl.
+// color, matching the post shader in render_post.go.
 func bloomSoftWeight(r, g, b, threshold float32) float32 {
 	br := max(r, g, b)
 	if br <= 1e-5 {
@@ -196,7 +196,7 @@ func toneMapChannel(x float32, mode ToneMap) float32 {
 }
 
 // vignetteFactor returns the smooth radial darkening factor at normalized
-// centered coordinates dx, dy in [-0.5, 0.5], matching post.wgsl.
+// centered coordinates dx, dy in [-0.5, 0.5], matching the post shader in render_post.go.
 func vignetteFactor(dx, dy, strength float32) float32 {
 	if strength <= 0 {
 		return 1

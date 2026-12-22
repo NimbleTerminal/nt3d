@@ -31,8 +31,7 @@ packages and files and explains what holds the three renderers together.
 - **A zero value should draw something sensible.** `Draw{Geometry: g}` alone
   draws `g`. Prefer `Hidden`-style flags, where zero is the usual case.
 - **The engine links no terminal UI.** Only `widget` imports Bubble Tea; a
-  test fails if the root package, `water`, `fur`, `globe`, `mesh`, `clod`,
-  `cam`, `sh`, `aabbtree`, `collide`, `geo`, `tiles3d`, or `math` does.
+  test fails if any other package of the root module does.
 - **The engine knows nothing of camera paths.** `nt3d/cam` does not import the
   engine and the engine does not import it; `nt3d/cam/scene` joins them.
 - **The engine and the host do not know each other.** `nt3d/host` is a

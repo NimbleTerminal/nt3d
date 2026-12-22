@@ -12,7 +12,7 @@
 | `nimbleterminal.dev/nt3d/cam/frames` (`nt3dframes`) | Unit XYZW quaternions (`Slerp`, $C^1$ `Squad`), `LookRotation`, and twist-free Hanson & Ma parallel-transport (Bishop) frames |
 | `nimbleterminal.dev/nt3d/cam/ease` (`nt3dease`) | CSS `cubic-bezier` presets & custom curves, `smoothstep`, `smootherstep`, `hold`, and $O(\log n)$ scalar keyframe tracks |
 
-All five packages depend **only on the Go standard library**.
+All five packages depend **only on the Go standard library and `nt3d/math`**.
 
 ## Quickstart
 

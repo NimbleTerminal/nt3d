@@ -69,7 +69,8 @@ See [Getting started](https://nimbleterminal.github.io/nt3d/docs/guide/getting-s
 | [`nimbleterminal.dev/nt3d/clod`](https://pkg.go.dev/nimbleterminal.dev/nt3d/clod) | `nt3dclod` | Clustered level of detail for large point clouds, instances, and label sets (CPU & WebGPU compute) |
 | [`nimbleterminal.dev/nt3d/aabbtree`](https://pkg.go.dev/nimbleterminal.dev/nt3d/aabbtree) | `nt3daabbtree` | Generic dynamic AABB spatial index (`Tree[T]`) for moving boxes, overlap queries, and ray casts |
 | [`nimbleterminal.dev/nt3d/collide`](https://pkg.go.dev/nimbleterminal.dev/nt3d/collide) | `nt3dcollide` | Leaf kinematic capsule collide-and-slide and ray casts against a static triangle mesh, Z-up and `float64` (`collide/scene` converts `nt3d.Geometry`) |
-| [`nimbleterminal.dev/nt3d/webxr`](https://pkg.go.dev/nimbleterminal.dev/nt3d/webxr) | `webxr` | Browser adapter presenting stereo `Camera.WebXREye` frames through an immersive WebXR session |
+| [`nimbleterminal.dev/nt3d/mask`](https://pkg.go.dev/nimbleterminal.dev/nt3d/mask) | `mask` | Label fields aligned to a volume: a label's surface, and a slice tinted where the label lies (experimental, as volumes are) |
+| [`nimbleterminal.dev/nt3d/webxr`](https://pkg.go.dev/nimbleterminal.dev/nt3d/webxr) | `nt3dwebxr` | Browser adapter presenting stereo `Camera.WebXREye` frames through an immersive WebXR session |
 | [`nimbleterminal.dev/nt3d/sh`](https://pkg.go.dev/nimbleterminal.dev/nt3d/sh) | `nt3dsh` | Shared Go/WGSL spherical harmonics math for degree-2 diffuse skies and degree-3 Gaussian splats |
 | [`nimbleterminal.dev/nt3d/math`](https://pkg.go.dev/nimbleterminal.dev/nt3d/math) | `nt3dmath` | Vectors, matrices, quaternions, rays, frustums, and bounding boxes, in `float32` and `float64` |
 

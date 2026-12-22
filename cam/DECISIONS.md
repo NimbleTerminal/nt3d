@@ -5,7 +5,7 @@ This file records design and convention choices made where requirements left roo
 1. **Package path, identifier, and dependencies**
    - Core evaluator lives at `nimbleterminal.dev/nt3d/cam` (`package nt3dcam`), matching `nt3dmath`, `nt3dmesh`, `nt3dwater`, `nt3dfur`, `nt3dclod`, `nt3daabbtree`, `nt3dsh`, and `nt3dwidget`.
    - Spec serialization lives at `nimbleterminal.dev/nt3d/cam/spec` (`package nt3dcamspec`), with subpackages `cam/curve`, `cam/frames`, and `cam/ease`.
-   - `nt3d/cam` and all its subpackages (`curve`, `frames`, `ease`, `spec`) use **only the Go standard library** (zero external module dependencies), keeping `nt3d`'s `go.mod` completely free of new third-party dependencies. `cam/spec` supports full JSON (`encoding/json`) plus a bounded, deterministic YAML 1.2 document reader/writer covering the complete `camera_path` grammar (block and flow mappings/sequences, comments, strings, numbers, booleans, durations).
+   - `nt3d/cam` and all its subpackages (`curve`, `frames`, `ease`, `spec`) use **only the Go standard library and `nt3d/math`** (zero external module dependencies), keeping `nt3d`'s `go.mod` completely free of new third-party dependencies. `cam/spec` supports full JSON (`encoding/json`) plus a bounded, deterministic YAML 1.2 document reader/writer covering the complete `camera_path` grammar (block and flow mappings/sequences, comments, strings, numbers, booleans, durations).
 
 2. **World coordinate frame & camera-local axes**
    - **Camera-local axes** follow **glTF 2.0 / Blender / OpenGL / `nt3d.Camera.Pose`**: `+X` right, `+Y` up, `-Z` forward. `CameraState.Rot` (`Quatd`, XYZW) is the camera-to-world rotation: `forward = Rot.Rotate(0, 0, -1)`, `up = Rot.Rotate(0, 1, 0)`, `right = Rot.Rotate(1, 0, 0)`.
@@ -13,7 +13,7 @@ This file records design and convention choices made where requirements left roo
 
 3. **Roll convention**
    - `roll` is specified in **degrees** in the spec (`0°` default) and stored in **radians** internally.
-   - Applied after the base `look` orientation as a right-handed local rotation around the camera's forward axis (`forward = -Z` local), i.e. `Rot = Rot_base * QuatFromAxisAngle((0, 0, -1), rollRad)`: a positive roll tilts the camera's `+X` right axis *down* / rolls the image horizon counterclockwise (matching aeronautical right-wing-down bank and right-handed rotation about the viewing ray).
+   - Applied after the base `look` orientation as a right-handed local rotation around the camera's forward axis (`forward = -Z` local), i.e. `Rot = Rot_base * AxisAngleQuat((0, 0, -1), rollRad)`: a positive roll tilts the camera's `+X` right axis *down* / rolls the image horizon counterclockwise (matching aeronautical right-wing-down bank and right-handed rotation about the viewing ray).
 
 4. **Causal `look` segment blending (`blend`)**
    - When `look[i]` (`i > 0`) sets `blend: d` (`d > 0`), the crossfade runs causally over `[from_i, from_i + d]` using shortest-arc `slerp(q_{i-1}(t), q_i(t), ease(u))` where `u = (t - from_i) / d`, defaulting to `ease-in-out`. Setting `blend: 0s` (or omitting `blend`) performs an instant cut at `t = from_i`.

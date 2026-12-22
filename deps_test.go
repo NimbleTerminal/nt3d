@@ -9,17 +9,32 @@ import (
 )
 
 // The engine draws to images and to wireframe text; it is not a terminal
-// program. Whoever imports it, or water, fur, mesh, and the rest that build on
-// it, must not inherit the terminal UI stack: only package widget may.
+// program. Whoever imports it, or any package of the module that builds on
+// it, must not inherit the terminal UI stack: only package widget may. The
+// packages are asked of the go command, so that one added later is held to
+// this without being added here.
 func TestEngineLinksNoTerminalUI(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", ".", "./water", "./fur", "./globe", "./mesh/...", "./clod", "./cam/...", "./sh", "./aabbtree", "./collide/...", "./geo", "./tiles3d/...", "./math").Output()
+	all, err := exec.Command("go", "list", "./...").Output()
+	if err != nil {
+		t.Skipf("go list is unavailable: %v", err)
+	}
+	args := []string{"list", "-deps"}
+	for _, pkg := range strings.Fields(string(all)) {
+		if pkg != "nimbleterminal.dev/nt3d/widget" {
+			args = append(args, pkg)
+		}
+	}
+	if len(args) < 12 {
+		t.Fatalf("go list found only %d packages besides widget", len(args)-2)
+	}
+	out, err := exec.Command("go", args...).Output()
 	if err != nil {
 		t.Skipf("go list is unavailable: %v", err)
 	}
 	for _, dep := range strings.Fields(string(out)) {
 		for _, banned := range []string{"charm.land/bubbletea", "charm.land/lipgloss", "charm.land/bubbles", "github.com/lrstanley/bubblezone", "github.com/charmbracelet/ultraviolet"} {
 			if strings.HasPrefix(dep, banned) {
-				t.Errorf("the engine links %s", dep)
+				t.Errorf("a package other than widget links %s", dep)
 			}
 		}
 	}
