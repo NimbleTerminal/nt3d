@@ -144,7 +144,7 @@ func TestSceneSetLODSharedPickAndMutators(t *testing.T) {
 		{MaxDistance: 10, Shared: sgHi, Outline: outlineNear},
 		{MaxDistance: float32(math.Inf(1)), Shared: sgLo},
 	}))
-	if sgHi.geometry.Outline != (OutlineStyle{}) {
+	if sgHi.stored().Outline != (OutlineStyle{}) {
 		t.Fatal("LODLevel.Outline mutated SharedGeometry")
 	}
 

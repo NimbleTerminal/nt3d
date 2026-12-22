@@ -117,18 +117,26 @@ func runReleasedTextureCleanup(c releasedTexCleanup) {
 	}
 }
 
-// cpuGeometryStore tracks scene-owned CPU geometry slices so a GPUSession with
-// SetReleaseCPU(true) can free their backing arrays after GPU upload while
-// preserving the counts and flags GPU rendering, culling, and stats inspect.
+// cpuGeometryStore is what a scene's geometry and every copy of it (a restyled
+// node, a level of detail, the draws of a frame) have in common: whether a
+// GPUSession with SetReleaseCPU(true) has uploaded it and released its CPU
+// slices, and the counts and flags that GPU rendering, culling, and stats read
+// once the slices are gone.
+//
+// A renderer releases on its own goroutine, while the scene, a pick index
+// being built, or a frame may be reading the slices on others. So a release
+// only says so here, and changes no sceneGeometry: each scene lets go of its
+// slices itself (Scene.dropReleasedCPU), and they are freed once the last
+// frame that shows them is.
 type cpuGeometryStore struct {
 	mu            sync.Mutex
-	targets       []*sceneGeometry
 	keepCPU       atomic.Bool
 	released      atomic.Bool
 	owner         atomic.Pointer[gpuShared]
+	shared        *atomic.Pointer[sceneGeometry] // The SharedGeometry's own, until released.
 	sharedCleanup *sharedCleanupState
 	bytes         int64
-	retainedBytes atomic.Int64
+	retained      int64 // Of bytes, what a release leaves: see dropSlices.
 
 	nVertices     int
 	nIndices      int
@@ -145,18 +153,13 @@ type cpuGeometryStore struct {
 	maxLayer      uint16
 }
 
-func newCPUGeometryStore(sg *sceneGeometry) {
-	initCPUGeometryStore(sg, false)
-}
+// cpuReleases counts the geometries released by any renderer, so that a scene
+// need only look for its own when there has been one.
+var cpuReleases atomic.Uint64
 
-func newSharedCPUGeometryStore(sg *sceneGeometry) *cpuGeometryStore {
-	return initCPUGeometryStore(sg, true)
-}
-
-func initCPUGeometryStore(sg *sceneGeometry, shared bool) *cpuGeometryStore {
-	if sg.cpu != nil && !sg.cpuShared && sg.cpuSlot >= 0 {
-		unregisterSceneGeometry(sg)
-	}
+// newCPUGeometryStore gives sg a store of its own: its slices are new, and a
+// renderer has yet to upload them.
+func newCPUGeometryStore(sg *sceneGeometry) *cpuGeometryStore {
 	g := &sg.Geometry
 	var maxArrow float32
 	for _, a := range g.Arrows {
@@ -181,11 +184,9 @@ func initCPUGeometryStore(sg *sceneGeometry, shared bool) *cpuGeometryStore {
 	if len(g.Layer) > 0 && !sg.meshCert.certifies(g) {
 		maxLayer = maxVertexLayer(g.Layer)
 	}
-	sg.cpuShared = shared
-	sg.cpuSlot = 0
 	store := &cpuGeometryStore{
-		targets:       []*sceneGeometry{sg},
 		bytes:         bytes,
+		retained:      retainedCPUBytes(sg),
 		nVertices:     len(g.Vertices),
 		nIndices:      len(g.Indices),
 		nPoints:       len(g.Points),
@@ -205,79 +206,77 @@ func initCPUGeometryStore(sg *sceneGeometry, shared bool) *cpuGeometryStore {
 	return store
 }
 
-// cloneSceneGeometry shallow-copies src and updates src.cpu.targets in place
-// for node-private copies (or allocates a new slot when branching off a
-// SharedGeometry) so superseded sceneGeometry values and their textures are
-// never retained.
+// cloneSceneGeometry is a node's own copy of src, to be restyled. It shares
+// src's slices and its store.
 func cloneSceneGeometry(src *sceneGeometry) *sceneGeometry {
 	cp := *src
 	cp.cpuShared = false
-	cp.cpuSlot = -1
 	cp.matPrivate = false
 	cp.matSnapEpoch = 0
-	if store := cp.cpu; store != nil {
-		store.mu.Lock()
-		if store.released.Load() {
-			zeroGeometrySlices(&cp)
-		} else if !src.cpuShared && src.cpuSlot >= 0 && src.cpuSlot < len(store.targets) && store.targets[src.cpuSlot] == src {
-			cp.cpuSlot = src.cpuSlot
-			store.targets[cp.cpuSlot] = &cp
-			src.cpuSlot = -1
-		} else {
-			cp.cpuSlot = len(store.targets)
-			store.targets = append(store.targets, &cp)
-		}
-		store.mu.Unlock()
-	}
 	return &cp
 }
 
-func unregisterSceneGeometry(sg *sceneGeometry) {
-	if sg == nil || sg.cpuShared || sg.cpu == nil || sg.cpu.released.Load() {
-		return
+// cpuReleased reports whether the scene has let go of sg's slices. A renderer
+// may have released them since, which the scene learns at its next frame: an
+// edit in between sees geometry that is all there, from start to end.
+func (sg *sceneGeometry) cpuReleased() bool { return sg != nil && sg.cpuDropped }
+
+// withoutReleasedCPU is sg, or, once a renderer has released its slices, a
+// copy without them. sg itself is left as it is: a pick index may be building
+// from it, and another scene may show it.
+func (sg *sceneGeometry) withoutReleasedCPU() *sceneGeometry {
+	if sg == nil || sg.cpuDropped || !sg.geometryState.cpuReleased() {
+		return sg
 	}
-	store := sg.cpu
-	store.mu.Lock()
-	idx := sg.cpuSlot
-	if idx >= 0 && idx < len(store.targets) && store.targets[idx] == sg {
-		last := len(store.targets) - 1
-		if idx != last {
-			moved := store.targets[last]
-			store.targets[idx] = moved
-			moved.cpuSlot = idx
-		}
-		store.targets[last] = nil
-		store.targets = store.targets[:last]
-	}
-	sg.cpuSlot = -1
-	store.mu.Unlock()
+	cp := *sg
+	cp.dropSlices()
+	return &cp
 }
 
-func unregisterNodeGeometries(n *sceneNode) {
-	if n == nil {
+// dropReleasedCPU lets go of the slices of every geometry in the scene that a
+// renderer has released since the last call.
+func (s *Scene) dropReleasedCPU() {
+	releases := cpuReleases.Load()
+	if s.cpuReleases == releases {
 		return
 	}
-	if len(n.lod) > 0 {
+	s.cpuReleases = releases
+	for _, n := range s.nodes {
+		if len(n.lod) == 0 {
+			n.geometry = n.geometry.withoutReleasedCPU()
+			continue
+		}
 		for i := range n.lod {
-			unregisterSceneGeometry(n.lod[i].geometry)
+			l := &n.lod[i]
+			first := n.geometry == l.geometry
+			l.geometry = l.geometry.withoutReleasedCPU()
+			if first {
+				n.geometry = l.geometry
+			}
 		}
-		return
 	}
-	unregisterSceneGeometry(n.geometry)
 }
 
-func zeroGeometrySlices(sg *sceneGeometry) int64 {
-	var retained int64
+// retainedCPUBytes is the size of what dropSlices leaves of sg.
+func retainedCPUBytes(sg *sceneGeometry) int64 {
+	if sg.meshUpdate == nil {
+		return 0
+	}
+	return int64(len(sg.Indices))*int64(unsafe.Sizeof(uint32(0))) +
+		int64(len(sg.UV)+len(sg.NormalUV)+len(sg.LightMapUV))*int64(unsafe.Sizeof(UV{})) +
+		int64(len(sg.Layer))*int64(unsafe.Sizeof(uint16(0)))
+}
+
+// dropSlices lets go of sg's CPU slices, which only a copy no one else has yet
+// seen may do.
+func (sg *sceneGeometry) dropSlices() {
+	sg.cpuDropped = true
 	sg.Vertices = nil
 	sg.Tangents = nil
-	if sg.meshUpdate != nil {
-		// Retain fixed topology/UVs on dynamically vertex-updated meshes so
-		// subsequent SetNodeVertices / SetNodeVerticesWithTangents calls keep
-		// working after GPU upload frees Vertices and Tangents.
-		retained = int64(len(sg.Indices))*int64(unsafe.Sizeof(uint32(0))) +
-			int64(len(sg.UV)+len(sg.NormalUV)+len(sg.LightMapUV))*int64(unsafe.Sizeof(UV{})) +
-			int64(len(sg.Layer))*int64(unsafe.Sizeof(uint16(0)))
-	} else {
+	// Dynamically vertex-updated meshes retain their fixed topology and UVs,
+	// so subsequent SetNodeVertices / SetNodeVerticesWithTangents calls keep
+	// working after GPU upload frees Vertices and Tangents.
+	if sg.meshUpdate == nil {
 		sg.Indices = nil
 		sg.UV = nil
 		sg.NormalUV = nil
@@ -299,9 +298,10 @@ func zeroGeometrySlices(sg *sceneGeometry) int64 {
 	if sg.pointUpdate != nil {
 		sg.pointUpdate = &pointUpdate{revision: sg.pointUpdate.revision}
 	}
-	return retained
 }
 
+// release says that shared has uploaded the geometry and its CPU slices are
+// needed no longer. It may be called on any goroutine.
 func (store *cpuGeometryStore) release(shared *gpuShared) {
 	if store == nil || shared == nil || store.keepCPU.Load() || store.bytes == 0 || store.released.Load() {
 		return
@@ -313,24 +313,20 @@ func (store *cpuGeometryStore) release(shared *gpuShared) {
 	}
 	store.owner.Store(shared)
 	store.released.Store(true)
-	targets := store.targets
-	store.targets = nil
-	var maxRetained int64
-	for _, sg := range targets {
-		if r := zeroGeometrySlices(sg); r > maxRetained {
-			maxRetained = r
-		}
+	if store.shared != nil {
+		store.shared.Store(store.shared.Load().withoutReleasedCPU())
+		store.shared = nil // Or a frame would keep the SharedGeometry alive.
 	}
-	store.retainedBytes.Store(maxRetained)
 	sc := store.sharedCleanup
 	store.mu.Unlock()
+	cpuReleases.Add(1)
 	if sc != nil {
 		shared.retainReleasedGeometry(sc.id)
 		sc.mu.Lock()
 		sc.owners = append(sc.owners, shared)
 		sc.mu.Unlock()
 	}
-	if freed := store.bytes - maxRetained; freed > 0 {
+	if freed := store.bytes - store.retained; freed > 0 {
 		shared.releasedCPUBytes.Add(freed)
 	}
 }
@@ -340,7 +336,7 @@ func (store *cpuGeometryStore) heldBytes() int64 {
 		return 0
 	}
 	if store.released.Load() {
-		return store.retainedBytes.Load()
+		return store.retained
 	}
 	return store.bytes
 }
@@ -446,30 +442,32 @@ func (d *Draw) triangles() int {
 // node sharing sg is picked on the CPU (Scene.Pick / Scene.TryPick), cloned via
 // Geometry(), deformed from CPU base vertices, or rendered in software.
 func (sg *SharedGeometry) SetKeepCPU(keep bool) {
-	if sg != nil && sg.geometry.cpu != nil {
-		sg.geometry.cpu.keepCPU.Store(keep)
+	if sg == nil {
+		return
+	}
+	if store := sg.stored().cpu; store != nil {
+		store.keepCPU.Store(keep)
 	}
 }
 
 // KeepCPU reports whether sg opts out of GPUSession CPU copy release.
 func (sg *SharedGeometry) KeepCPU() bool {
-	return sg != nil && sg.geometry.cpu != nil && sg.geometry.cpu.keepCPU.Load()
+	if sg == nil {
+		return false
+	}
+	store := sg.stored().cpu
+	return store != nil && store.keepCPU.Load()
 }
 
 // HasCPU reports whether sg currently holds its CPU triangle mesh slices
 // (false for nil shared geometries or after a GPUSession with
 // SetReleaseCPU(true) has released them).
 func (sg *SharedGeometry) HasCPU() bool {
-	if sg == nil || sg.geometry.cpuReleased() {
+	if sg == nil {
 		return false
 	}
-	if store := sg.geometry.cpu; store != nil {
-		store.mu.Lock()
-		ok := !store.released.Load() && len(sg.geometry.Vertices) > 0 && len(sg.geometry.Indices) > 0
-		store.mu.Unlock()
-		return ok
-	}
-	return len(sg.geometry.Vertices) > 0 && len(sg.geometry.Indices) > 0
+	g := sg.stored()
+	return len(g.Vertices) > 0 && len(g.Indices) > 0
 }
 
 // SetKeepCPU controls whether t retains its CPU pixel and mipmap buffers even
@@ -555,10 +553,12 @@ func (t *Texture) heldCPUBytes() int64 {
 
 // HeldCPUBytes returns the unique CPU geometry and texture byte count currently
 // retained across all nodes in s (complementing GPUSession.ReleasedCPUBytes).
+// Call it on the goroutine that edits the scene.
 func (s *Scene) HeldCPUBytes() int64 {
 	if s == nil {
 		return 0
 	}
+	s.dropReleasedCPU()
 	var total int64
 	seenStores := make(map[*cpuGeometryStore]bool, len(s.nodes))
 	seenTex := make(map[*Texture]bool, len(s.nodes))

@@ -71,7 +71,7 @@ func (s *Scene) SetLOD(id NodeID, levels []LODLevel) error {
 			if !isZeroGeometry(lvl.Geometry) {
 				return errors.New("nt3d: LOD level cannot set both Geometry and Shared")
 			}
-			g := cloneSceneGeometry(&lvl.Shared.geometry)
+			g := cloneSceneGeometry(lvl.Shared.stored())
 			if lvl.Outline != (OutlineStyle{}) {
 				g.Outline = lvl.Outline
 			}
@@ -108,7 +108,6 @@ func (s *Scene) SetLOD(id NodeID, levels []LODLevel) error {
 		}
 	}
 	wasNil := n.geometry == nil
-	unregisterNodeGeometries(n)
 	if n.deformation != nil {
 		s.deformationCount--
 	}

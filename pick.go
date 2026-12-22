@@ -429,6 +429,9 @@ func (s *Scene) pickIndex(f Frame, i int) *meshBVH {
 		return nil
 	}
 	if *slot == nil {
+		if len(geometry.Indices) == 0 || len(geometry.Vertices) == 0 {
+			return nil // Released since f was made, which still holds it.
+		}
 		built := &bvhSlot{done: make(chan struct{})}
 		*slot = built
 		go func() {

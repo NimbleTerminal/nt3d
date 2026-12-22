@@ -103,8 +103,8 @@ var noState geometryState
 type sceneGeometry struct {
 	Geometry
 	geometryState
-	cpuSlot      int
-	cpuShared    bool
+	cpuShared    bool // It is a SharedGeometry's own, which nothing changes.
+	cpuDropped   bool // The scene has let go of slices a renderer released.
 	matPrivate   bool
 	matSnapEpoch uint64
 }

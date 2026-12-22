@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `GPUSession.SetReleaseCPU`: releasing a mesh's CPU copy no longer races the scene. The renderer cleared slices inside the scene's own geometry, from its goroutine, so a pick index being built (by a first `Pick` or `WarmPickIndices`) could panic or miss the mesh for good, and `Scene.Frame` and scene edits raced a frame rendering elsewhere, which `Scene` promises is safe. The scene now lets go of released slices itself when it next makes a frame or an upload frame, or reports `HeldCPUBytes`; an app that stops making frames after an upload calls one of these once more to free them. A frame made before a release can be picked repeatedly: its second pick missed.
 - Software: huge finite repeating texture coordinates (such as `1e30`) and non-finite coordinates or LODs no longer overflow `int64` texel indices or produce `NaN` samples, and `encode8` / `softwareTarget` guard non-finite color and alpha values instead of panicking on `amd64` table lookup (found by `FuzzLayeredMaterial`).
 
 ## v0.16.2 (2026-12-22)

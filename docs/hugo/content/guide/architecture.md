@@ -105,6 +105,7 @@ Wireframe is a structural fallback, not the same picture: edges, points, and lab
 
 - A `Scene` belongs to one goroutine: edit it, take frames from it, and pick against it there.
 - A `Frame` may be rendered anywhere, at any time, as long as nobody changes its geometry.
+- A renderer never changes what a scene holds. A session that releases CPU copies (`SetReleaseCPU`) only marks the geometry's `cpuGeometryStore`; the scene drops the slices itself, on its goroutine, when it next makes a frame (`Scene.dropReleasedCPU`), by replacing its `sceneGeometry` with a copy that has none, since a pick index may be building from the old one.
 - A renderer serializes its own `Render` and `Close` calls.
 - Views of one GPU device (`GPUSession.NewView`) may render at the same time; they share uploads through `gpuShared`.
 

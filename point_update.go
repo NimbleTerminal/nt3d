@@ -112,8 +112,7 @@ func (s *Scene) UpdateNodePoints(id NodeID, first int, points []Point, bounds nt
 	}
 	g.pointUpdate = &pointUpdate{s.stateRevision, previous, first, first + len(points), g.Points, g.PointStyle, newSHCertificate(&g.Geometry)}
 	g.Bounds = bounds
-	unregisterSceneGeometry(old)
-	g.cpu, g.cpuSlot, g.cpuShared = nil, -1, false
+	g.cpuShared, g.cpuDropped = false, false
 	newCPUGeometryStore(&g)
 	n.geometry, n.pickIndex = &g, nil
 	return nil

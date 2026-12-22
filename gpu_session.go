@@ -183,6 +183,9 @@ func (s *GPUSession) BindingLimit() (int, error) {
 // SetReleaseCPU controls whether s (and views created from s with NewView)
 // releases scene-owned CPU geometry slices and texture pixel/mip chains once
 // GPU upload succeeds in Encode, Render, Upload, Warm, or RenderToImage.
+// Geometry slices are the scene's, which lets go of them on its own goroutine
+// when it next makes a frame or an upload frame, or reports HeldCPUBytes; a
+// Frame made earlier holds them for as long as it is kept.
 //
 // Set Geometry.KeepCPU or Texture.SetKeepCPU on assets that must remain
 // available to Scene.Pick / Scene.TryPick or software rendering. Unuploaded

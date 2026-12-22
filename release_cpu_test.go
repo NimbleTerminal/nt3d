@@ -13,9 +13,8 @@ import (
 )
 
 // Swapping a node's texture, normal map, material, outline, or geometry
-// thousands of times never accumulates dead sceneGeometry copies or textures in
-// cpuGeometryStore.targets, keeping live heap memory flat with or without
-// SetReleaseCPU or KeepCPU.
+// thousands of times never accumulates dead sceneGeometry copies or textures,
+// keeping live heap memory flat with or without SetReleaseCPU or KeepCPU.
 func TestSceneRepeatedTextureMaterialAndGeometrySwapsKeepHeapFlat(t *testing.T) {
 	s := NewScene()
 
@@ -137,20 +136,8 @@ func TestSceneRepeatedTextureMaterialAndGeometrySwapsKeepHeapFlat(t *testing.T) 
 		}
 	}
 
-	if got := len(s.nodes[videoNode].geometry.cpu.targets); got != 1 {
-		t.Fatalf("videoNode cpu.targets len = %d, want 1", got)
-	}
-	// sharedMesh holds &sharedMesh.geometry plus the 1 active clone on sharedNode.
-	if got := len(sharedMesh.geometry.cpu.targets); got != 2 {
-		t.Fatalf("sharedMesh cpu.targets len = %d, want 2", got)
-	}
-
-	// Removing sharedNode detaches its clone from sharedMesh.geometry.cpu.targets.
 	if err := s.Remove(sharedNode); err != nil {
 		t.Fatal(err)
-	}
-	if got := len(sharedMesh.geometry.cpu.targets); got != 1 {
-		t.Fatalf("sharedMesh cpu.targets len after Remove = %d, want 1", got)
 	}
 
 	runtime.GC()
@@ -245,22 +232,20 @@ func TestReleaseUploadedCPUKeepsDisplacedMeshVertices(t *testing.T) {
 	shared.releaseCPU.Store(true)
 	g := &gpuRenderer{shared: shared}
 
-	kept := &sceneGeometry{Geometry: Geometry{Vertices: []Vertex{{}}}}
-	keptStore := &cpuGeometryStore{bytes: 64, targets: []*sceneGeometry{kept}}
+	kept := &cpuGeometryStore{bytes: 64}
 	displaced := Frame{Draws: []Draw{{
 		Geometry: Geometry{Displacement: &VertexDisplacement{}},
-		state:    geometryState{cpu: keptStore},
+		state:    geometryState{cpu: kept},
 	}}}
 	g.releaseUploadedCPU(displaced, []int{0})
-	if kept.Vertices == nil || keptStore.released.Load() {
+	if kept.released.Load() {
 		t.Fatal("a displaced mesh lost the vertices a crease rereads")
 	}
 
-	freed := &sceneGeometry{Geometry: Geometry{Vertices: []Vertex{{}}}}
-	freedStore := &cpuGeometryStore{bytes: 64, targets: []*sceneGeometry{freed}}
-	plain := Frame{Draws: []Draw{{state: geometryState{cpu: freedStore}}}}
+	freed := &cpuGeometryStore{bytes: 64}
+	plain := Frame{Draws: []Draw{{state: geometryState{cpu: freed}}}}
 	g.releaseUploadedCPU(plain, []int{0})
-	if freed.Vertices != nil || !freedStore.released.Load() {
+	if !freed.released.Load() {
 		t.Fatal("a mesh without displacement kept its CPU copy")
 	}
 }
@@ -400,4 +385,163 @@ func TestSharedGeometrySetKeepCPUAfterCreationAndCPUReleasedErrorShared(t *testi
 		t.Fatalf("SoftwareRenderer.Render error = %v (%+v), want *CPUReleasedError with Shared == sg", swErr, ce)
 	}
 	_ = idA
+}
+
+// releaseSphere is a scene of one unit sphere of n segments around, and the
+// frame that shows it.
+func releaseSphere(t *testing.T, n int) (*Scene, NodeID, Frame) {
+	t.Helper()
+	ball, err := BuildSphere(Sphere{Radius: 1, Segments: n, Rings: n / 2, Color: white})
+	check(t, err)
+	s := NewScene()
+	id, err := s.SetGeometry("ball", ball)
+	check(t, err)
+	f, err := s.Frame(DefaultCamera(), 64, 64)
+	check(t, err)
+	return s, id, f
+}
+
+// releaseDraws lets go of the CPU copies of every draw in f, as a renderer
+// does once it has uploaded them.
+func releaseDraws(f Frame) {
+	shared := &gpuShared{}
+	shared.releaseCPU.Store(true)
+	active := make([]int, len(f.Draws))
+	for i := range active {
+		active[i] = i
+	}
+	(&gpuRenderer{shared: shared}).releaseUploadedCPU(f, active)
+}
+
+// A pick index is built on a goroutine of its own, from the scene's geometry,
+// while a renderer may be releasing that geometry's CPU copy on another. The
+// build finishes on the mesh it started from.
+func TestReleaseCPUDuringPickIndexBuild(t *testing.T) {
+	s, _, f := releaseSphere(t, 512)
+	built := s.WarmPickIndices()
+	releaseDraws(f)
+	<-built
+	hit, err := s.TryPick(DefaultCamera(), f, 32, 32, 0)
+	check(t, err)
+	if hit == nil {
+		t.Fatal("no hit through an index built during a release")
+	}
+}
+
+// A frame made before a release still holds its geometry, so it goes on being
+// picked, however often, after the scene has let go of its own copy.
+func TestPickOnFrameFromBeforeReleaseCPU(t *testing.T) {
+	s, _, f := releaseSphere(t, 64)
+	releaseDraws(f)
+	_, err := s.Frame(DefaultCamera(), 64, 64)
+	check(t, err)
+	for i := range 3 {
+		hit, err := s.TryPick(DefaultCamera(), f, 32, 32, 0)
+		check(t, err)
+		if hit == nil {
+			t.Fatalf("pick %d missed", i+1)
+		}
+		<-s.WarmPickIndices()
+		if slot := s.nodes[f.Draws[0].Node].pickIndex; slot != nil {
+			<-slot.done
+		}
+	}
+}
+
+// A renderer may release CPU copies on its goroutine while the scene makes
+// frames and is edited on another, as Scene promises. The race detector is
+// what holds this.
+func TestReleaseCPUWhileTheSceneIsUsed(t *testing.T) {
+	ball, err := BuildSphere(Sphere{Radius: 1, Segments: 32, Rings: 16, Color: white})
+	check(t, err)
+	sg, err := NewSharedGeometry(ball)
+	check(t, err)
+	s := NewScene()
+	own, err := s.SetGeometry("own", ball)
+	check(t, err)
+	for _, name := range []string{"shared", "restyled"} {
+		_, err := s.SetShared(name, sg)
+		check(t, err)
+	}
+	restyled, _ := s.Find("restyled")
+	check(t, s.ApplyMaterial(restyled, &Material{BaseColor: color.RGBA{R: 9, A: 255}}))
+	lod, err := s.Add(Root, "lod")
+	check(t, err)
+	check(t, s.SetLOD(lod, []LODLevel{{MaxDistance: 2, Geometry: ball}, {Shared: sg}}))
+	f, err := s.Frame(DefaultCamera(), 64, 64)
+	check(t, err)
+
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		releaseDraws(f)
+	}()
+	for i := range 100 {
+		_, err := s.Frame(DefaultCamera(), 64, 64)
+		check(t, err)
+		check(t, s.SetNodeBaseColor(own, color.RGBA{G: uint8(i), A: 255}))
+		sg.HasCPU()
+		sg.Bounds()
+		s.HeldCPUBytes()
+	}
+	<-released
+}
+
+// A release is a renderer's, and the geometry is the scene's: the renderer
+// leaves it alone, and the scene lets go of it, in every node, level of
+// detail, and shared mesh, when it next makes a frame.
+func TestSceneLetsGoOfReleasedCPUAtItsNextFrame(t *testing.T) {
+	ball, err := BuildSphere(Sphere{Radius: 1, Segments: 32, Rings: 16, Color: white})
+	check(t, err)
+	sg, err := NewSharedGeometry(ball)
+	check(t, err)
+	s := NewScene()
+	own, err := s.SetGeometry("own", ball)
+	check(t, err)
+	shown, err := s.SetShared("shared", sg)
+	check(t, err)
+	lod, err := s.Add(Root, "lod")
+	check(t, err)
+	check(t, s.SetLOD(lod, []LODLevel{{MaxDistance: 1000, Geometry: ball}, {Shared: sg}}))
+	f, err := s.Frame(DefaultCamera(), 64, 64)
+	check(t, err)
+	before := s.nodes[own].geometry
+
+	releaseDraws(f)
+	if len(before.Vertices) == 0 || len(before.Indices) == 0 {
+		t.Fatal("the renderer changed geometry the scene holds")
+	}
+	if sg.HasCPU() {
+		t.Fatal("a shared mesh still holds its CPU copy after its release")
+	}
+
+	_, err = s.Frame(DefaultCamera(), 64, 64)
+	check(t, err)
+	held := map[string]*sceneGeometry{
+		"own": s.nodes[own].geometry, "shared": s.nodes[shown].geometry, "lod": s.nodes[lod].geometry,
+		"tier 0": s.nodes[lod].lod[0].geometry, "tier 1": s.nodes[lod].lod[1].geometry,
+	}
+	for name, g := range held {
+		if len(g.Vertices)+len(g.Indices) != 0 {
+			t.Errorf("%s: the scene still holds %d vertices and %d indices", name, len(g.Vertices), len(g.Indices))
+		}
+	}
+	if s.nodes[lod].geometry != s.nodes[lod].lod[0].geometry {
+		t.Error("a node with levels of detail no longer shows its first")
+	}
+}
+
+// A SharedGeometry that NewSharedGeometry did not make holds nothing, and
+// shows nothing, without a panic.
+func TestZeroSharedGeometryShowsNothing(t *testing.T) {
+	sg := &SharedGeometry{}
+	sg.SetKeepCPU(true)
+	if sg.HasCPU() || sg.KeepCPU() || sg.Bounds().IsValid() || len(sg.Geometry().Vertices) != 0 {
+		t.Fatal("a zero SharedGeometry holds something")
+	}
+	s := NewScene()
+	_, err := s.SetShared("nothing", sg)
+	check(t, err)
+	_, err = s.Frame(DefaultCamera(), 16, 16)
+	check(t, err)
 }

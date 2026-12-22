@@ -1933,8 +1933,8 @@ func (g *gpuRenderer) uploadPinnedSharedGeometry(dev *wgpu.Device, sg *SharedGeo
 	if g.materialBinds == nil {
 		g.materialBinds = make(map[materialBindKey]*wgpu.BindGroup)
 	}
-	geom := sg.geometry.Geometry
-	st := sg.geometry.geometryState
+	stored := sg.stored()
+	geom, st := stored.Geometry, stored.geometryState
 	var keyBuf [7]textureKey
 	var usedExternal map[externalKey]bool
 	keys, _, _, texNeeded := drawTextureKeys(&keyBuf, &geom, &st, MaxAnisotropy)

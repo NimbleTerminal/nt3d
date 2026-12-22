@@ -308,6 +308,7 @@ func (s *Scene) frameInto(dst []Draw, camera Camera, width, height int, opts Fra
 	if err := camera.Validate(); err != nil {
 		return Frame{}, err
 	}
+	s.dropReleasedCPU()
 	if err := s.UpdateDeformations(); err != nil {
 		return Frame{}, err
 	}

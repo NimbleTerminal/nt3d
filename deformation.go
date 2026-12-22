@@ -142,7 +142,6 @@ func (s *Scene) SetDeformation(id NodeID, d Deformation) error {
 	}
 	base.matPrivate = base.Material != nil
 	old := n.deformation
-	oldGeom := n.geometry
 	if old == nil {
 		s.deformationCount++
 	}
@@ -154,7 +153,6 @@ func (s *Scene) SetDeformation(id NodeID, d Deformation) error {
 		}
 		return err
 	}
-	unregisterSceneGeometry(oldGeom)
 	return nil
 }
 

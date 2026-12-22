@@ -234,8 +234,8 @@ func (a *SceneAsset) Instantiate(s *Scene, parent NodeID, name string) (out *Ani
 				var defaultMat *Material
 				switch {
 				case hasShared:
-					baseGeom = n.Shared.geometry.Geometry
-					defaultMat = cloneMaterial(n.Shared.geometry.Material)
+					baseGeom = n.Shared.stored().Geometry
+					defaultMat = cloneMaterial(baseGeom.Material)
 				case hasGeom && len(n.Geometry.Indices) > 0:
 					baseGeom = *n.Geometry
 					defaultMat = cloneMaterial(n.Geometry.Material)
@@ -376,9 +376,10 @@ func (s *Scene) SetMaterialVariant(root NodeID, variant string) error {
 			}
 		}
 		if b.defaultShared != nil && n.shared == nil && n.deformation == nil && len(n.lod) == 0 {
-			cand := b.defaultShared.geometry
+			shared := b.defaultShared.stored().Geometry
+			cand := shared
 			cand.Material = cloneMaterial(target)
-			if vertexMaterialEqual(b.defaultShared.geometry.Geometry, cand.Geometry) {
+			if vertexMaterialEqual(shared, cand) {
 				if err := s.SetNodeShared(b.node, b.defaultShared); err != nil {
 					return err
 				}
@@ -416,12 +417,12 @@ func (s *Scene) applyLODVariantBinding(id NodeID, n *sceneNode, b *variantBindin
 			anyTexChanged = true
 		}
 		if sg := b.lodShared[t]; sg != nil {
-			probe := sg.geometry
+			shared := sg.stored()
+			probe := *shared
 			probe.Material = cloneMaterial(target)
 			probe.Outline = lg.Outline
-			if storedVertexMaterialEqual(&sg.geometry, &probe) {
-				unregisterSceneGeometry(lg)
-				cand := cloneSceneGeometry(&sg.geometry)
+			if storedVertexMaterialEqual(shared, &probe) {
+				cand := cloneSceneGeometry(shared)
 				cand.Material = probe.Material
 				cand.Outline = lg.Outline
 				cand.retainKeys = lg.retainKeys

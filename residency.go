@@ -293,6 +293,7 @@ func (s *Scene) uploadFrame(dst []Draw, scratch *UploadScratch, opts UploadOptio
 		}
 	}
 
+	s.dropReleasedCPU()
 	if err := s.UpdateDeformations(); err != nil {
 		return Frame{}, err
 	}

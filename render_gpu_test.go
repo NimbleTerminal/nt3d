@@ -1025,7 +1025,7 @@ func TestGPUDropShadowsMatchSoftware(t *testing.T) {
 	check(t, err)
 	ball.DropShadow = DropShadow{Strength: .7, Radius: .9}
 	scene, _, sg := grid(t, 3, .5, true)
-	sg.geometry.DropShadow = DropShadow{Strength: .8, Radius: .3}
+	sg.stored().DropShadow = DropShadow{Strength: .8, Radius: .3}
 	shared := frame(t, scene)
 	scenes := map[string]Frame{"cube": blendScene(t, nil, cube), "fog": fog, "shared grid": shared, "glass": blendScene(t, nil, ball)}
 	r := &gpuRenderer{}

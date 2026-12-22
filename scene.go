@@ -99,6 +99,7 @@ type Scene struct {
 	revision, textureRevision, stateRevision uint64
 	topologyRevision                         uint64
 	snapshotEpoch                            uint64
+	cpuReleases                              uint64 // As the package's was when the scene last let go of released slices.
 	liveSet                                  *sceneLiveSet
 	nextCreationSeq                          uint64
 	lodBiasEpoch                             uint64
@@ -589,7 +590,6 @@ func (s *Scene) SetNodeGeometry(id NodeID, g Geometry) error {
 	stored.matPrivate = stored.Material != nil
 	stored.matSnapEpoch = s.snapshotEpoch
 	wasNil := n.geometry == nil
-	unregisterNodeGeometries(n)
 	if n.deformation != nil {
 		s.deformationCount--
 	}
@@ -632,7 +632,9 @@ func prepareStoredGeometry(in Geometry) (*sceneGeometry, error) {
 // else, make another and set it. Points, boxes, lines, and arrows are not
 // shared; they belong to each node's own geometry.
 type SharedGeometry struct {
-	geometry sceneGeometry
+	// What it points at never changes. A renderer that releases the CPU
+	// slices puts a copy without them in its place.
+	geometry atomic.Pointer[sceneGeometry]
 	id       uint64
 	pick     *bvhSlot // Built for picking on demand.
 	cleanup  *sharedCleanupState
@@ -646,7 +648,7 @@ func NewSharedGeometry(in Geometry) (*SharedGeometry, error) {
 	if len(in.Points)+len(in.Boxes)+len(in.Lines)+len(in.Arrows) != 0 || in.GPUBoxes != nil || in.GPUPoints != nil || in.Volume != nil {
 		return nil, errors.New("nt3d: shared geometry holds triangles only")
 	}
-	g := sceneGeometry{Geometry: in.Clone()}
+	g := &sceneGeometry{Geometry: in.Clone(), cpuShared: true}
 	g.Bounds, g.restBounds = geometryBoundsPair(g.Geometry)
 	generateTangentsOnUpload(&g.Geometry)
 	g.meshCert = newMeshCertificate(&g.Geometry, hasDuplicatePositions(g.Vertices))
@@ -654,29 +656,38 @@ func NewSharedGeometry(in Geometry) (*SharedGeometry, error) {
 	g.meshClusters = buildMeshClusters(&g.Geometry)
 	id := nextRevision.Add(1)
 	cleanup := &sharedCleanupState{id: id}
-	sg := &SharedGeometry{geometry: g, id: id, cleanup: cleanup}
-	store := newSharedCPUGeometryStore(&sg.geometry)
-	store.sharedCleanup = cleanup
+	sg := &SharedGeometry{id: id, cleanup: cleanup}
+	store := newCPUGeometryStore(g)
+	store.shared, store.sharedCleanup = &sg.geometry, cleanup
+	sg.geometry.Store(g)
 	registerCleanup(sg, runSharedGeometryCleanup, cleanup)
 	return sg, nil
 }
 
+// stored is the mesh as scenes hold it, to be read and not written.
+func (sg *SharedGeometry) stored() *sceneGeometry {
+	if g := sg.geometry.Load(); g != nil {
+		return g
+	}
+	return &noSharedGeometry
+}
+
+// noSharedGeometry is what a SharedGeometry that NewSharedGeometry did not
+// make holds.
+var noSharedGeometry = sceneGeometry{cpuShared: true}
+
 // Bounds is the geometry's local bounds.
-func (sg *SharedGeometry) Bounds() nt3dmath.AABB { return sg.geometry.Bounds }
+func (sg *SharedGeometry) Bounds() nt3dmath.AABB { return sg.stored().Bounds }
 
 // Geometry returns a detached copy of the shared triangle mesh.
 func (sg *SharedGeometry) Geometry() Geometry {
 	if sg == nil {
 		return Geometry{}
 	}
-	if store := sg.geometry.cpu; store != nil {
-		store.mu.Lock()
-		out := sg.geometry.Geometry.Clone()
-		out.KeepCPU = store.keepCPU.Load()
-		store.mu.Unlock()
-		return out
-	}
-	return sg.geometry.Geometry.Clone()
+	g := sg.stored()
+	out := g.Geometry.Clone()
+	out.KeepCPU = sg.KeepCPU()
+	return out
 }
 
 // SetShared makes a named node show shared geometry, creating the node
@@ -705,12 +716,11 @@ func (s *Scene) SetNodeShared(id NodeID, sg *SharedGeometry) error {
 		return errors.New("nt3d: nil shared geometry")
 	}
 	wasNil := n.geometry == nil
-	unregisterNodeGeometries(n)
 	if n.deformation != nil {
 		s.deformationCount--
 	}
 	n.deformation, n.lod, n.lodBounds, n.lodRefBounds, n.lodRefNode, n.lodDispPad, n.lodEpoch, n.lodTier = nil, nil, nt3dmath.AABB{}, nt3dmath.AABB{}, 0, 0, 0, 0
-	n.geometry, n.shared, n.pickIndex = &sg.geometry, sg, nil
+	n.geometry, n.shared, n.pickIndex = sg.stored(), sg, nil
 	if wasNil {
 		s.geometryCount++
 		s.visibleSeqValid = false
@@ -919,7 +929,6 @@ func (s *Scene) Remove(id NodeID) error {
 		if node.geometry != nil {
 			s.geometryCount--
 		}
-		unregisterNodeGeometries(node)
 		if node.origin != ([3]float64{}) {
 			s.originCount--
 		}
