@@ -10,6 +10,7 @@ import (
 	"github.com/gogpu/wgpu"
 
 	"nimbleterminal.dev/nt3d"
+	nt3dclod "nimbleterminal.dev/nt3d/clod"
 	nt3dhost "nimbleterminal.dev/nt3d/host"
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
@@ -17,9 +18,12 @@ import (
 // hostGPUExtras holds scratch buffers used during the "cloud" demo so browser
 // WGSL compilers also verify GPUPointRecordWGSL, GPUBoxRecordWGSL, indirect
 // clamp shaders, indexed GPU point pipelines, GPU pick shaders, layered
-// 2D texture-array scene/shadow/pick/OIT/hook shaders, and what is drawn for
-// its depth alone: holdouts, and the shadows of cutouts and clipped meshes.
+// 2D texture-array scene/shadow/pick/OIT/hook shaders, what is drawn for its
+// depth alone (holdouts, and the shadows of cutouts and clipped meshes), and
+// the compute shader that selects clustered points, and a draw of its choice.
 type hostGPUExtras struct {
+	dev     *wgpu.Device
+	points  *nt3dclod.GPU
 	buffers []*wgpu.Buffer
 	module  *wgpu.ShaderModule
 	scene   *nt3d.Scene
@@ -45,7 +49,7 @@ func newHostGPUExtras(dev *wgpu.Device) (*hostGPUExtras, error) {
 	if err != nil {
 		return nil, err
 	}
-	ex := &hostGPUExtras{module: mod, scene: nt3d.NewScene()}
+	ex := &hostGPUExtras{dev: dev, module: mod, scene: nt3d.NewScene()}
 	mkBuf := func(label string, size uint64) (*wgpu.Buffer, error) {
 		b, err := dev.CreateBuffer(&wgpu.BufferDescriptor{
 			Label: label,
@@ -136,7 +140,50 @@ func newHostGPUExtras(dev *wgpu.Device) (*hostGPUExtras, error) {
 		ex.release()
 		return nil, err
 	}
+	if err := ex.addSelectedPoints(mkBuf); err != nil {
+		ex.release()
+		return nil, err
+	}
 	return ex, nil
+}
+
+// addSelectedPoints adds points that the clod package's compute shader picks
+// from every frame.
+func (ex *hostGPUExtras) addSelectedPoints(mkBuf func(label string, size uint64) (*wgpu.Buffer, error)) error {
+	points := make([]nt3d.Point, 64)
+	positions := make([]nt3dmath.Vec3, len(points))
+	var bounds nt3dmath.AABB
+	for i := range points {
+		positions[i] = nt3dmath.Vec3{X: float32(i%4)*0.1 - 0.2, Y: float32(i/4%4)*0.1 - 0.2, Z: float32(i/16)*0.1 - 0.2}
+		points[i] = nt3d.Point{Position: positions[i], Radius: 2, Color: color.RGBA{R: 120, G: 200, B: 255, A: 255}}
+		bounds.Include(positions[i])
+	}
+	set, err := nt3dclod.Build(positions, nt3dclod.Options{ClusterSize: 16})
+	if err != nil {
+		return err
+	}
+	if ex.points, err = nt3dclod.NewGPU(ex.dev); err != nil {
+		return err
+	}
+	if err := ex.points.Upload(ex.dev, set); err != nil {
+		return err
+	}
+	raw, err := nt3d.EncodeGPUPointRecords(nil, points, nt3d.PixelUnits)
+	if err != nil {
+		return err
+	}
+	records, err := mkBuf("clod_rec", uint64(len(raw)))
+	if err != nil {
+		return err
+	}
+	if err := ex.dev.Queue().WriteBuffer(records, 0, raw); err != nil {
+		return err
+	}
+	_, err = ex.scene.SetGeometry("clod_pts", nt3d.Geometry{
+		PointStyle: nt3d.PointStyle{Shape: nt3d.HardPoint, Units: nt3d.PixelUnits, Blend: nt3d.OpaqueBlend},
+		GPUPoints:  &nt3d.GPUPoints{Records: records, Items: ex.points.Items(), Indirect: ex.points.Indirect(), Capacity: uint32(len(points)), Bounds: bounds},
+	})
+	return err
 }
 
 // addDepthOnlyExtras adds what a pass draws with a fragment stage that gives
@@ -329,6 +376,10 @@ func (ex *hostGPUExtras) encodeNext(session *nt3d.GPUSession, f *nt3dhost.Frame)
 			return err
 		}
 	}
+	view := nt3dclod.View{Matrix: frame.Matrix, Eye: frame.Eye, Perspective: frame.Perspective, Width: frame.Width, Height: frame.Height, Margin: 2}
+	if err := ex.points.Encode(ex.dev, f.Encoder, view, []nt3dclod.Level{{Range: 4, Fraction: 1}, {Fraction: 0.5}}, 6); err != nil {
+		return err
+	}
 	return session.Encode(frame, f.Encoder, target)
 }
 
@@ -340,6 +391,10 @@ func (ex *hostGPUExtras) release() {
 		b.Release()
 	}
 	ex.buffers = nil
+	if ex.points != nil {
+		ex.points.Release()
+		ex.points = nil
+	}
 	if ex.module != nil {
 		ex.module.Release()
 		ex.module = nil

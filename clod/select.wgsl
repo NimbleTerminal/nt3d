@@ -21,7 +21,7 @@ fn rangeAt(i:u32)->f32 { return params.ranges[i/4u][i%4u]; }
 fn fractionAt(i:u32)->f32 { return params.fractions[i/4u][i%4u]; }
 
 fn outside(lo:vec3<f32>, hi:vec3<f32>)->bool {
- var common=0x3fu;
+ var beyond=0x3fu; // The sides every corner so far is beyond.
  for (var i=0u; i<8u; i++) {
   var p=lo;
   if (i&1u)!=0u { p.x=hi.x; }
@@ -35,8 +35,8 @@ fn outside(lo:vec3<f32>, hi:vec3<f32>)->bool {
   if c.y > c.w*(1.0+params.pad.y) { sides|=8u; }
   if c.z < 0.0 { sides|=16u; }
   if c.z > c.w { sides|=32u; }
-  common&=sides;
-  if common==0u { return false; }
+  beyond&=sides;
+  if beyond==0u { return false; }
  }
  return true;
 }
