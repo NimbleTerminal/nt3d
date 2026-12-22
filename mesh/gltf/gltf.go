@@ -97,10 +97,8 @@ func Decode(data []byte, o *nt3dmesh.Options) (*nt3dmesh.Model, error) {
 	if int64(len(data)) > o.ByteLimit() {
 		return nil, fmt.Errorf("%w: glTF file", nt3dmesh.ErrTooLarge)
 	}
-	d := &gltfDecoder{o: o, m: &nt3dmesh.Model{Format: GLTF}, budget: o.TriangleBudget(), assetBudget: o.TriangleBudget(), warned: map[string]bool{}}
-	// The caches are made here, before anything copies the decoder: the
-	// asset is read one primitive at a time through a copy (sceneAsset), and
-	// the copies share what any of them has decoded only through one map.
+	d := &gltfDecoder{o: o, m: &nt3dmesh.Model{Format: GLTF}, warned: map[string]bool{}}
+	d.flatTotals.triangles, d.assetTotals.triangles = o.TriangleBudget(), o.TriangleBudget()
 	d.images, d.imageSources, d.twoChannelTex = map[int]image.Image{}, map[int]decodedSource{}, map[int]bool{}
 	d.textures, d.normalTextures, d.ormTextures = map[int]*nt3d.Texture{}, map[int]*nt3d.Texture{}, map[[2]int]*nt3d.Texture{}
 	d.nodeInst = map[int]nodeInstances{}
@@ -172,18 +170,13 @@ type gltfDecoder struct {
 	flatSplats *nt3dmesh.ByteBudget
 	budgetErr  error
 	depth      int
-	capture    bool
-	assetMode  bool
-	sources    [][]uint32
 	doc        *gltf.Document
 	o          *nt3dmesh.Options
 	m          *nt3dmesh.Model
-	budget     *nt3dmesh.TriangleBudget
-	// The asset pass reads each primitive with a decoder of its own, and
-	// totals what they held here, so that the model's limits hold when the
-	// flat pass that also enforces them is skipped (Options.AssetOnly).
-	assetBudget             *nt3dmesh.TriangleBudget
-	assetPoints, assetLines int
+	// Each pass counts for itself: the flat one a primitive for every place
+	// it is shown, and may be skipped (Options.AssetOnly), and the asset's
+	// once for all the nodes that share it.
+	flatTotals, assetTotals modelTotals
 	assetShows              bool // The asset has a node that shows something.
 	files                   sideFiles
 	images                  map[int]image.Image
@@ -195,7 +188,6 @@ type gltfDecoder struct {
 	nodeInst                map[int]nodeInstances
 	lights                  []punctualLight
 	variantNames            []string
-	primVariants            map[int]*nt3d.Material
 	docMeta                 *docStructuralMeta
 	objectFeatures          []*nt3dmesh.PieceFeatureBinding
 	assetFeatures           []*nt3dmesh.PieceFeatureBinding
@@ -205,8 +197,36 @@ type gltfDecoder struct {
 	// otherwise.
 	unshift mat4
 	visits  int
-	points  int // Across the model, within maxPoints.
-	lines   int // Line ends across the model, within maxLineVertices.
+}
+
+// modelTotals is what a pass over the document's primitives has made so far,
+// counted against the model's limits as it is made.
+type modelTotals struct {
+	triangles *nt3dmesh.TriangleBudget
+	points    int // Within maxPoints.
+	lines     int // Line ends, within maxLineVertices.
+}
+
+// primitiveView is how a pass wants a primitive read.
+type primitiveView struct {
+	world    mat4         // Where to place it.
+	totals   *modelTotals // What it counts toward.
+	variants bool         // Read its KHR_materials_variants materials, too.
+	sources  bool         // Keep the source vertex of each vertex made.
+}
+
+// decodedPrimitive is what one mesh primitive decodes to.
+type decodedPrimitive struct {
+	pieces   []primitivePiece
+	variants map[int]*nt3d.Material // By variant, for all the pieces.
+}
+
+// primitivePiece is an object made of a primitive: the whole of it, or a
+// part where it is more than one geometry holds.
+type primitivePiece struct {
+	object  nt3dmesh.Object
+	feature *nt3dmesh.PieceFeatureBinding // Its features' source, if it has any.
+	sources []uint32                      // By vertex, the primitive's own: what morph targets and skins are indexed by.
 }
 
 func (d *gltfDecoder) warn(format string, a ...any) {
@@ -441,14 +461,14 @@ func (d *gltfDecoder) node(i int, parent mat4, onPath []bool) error {
 					return fmt.Errorf("nt3dmesh: glTF node %d has a non-finite instance transform", i)
 				}
 				for _, p := range mesh.Primitives {
-					if err := d.primitive(name, p, instWorld); err != nil {
+					if err := d.flatPrimitive(name, p, instWorld); err != nil {
 						return err
 					}
 				}
 			}
 		} else {
 			for _, p := range mesh.Primitives {
-				if err := d.primitive(name, p, world); err != nil {
+				if err := d.flatPrimitive(name, p, world); err != nil {
 					return err
 				}
 			}
@@ -464,6 +484,20 @@ func (d *gltfDecoder) node(i int, parent mat4, onPath []bool) error {
 	return nil
 }
 
+// flatPrimitive adds a primitive to the model's flat objects, placed by
+// world.
+func (d *gltfDecoder) flatPrimitive(name string, p *gltf.Primitive, world mat4) error {
+	got, err := d.primitive(name, p, primitiveView{world: world, totals: &d.flatTotals})
+	if err != nil {
+		return err
+	}
+	for _, piece := range got.pieces {
+		d.m.Objects = append(d.m.Objects, piece.object)
+		d.objectFeatures = append(d.objectFeatures, piece.feature)
+	}
+	return nil
+}
+
 // accessor finds an accessor, bounding the count the reader will allocate.
 func (d *gltfDecoder) accessor(index int, what string) (*gltf.Accessor, error) {
 	if index < 0 || index >= len(d.doc.Accessors) {
@@ -473,7 +507,7 @@ func (d *gltfDecoder) accessor(index int, what string) (*gltf.Accessor, error) {
 	if a == nil {
 		return nil, fmt.Errorf("nt3dmesh: nil glTF %s accessor %d", what, index)
 	}
-	if a.Count < 0 || a.Count > 3*d.budget.Limit()+3 {
+	if a.Count < 0 || a.Count > 3*d.o.TriangleLimit()+3 {
 		return nil, fmt.Errorf("%w: glTF %s has %d elements", nt3dmesh.ErrTooManyTriangles, what, a.Count)
 	}
 	if err := d.decoded.Take(int64(a.Count)*64, "glTF "+what+" decoded"); err != nil {
@@ -803,8 +837,8 @@ func srgb8(v float64) uint8 {
 	return uint8(v*255 + .5)
 }
 
-// primitive adds one mesh primitive as objects, placed by world.
-func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) error {
+// primitive decodes one mesh primitive as view asks.
+func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, view primitiveView) (*decodedPrimitive, error) {
 	attr := func(key string) (*gltf.Accessor, bool, error) {
 		i, ok := p.Attributes[key]
 		if !ok {
@@ -813,33 +847,33 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 		a, err := d.accessor(i, key)
 		return a, err == nil, err
 	}
-	if splats, err := d.gaussians(name, p, world); splats || err != nil {
-		return err
+	if splats, err := d.gaussians(name, p, view.world); splats != nil || err != nil {
+		return splats, err
 	}
 	position, ok, err := attr(gltf.POSITION)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !ok {
 		d.warn("a primitive of %s has no positions", name)
-		return nil
+		return &decodedPrimitive{}, nil
 	}
 	positions, err := d.readPositions(position)
 	if err != nil {
-		return fmt.Errorf("nt3dmesh: glTF %s positions: %w", name, err)
+		return nil, fmt.Errorf("nt3dmesh: glTF %s positions: %w", name, err)
 	}
 	var indices []uint32
 	if p.Indices != nil {
 		a, err := d.accessor(*p.Indices, "indices")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if indices, err = modeler.ReadIndices(d.doc, a, nil); err != nil {
-			return fmt.Errorf("nt3dmesh: glTF %s indices: %w", name, err)
+			return nil, fmt.Errorf("nt3dmesh: glTF %s indices: %w", name, err)
 		}
 		for _, i := range indices {
 			if int(i) >= len(positions) {
-				return fmt.Errorf("nt3dmesh: glTF %s index %d is past its %d vertices", name, i, len(positions))
+				return nil, fmt.Errorf("nt3dmesh: glTF %s index %d is past its %d vertices", name, i, len(positions))
 			}
 		}
 	} else {
@@ -850,16 +884,15 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 	}
 	l := d.look(p.Material)
 	if l.err != nil {
-		return l.err
+		return nil, l.err
 	}
-	d.primVariants = nil
 	var varEntries []variantEntry
 	var varLooks []gltfLook
 	isTriangles := p.Mode == gltf.PrimitiveTriangles || p.Mode == gltf.PrimitiveTriangleStrip || p.Mode == gltf.PrimitiveTriangleFan
-	if d.assetMode {
+	if view.variants {
 		varEntries, err = d.primitiveVariants(p)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if len(varEntries) > 0 && !isTriangles {
 			d.warn("%s: KHR_materials_variants on points or lines is ignored", name)
@@ -870,7 +903,7 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 			for k, ve := range varEntries {
 				vl := d.look(&ve.material)
 				if vl.err != nil {
-					return vl.err
+					return nil, vl.err
 				}
 				varLooks[k] = vl
 			}
@@ -882,22 +915,25 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 			anyNormal = true
 		}
 	}
-	featSrc, err := d.compilePrimitiveFeatures(name, p, positions, world)
+	featSrc, err := d.compilePrimitiveFeatures(name, p, positions, view.world)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	b := &gltfBuilder{
 		d:            d,
+		out:          &decodedPrimitive{},
+		totals:       view.totals,
+		keepSources:  view.sources,
 		name:         name,
 		look:         l,
-		world:        world,
+		world:        view.world,
 		positions:    positions,
 		useBaseColor: len(varEntries) > 0,
 		anyNormal:    anyNormal,
 		featureSrc:   featSrc,
 	}
 	if a, ok, err := attr(gltf.NORMAL); err != nil {
-		return err
+		return nil, err
 	} else if ok {
 		if b.normals, err = d.readNormals(a); err != nil || len(b.normals) != len(positions) {
 			d.warn("%s: unreadable normals are computed", name)
@@ -905,12 +941,12 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 		}
 		for _, n := range b.normals {
 			if !nt3dmesh.ValidCoordinate(n[0], n[1], n[2]) {
-				return fmt.Errorf("nt3dmesh: glTF %s has a non-finite normal", name)
+				return nil, fmt.Errorf("nt3dmesh: glTF %s has a non-finite normal", name)
 			}
 		}
 	}
 	if a, ok, err := attr(gltf.COLOR_0); err != nil {
-		return err
+		return nil, err
 	} else if ok {
 		if b.colors, err = modeler.ReadColor64(d.doc, a, nil); err != nil || len(b.colors) != len(positions) {
 			d.warn("%s: unreadable vertex colors are passed over", name)
@@ -919,7 +955,7 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 	}
 	if b.anyNormal {
 		if a, ok, err := attr(gltf.TANGENT); err != nil {
-			return err
+			return nil, err
 		} else if ok {
 			tangents, err := d.readTangents(a)
 			if err != nil || len(tangents) != len(positions) {
@@ -928,7 +964,7 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 				b.tangents = make([]nt3d.Tangent, len(tangents))
 				for i, t := range tangents {
 					if !nt3dmesh.ValidCoordinate(t[0], t[1], t[2]) || !nt3dmesh.ValidCoordinate(t[3], 0, 0) {
-						return fmt.Errorf("nt3dmesh: glTF %s has a non-finite tangent", name)
+						return nil, fmt.Errorf("nt3dmesh: glTF %s has a non-finite tangent", name)
 					}
 					b.tangents[i] = nt3d.Tangent{Direction: nt3dmath.Vec3{X: t[0], Y: t[1], Z: t[2]}, W: 1}
 					if t[3] < 0 {
@@ -962,7 +998,7 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 	if l.texture != nil {
 		b.uv, err = readUV(l.mapping)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if b.uv == nil {
 			b.look.texture = nil
@@ -991,15 +1027,15 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 		return nil
 	}
 	if err := shareUV(l.orm, &b.look.orm, l.ormMapping, "ORM texture"); err != nil {
-		return err
+		return nil, err
 	}
 	if err := shareUV(l.emissiveMap, &b.look.emissiveMap, l.emissiveMapping, "emissive texture"); err != nil {
-		return err
+		return nil, err
 	}
 	if l.normal != nil {
 		normalUV, err := readUV(l.normalMapping)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if normalUV == nil {
 			b.look.normal = nil
@@ -1012,18 +1048,18 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 	for k := range varLooks {
 		vl := &varLooks[k]
 		if err := shareUV(vl.texture, &vl.texture, vl.mapping, "variant texture"); err != nil {
-			return err
+			return nil, err
 		}
 		if err := shareUV(vl.orm, &vl.orm, vl.ormMapping, "variant ORM texture"); err != nil {
-			return err
+			return nil, err
 		}
 		if err := shareUV(vl.emissiveMap, &vl.emissiveMap, vl.emissiveMapping, "variant emissive texture"); err != nil {
-			return err
+			return nil, err
 		}
 		if vl.normal != nil {
 			normalUV, err := readUV(vl.normalMapping)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if normalUV == nil {
 				vl.normal = nil
@@ -1045,19 +1081,23 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 		}
 	}
 	if len(varEntries) > 0 {
-		d.primVariants = make(map[int]*nt3d.Material, len(varEntries))
+		b.out.variants = make(map[int]*nt3d.Material, len(varEntries))
 		for k, ve := range varEntries {
-			d.primVariants[ve.variant] = d.lookMaterial(varLooks[k], b.colors != nil, true)
+			b.out.variants[ve.variant] = d.lookMaterial(varLooks[k], b.colors != nil, true)
 		}
 	}
 	switch p.Mode {
 	case gltf.PrimitiveTriangles, gltf.PrimitiveTriangleStrip, gltf.PrimitiveTriangleFan:
-		return b.triangles(gltfTriangles(p.Mode, indices))
+		err = b.triangles(gltfTriangles(p.Mode, indices))
 	case gltf.PrimitivePoints:
-		return b.points(indices)
+		err = b.points(indices)
 	default:
-		return b.lines(lineSegments(p.Mode, indices))
+		err = b.lines(lineSegments(p.Mode, indices))
 	}
+	if err != nil {
+		return nil, err
+	}
+	return b.out, nil
 }
 
 // gltfTriangles turns strips and fans into a triangle list.
@@ -1100,6 +1140,9 @@ func lineSegments(mode gltf.PrimitiveMode, v []uint32) []uint32 {
 // gltfBuilder turns one primitive's vertices into objects.
 type gltfBuilder struct {
 	d            *gltfDecoder
+	out          *decodedPrimitive
+	totals       *modelTotals
+	keepSources  bool
 	name         string
 	look         gltfLook
 	world        mat4
@@ -1114,13 +1157,12 @@ type gltfBuilder struct {
 	// Generated frames, per corner of the triangle list, placed by world
 	// for a front face, and which of its source vertex's distinct frames
 	// each corner has: corners that differ split the vertex.
-	corners         []nt3d.Tangent
-	variants        []uint16
-	material        *nt3d.Material
-	piece           *nt3dmesh.Object
-	featureSrc      *nt3dmesh.PrimitiveFeatureSource
-	curFeaturePiece *nt3dmesh.PieceFeatureBinding
-	remap           map[remapKey]uint32 // Source vertex to the piece's.
+	corners    []nt3d.Tangent
+	variants   []uint16
+	material   *nt3d.Material
+	featureSrc *nt3dmesh.PrimitiveFeatureSource
+	piece      *primitivePiece     // The one being filled, out's last.
+	remap      map[remapKey]uint32 // Source vertex to the piece's.
 }
 
 // remapKey names a piece vertex: its source vertex and which of its tangent
@@ -1268,19 +1310,14 @@ func (d *gltfDecoder) lookMaterial(l gltfLook, hasColors, useBaseColor bool) *nt
 	return &m
 }
 
-// start begins a new piece of the object.
+// start begins a new piece of the primitive.
 func (b *gltfBuilder) start() {
-	if b.d.capture {
-		b.d.sources = append(b.d.sources, nil)
-	}
+	piece := primitivePiece{object: nt3dmesh.Object{Name: b.name, Material: b.look.name, Geometry: nt3d.Geometry{Material: b.material}}}
 	if b.featureSrc != nil {
-		b.curFeaturePiece = &nt3dmesh.PieceFeatureBinding{Source: b.featureSrc}
-	} else {
-		b.curFeaturePiece = nil
+		piece.feature = &nt3dmesh.PieceFeatureBinding{Source: b.featureSrc}
 	}
-	b.d.objectFeatures = append(b.d.objectFeatures, b.curFeaturePiece)
-	b.d.m.Objects = append(b.d.m.Objects, nt3dmesh.Object{Name: b.name, Material: b.look.name, Geometry: nt3d.Geometry{Material: b.material}})
-	b.piece = &b.d.m.Objects[len(b.d.m.Objects)-1]
+	b.out.pieces = append(b.out.pieces, piece)
+	b.piece = &b.out.pieces[len(b.out.pieces)-1]
 	b.remap = map[remapKey]uint32{}
 }
 
@@ -1294,7 +1331,6 @@ func (b *gltfBuilder) place(i uint32) (nt3dmath.Vec3, error) {
 
 func (b *gltfBuilder) triangles(v []uint32) error {
 	b.material = b.nt3dMaterial()
-	first := len(b.d.m.Objects)
 	mirror := b.world.Determinant3() < 0 // Mirroring turns faces inside out; turn them back.
 	if b.anyNormal && b.tangents == nil {
 		b.generateTangents(v, mirror)
@@ -1317,7 +1353,7 @@ func (b *gltfBuilder) triangles(v []uint32) error {
 			}
 		}
 		// Faces count against the limit as they are kept.
-		if err := b.d.budget.Take(1); err != nil {
+		if err := b.totals.triangles.Take(1); err != nil {
 			return err
 		}
 		at := [3]int{t, t + 1, t + 2}
@@ -1328,8 +1364,8 @@ func (b *gltfBuilder) triangles(v []uint32) error {
 			return err
 		}
 	}
-	for i := first; i < len(b.d.m.Objects); i++ {
-		g := &b.d.m.Objects[i].Geometry
+	for i := range b.out.pieces {
+		g := &b.out.pieces[i].object.Geometry
 		g.Bounds = nt3d.GeometryBounds(*g)
 	}
 	return nil
@@ -1405,7 +1441,7 @@ func (b *gltfBuilder) face(tri [3]uint32, at [3]int) error {
 		// Tangents or independent normal UVs take an extension record.
 		limit = min(limit, nt3d.MeshTriangleLimit()/2)
 	}
-	if b.piece == nil || len(b.piece.Geometry.Indices) >= 3*limit {
+	if b.piece == nil || len(b.piece.object.Geometry.Indices) >= 3*limit {
 		b.start()
 	}
 	var corners [3]nt3dmath.Vec3
@@ -1420,7 +1456,7 @@ func (b *gltfBuilder) face(tri [3]uint32, at [3]int) error {
 	if flat.Dot(flat) > 0 {
 		flat = flat.Normalize()
 	}
-	g := &b.piece.Geometry
+	g := &b.piece.object.Geometry
 	for k, i := range tri {
 		key := remapKey{index: i}
 		var tangent *nt3d.Tangent
@@ -1453,11 +1489,10 @@ func (b *gltfBuilder) face(tri [3]uint32, at [3]int) error {
 		}
 		g.Indices = append(g.Indices, j)
 		g.Vertices = append(g.Vertices, nt3d.Vertex{Position: corners[k], Normal: n, Color: c})
-		if b.d.capture {
-			last := len(b.d.sources) - 1
-			b.d.sources[last] = append(b.d.sources[last], i)
+		if b.keepSources {
+			b.piece.sources = append(b.piece.sources, i)
 		}
-		b.piece.Plain = append(b.piece.Plain, plain)
+		b.piece.object.Plain = append(b.piece.object.Plain, plain)
 		if b.normalUV != nil {
 			g.NormalUV = append(g.NormalUV, nt3d.UV{U: b.normalUV[i][0], V: b.normalUV[i][1]})
 		}
@@ -1468,8 +1503,8 @@ func (b *gltfBuilder) face(tri [3]uint32, at [3]int) error {
 			g.Tangents = append(g.Tangents, *tangent)
 		}
 	}
-	if b.curFeaturePiece != nil {
-		b.curFeaturePiece.TriCorners = append(b.curFeaturePiece.TriCorners, tri)
+	if b.piece.feature != nil {
+		b.piece.feature.TriCorners = append(b.piece.feature.TriCorners, tri)
 	}
 	return nil
 }
@@ -1478,11 +1513,11 @@ func (b *gltfBuilder) face(tri [3]uint32, at [3]int) error {
 var maxPoints = nt3d.PointLimit
 
 func (b *gltfBuilder) points(v []uint32) error {
-	if b.d.points += len(v); b.d.points > maxPoints() {
+	if b.totals.points += len(v); b.totals.points > maxPoints() {
 		return fmt.Errorf("%w: glTF has more than %d points", nt3dmesh.ErrTooComplex, maxPoints())
 	}
 	b.start()
-	g := &b.piece.Geometry
+	g := &b.piece.object.Geometry
 	for _, i := range v {
 		p, err := b.place(i)
 		if err != nil {
@@ -1491,19 +1526,19 @@ func (b *gltfBuilder) points(v []uint32) error {
 		c, _ := b.color(i)
 		g.Points = append(g.Points, nt3d.Point{Position: p, Radius: 2, Color: c})
 	}
-	if b.curFeaturePiece != nil {
-		b.curFeaturePiece.PointVertices = slices.Clone(v)
+	if b.piece.feature != nil {
+		b.piece.feature.PointVertices = slices.Clone(v)
 	}
 	g.Bounds = nt3d.GeometryBounds(*g)
 	return nil
 }
 
 func (b *gltfBuilder) lines(v []uint32) error {
-	if b.d.lines += len(v); b.d.lines > maxLineVertices {
+	if b.totals.lines += len(v); b.totals.lines > maxLineVertices {
 		return fmt.Errorf("%w: glTF has more than %d line ends", nt3dmesh.ErrTooComplex, maxLineVertices)
 	}
 	b.start()
-	g := &b.piece.Geometry
+	g := &b.piece.object.Geometry
 	for _, i := range v {
 		p, err := b.place(i)
 		if err != nil {
@@ -1512,9 +1547,9 @@ func (b *gltfBuilder) lines(v []uint32) error {
 		c, _ := b.color(i)
 		g.Lines = append(g.Lines, nt3d.Vertex{Position: p, Color: c})
 	}
-	if b.curFeaturePiece != nil {
+	if b.piece.feature != nil {
 		for k := 0; k+1 < len(v); k += 2 {
-			b.curFeaturePiece.LineSegments = append(b.curFeaturePiece.LineSegments, [2]uint32{v[k], v[k+1]})
+			b.piece.feature.LineSegments = append(b.piece.feature.LineSegments, [2]uint32{v[k], v[k+1]})
 		}
 	}
 	g.Bounds = nt3d.GeometryBounds(*g)

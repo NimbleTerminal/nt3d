@@ -97,6 +97,36 @@ func TestAssetOnlyHonorsTheTriangleLimit(t *testing.T) {
 	}
 }
 
+// Every limit is the model's and not one primitive's: an asset-only decode
+// counts triangles, points and line ends across primitives, as the flat pass
+// does, and takes a model that is exactly at the limit.
+func TestAssetOnlyCountsLimitsAcrossPrimitives(t *testing.T) {
+	defer func(n func() int) { maxPoints = n }(maxPoints)
+	maxPoints = func() int { return 10 }
+	cloud := func(n int) prim { return prim{positions: make([][3]float32, n), mode: gltf.PrimitivePoints} }
+	ends := func(n int) prim { return prim{positions: make([][3]float32, n), mode: gltf.PrimitiveLines} }
+	for _, c := range []struct {
+		what         string
+		within, over []prim
+		want         error
+	}{
+		{"triangles", []prim{upTriangle, upTriangle}, []prim{upTriangle, upTriangle, upTriangle}, nt3dmesh.ErrTooManyTriangles},
+		{"points", []prim{cloud(5), cloud(5)}, []prim{cloud(5), cloud(6)}, nt3dmesh.ErrTooComplex},
+		{"line ends", []prim{ends(maxLineVertices / 2), ends(maxLineVertices / 2)}, []prim{ends(maxLineVertices / 2), ends(maxLineVertices/2 + 2)}, nt3dmesh.ErrTooComplex},
+	} {
+		o := &nt3dmesh.Options{AssetOnly: true, MaxTriangles: 2}
+		if c.want != nt3dmesh.ErrTooManyTriangles {
+			o.MaxTriangles = 0
+		}
+		if _, err := Decode(glb(t, gltfDoc(c.within...)), o); err != nil {
+			t.Errorf("%s at the limit, in two primitives: %v", c.what, err)
+		}
+		if _, err := Decode(glb(t, gltfDoc(c.over...)), o); !errors.Is(err, c.want) {
+			t.Errorf("%s over the limit, but not in any one primitive: error %v, want %v", c.what, err, c.want)
+		}
+	}
+}
+
 // A scene with nothing in it is refused either way.
 func TestAssetOnlyRefusesAnEmptyScene(t *testing.T) {
 	doc := gltf.NewDocument()

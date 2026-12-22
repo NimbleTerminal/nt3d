@@ -42,22 +42,18 @@ func (d *gltfDecoder) unshiftKeys(values []float32, cubic bool) {
 	}
 }
 
-// assetTake counts what one primitive's decoder read toward the asset's
-// totals, and refuses a model past its limits.
-func (d *gltfDecoder) assetTake(temp *gltfDecoder) error {
-	if err := d.assetBudget.Take(temp.budget.Used()); err != nil {
-		return err
+// assetPrimitive decodes a primitive for the asset: in its own space, where
+// the asset's nodes place it, and with its material variants. sources keeps
+// what a deformed primitive's morph targets and skin are indexed by.
+func (d *gltfDecoder) assetPrimitive(name string, p *gltf.Primitive, sources bool) (*decodedPrimitive, error) {
+	got, err := d.primitive(name, p, primitiveView{world: mat4(gltf.DefaultMatrix), totals: &d.assetTotals, variants: true, sources: sources})
+	if err != nil {
+		return nil, err
 	}
-	if d.assetPoints += temp.points; d.assetPoints > maxPoints() {
-		return fmt.Errorf("%w: glTF has more than %d points", nt3dmesh.ErrTooComplex, maxPoints())
-	}
-	if d.assetLines += temp.lines; d.assetLines > maxLineVertices {
-		return fmt.Errorf("%w: glTF has more than %d line ends", nt3dmesh.ErrTooComplex, maxLineVertices)
-	}
-	if len(temp.m.Objects) > 0 {
+	if len(got.pieces) > 0 {
 		d.assetShows = true
 	}
-	return nil
+	return got, nil
 }
 
 func (d *gltfDecoder) sceneAsset() error {
@@ -214,33 +210,17 @@ func (d *gltfDecoder) sceneAsset() error {
 				key := [2]int{*n.Mesh, pi}
 				pieces, cached := staticPieces[key]
 				if !cached {
-					temp := *d
-					temp.m = &nt3dmesh.Model{}
-					temp.capture = false
-					temp.assetMode = true
-					temp.primVariants = nil
-					temp.objectFeatures = nil
-					temp.points, temp.lines = 0, 0
-					temp.sources = nil
-					temp.budget = d.o.TriangleBudget()
 					primName := mesh.Name
 					if primName == "" {
 						primName = n.Name
 					}
-					if err := temp.primitive(primName, p, mat4(gltf.DefaultMatrix)); err != nil {
+					got, err := d.assetPrimitive(primName, p, false)
+					if err != nil {
 						return err
 					}
-					if err := d.assetTake(&temp); err != nil {
-						return err
-					}
-					d.m.Warnings = append(d.m.Warnings, temp.m.Warnings...)
-					pieces = make([]cachedMeshPiece, 0, len(temp.m.Objects))
-					for objIdx, obj := range temp.m.Objects {
-						g := obj.Geometry
-						var feat *nt3dmesh.PieceFeatureBinding
-						if objIdx < len(temp.objectFeatures) {
-							feat = temp.objectFeatures[objIdx]
-						}
+					pieces = make([]cachedMeshPiece, 0, len(got.pieces))
+					for _, piece := range got.pieces {
+						g := piece.object.Geometry
 						if err := d.decoded.Take(int64(len(g.Vertices)+len(g.Points)+len(g.Lines))*64, "glTF meshes decoded"); err != nil {
 							return err
 						}
@@ -249,10 +229,10 @@ func (d *gltfDecoder) sceneAsset() error {
 							if err != nil {
 								return err
 							}
-							pieces = append(pieces, cachedMeshPiece{shared: sg, variants: temp.primVariants, feature: feat})
+							pieces = append(pieces, cachedMeshPiece{shared: sg, variants: got.variants, feature: piece.feature})
 						} else {
 							gCopy := g
-							pieces = append(pieces, cachedMeshPiece{geometry: &gCopy, variants: temp.primVariants, feature: feat})
+							pieces = append(pieces, cachedMeshPiece{geometry: &gCopy, variants: got.variants, feature: piece.feature})
 						}
 					}
 					staticPieces[key] = pieces
@@ -288,22 +268,10 @@ func (d *gltfDecoder) sceneAsset() error {
 			if (n.Skin != nil || len(p.Targets) > 0) && p.Mode != gltf.PrimitiveTriangles && p.Mode != gltf.PrimitiveTriangleStrip && p.Mode != gltf.PrimitiveTriangleFan {
 				return fmt.Errorf("nt3dmesh: deformation requires triangle primitives")
 			}
-			temp := *d
-			temp.m = &nt3dmesh.Model{}
-			temp.capture = n.Skin != nil || len(p.Targets) > 0
-			temp.assetMode = true
-			temp.primVariants = nil
-			temp.objectFeatures = nil
-			temp.points, temp.lines = 0, 0
-			temp.sources = nil
-			temp.budget = d.o.TriangleBudget()
-			if err := temp.primitive(n.Name, p, mat4(gltf.DefaultMatrix)); err != nil {
+			got, err := d.assetPrimitive(n.Name, p, true)
+			if err != nil {
 				return err
 			}
-			if err := d.assetTake(&temp); err != nil {
-				return err
-			}
-			d.m.Warnings = append(d.m.Warnings, temp.m.Warnings...)
 			var morphs []nt3d.MorphTarget
 			for _, target := range p.Targets {
 				mt := nt3d.MorphTarget{}
@@ -414,15 +382,14 @@ func (d *gltfDecoder) sceneAsset() error {
 					return fmt.Errorf("nt3dmesh: more than four joint influences are unsupported")
 				}
 			}
-			for oi, obj := range temp.m.Objects {
-				g := obj.Geometry
+			for _, piece := range got.pieces {
+				g := piece.object.Geometry
 				var def *nt3d.Deformation
 				if len(morphs) > 0 || sk != nil {
 					def = &nt3d.Deformation{Weights: w, Skeleton: sk}
-					origins := temp.sources[oi]
 					for _, mt := range morphs {
 						out := nt3d.MorphTarget{}
-						for _, src := range origins {
+						for _, src := range piece.sources {
 							if len(mt.Positions) > 0 {
 								if int(src) >= len(mt.Positions) {
 									return fmt.Errorf("nt3dmesh: short morph target")
@@ -445,7 +412,7 @@ func (d *gltfDecoder) sceneAsset() error {
 						def.Morphs = append(def.Morphs, out)
 					}
 					if sk != nil {
-						for _, src := range origins {
+						for _, src := range piece.sources {
 							if int(src) >= len(influences) {
 								return fmt.Errorf("nt3dmesh: short skin attributes")
 							}
@@ -467,19 +434,17 @@ func (d *gltfDecoder) sceneAsset() error {
 						defCopy = &dCopy
 					}
 					an := nt3d.AssetNode{
-						Name:             obj.Name,
+						Name:             piece.object.Name,
 						Parent:           ids[ni],
 						Local:            localMat,
 						Geometry:         &gCopy,
 						Deformation:      defCopy,
-						VariantMaterials: maps.Clone(temp.primVariants),
+						VariantMaterials: maps.Clone(got.variants),
 					}
 					nodeIdx := len(asset.Nodes)
 					meshes[ni] = append(meshes[ni], nodeIdx)
 					asset.Nodes = append(asset.Nodes, an)
-					if oi < len(temp.objectFeatures) {
-						d.setAssetNodeFeature(nodeIdx, temp.objectFeatures[oi])
-					}
+					d.setAssetNodeFeature(nodeIdx, piece.feature)
 				}
 			}
 		}

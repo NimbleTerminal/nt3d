@@ -23,8 +23,8 @@ import (
 // prefix of its attributes.
 const gaussianSplatting = "KHR_gaussian_splatting"
 
-// gaussians reads a KHR_gaussian_splatting primitive as a Gaussian cloud and
-// reports whether p was one. The extension stores what a 3DGS file does in
+// gaussians reads a KHR_gaussian_splatting primitive as a Gaussian cloud, or
+// returns nil when p is not one. The extension stores what a 3DGS file does in
 // plainer units: a unit x, y, z, w quaternion, linear scales, linear
 // opacity, and real spherical-harmonic coefficients of the color, the
 // degree-0 one giving the color at rest as 0.5 + Y00 times it.
@@ -36,16 +36,16 @@ const gaussianSplatting = "KHR_gaussian_splatting"
 //
 // A kernel other than "ellipse" is not drawn as splats: the primitive falls
 // back to plain points, as the extension allows a renderer that does not
-// know it, and false is returned with a warning.
-func (d *gltfDecoder) gaussians(name string, p *gltf.Primitive, world mat4) (bool, error) {
-	fail := func(format string, a ...any) (bool, error) {
-		return false, fmt.Errorf("nt3dmesh: glTF %s splats: %s", name, fmt.Sprintf(format, a...))
+// know it, and nil is returned with a warning.
+func (d *gltfDecoder) gaussians(name string, p *gltf.Primitive, world mat4) (*decodedPrimitive, error) {
+	fail := func(format string, a ...any) (*decodedPrimitive, error) {
+		return nil, fmt.Errorf("nt3dmesh: glTF %s splats: %s", name, fmt.Sprintf(format, a...))
 	}
 	// The draft that came before the ratified extension put the SPZ payload
 	// on the primitive itself.
 	var legacy spzCompression
 	if ok, err := decodeExtension(p.Extensions, "KHR_spz_gaussian_splats_compression", &legacy); err != nil {
-		return false, err
+		return nil, err
 	} else if ok {
 		return d.spzSplats(name, p, world, legacy)
 	}
@@ -56,7 +56,7 @@ func (d *gltfDecoder) gaussians(name string, p *gltf.Primitive, world mat4) (boo
 	}
 	ok, err := decodeExtension(p.Extensions, gaussianSplatting, &ext)
 	if err != nil || !ok {
-		return false, err
+		return nil, err
 	}
 	if p.Mode != gltf.PrimitivePoints {
 		return fail("a %s primitive must be POINTS", gaussianSplatting)
@@ -66,7 +66,7 @@ func (d *gltfDecoder) gaussians(name string, p *gltf.Primitive, world mat4) (boo
 	}
 	if *ext.Kernel != "ellipse" {
 		d.warn("%s: splat kernel %q is not drawn; showing plain points", name, *ext.Kernel)
-		return false, nil
+		return nil, nil
 	}
 	// Colors are drawn as display sRGB, which is what a trained capture
 	// holds. Linear coefficients cannot be converted exactly, harmonics
@@ -91,7 +91,7 @@ func (d *gltfDecoder) gaussians(name string, p *gltf.Primitive, world mat4) (boo
 	}
 	positionAccessor, err := d.accessor(position, gltf.POSITION)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	positions, err := d.readPositions(positionAccessor)
 	if err != nil {
@@ -139,25 +139,25 @@ func (d *gltfDecoder) gaussians(name string, p *gltf.Primitive, world mat4) (boo
 	}
 	// What is held decoded: 16 floats of geometry a splat.
 	if err := d.splatBudget().Take(int64(n)*64, "glTF splats decoded"); err != nil {
-		return false, err
+		return nil, err
 	}
 	raw, normalized, err := read("ROTATION", gltf.AccessorVec4)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	rotations, err := splatRotations(raw, normalized)
 	if err != nil {
 		return fail("ROTATION: %v", err)
 	}
 	if raw, normalized, err = read("SCALE", gltf.AccessorVec3); err != nil {
-		return false, err
+		return nil, err
 	}
 	scales, err := convertVec3(raw, normalized)
 	if err != nil {
 		return fail("SCALE: %v", err)
 	}
 	if raw, normalized, err = read("OPACITY", gltf.AccessorScalar); err != nil {
-		return false, err
+		return nil, err
 	}
 	opacities, err := splatOpacities(raw, normalized)
 	if err != nil {
@@ -177,13 +177,13 @@ func (d *gltfDecoder) gaussians(name string, p *gltf.Primitive, world mat4) (boo
 			key := fmt.Sprintf("SH_DEGREE_%d_COEF_%d", degree, m)
 			a, err := attr(key, gltf.AccessorVec3)
 			if err != nil {
-				return false, err
+				return nil, err
 			}
 			if a.ComponentType != gltf.ComponentFloat || a.Normalized {
 				return fail("%s must be float", key)
 			}
 			if err := d.splatBudget().Take(int64(n)*12, "glTF splat harmonics decoded"); err != nil {
-				return false, err
+				return nil, err
 			}
 			raw, err := modeler.ReadAccessor(d.doc, a, nil)
 			if err != nil {
@@ -234,7 +234,7 @@ func (d *gltfDecoder) gaussians(name string, p *gltf.Primitive, world mat4) (boo
 		}
 	}
 	if err := d.indexSplats(name, p, &g); err != nil {
-		return false, err
+		return nil, err
 	}
 	g.Bounds = nt3d.GeometryBounds(g)
 	return d.finishSplats(name, g, world)
@@ -301,9 +301,9 @@ type spzCompression struct {
 // the coordinate system unspecified). The draft's text asks for a
 // left-up-front conversion, which negates X and Z; that reading is disputed
 // in the draft's own review, and this is the one place to change if it wins.
-func (d *gltfDecoder) spzSplats(name string, p *gltf.Primitive, world mat4, spz spzCompression) (bool, error) {
-	fail := func(format string, a ...any) (bool, error) {
-		return false, fmt.Errorf("nt3dmesh: glTF %s splats: %s", name, fmt.Sprintf(format, a...))
+func (d *gltfDecoder) spzSplats(name string, p *gltf.Primitive, world mat4, spz spzCompression) (*decodedPrimitive, error) {
+	fail := func(format string, a ...any) (*decodedPrimitive, error) {
+		return nil, fmt.Errorf("nt3dmesh: glTF %s splats: %s", name, fmt.Sprintf(format, a...))
 	}
 	if p.Mode != gltf.PrimitivePoints {
 		return fail("an SPZ splat primitive must be POINTS")
@@ -320,26 +320,26 @@ func (d *gltfDecoder) spzSplats(name string, p *gltf.Primitive, world mat4, spz 
 	// takes a limit of zero as the default, so nothing left is refused here.
 	left := min(d.splatBudget().Left(), d.o.ByteLimit())
 	if left <= 0 {
-		return false, d.splatBudget().Take(1, "glTF splats decoded")
+		return nil, d.splatBudget().Take(1, "glTF splats decoded")
 	}
 	g, err := nt3dspz.Unpack(payload, &nt3dmesh.Options{MaxBytes: left})
 	if err != nil {
-		return false, fmt.Errorf("nt3dmesh: glTF %s splats: %w", name, err)
+		return nil, fmt.Errorf("nt3dmesh: glTF %s splats: %w", name, err)
 	}
 	if index, ok := p.Attributes[gltf.POSITION]; ok {
 		a, err := d.accessor(index, gltf.POSITION)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		if a.Count != len(g.Points) {
 			return fail("POSITION counts %d splats and the SPZ payload holds %d", a.Count, len(g.Points))
 		}
 	}
 	if err := d.splatBudget().Take(int64(len(g.Points))*64+int64(len(g.GaussianSH))*12, "glTF splats decoded"); err != nil {
-		return false, err
+		return nil, err
 	}
 	if err := d.indexSplats(name, p, &g); err != nil {
-		return false, err
+		return nil, err
 	}
 	return d.finishSplats(name, g, world)
 }
@@ -360,9 +360,9 @@ func (d *gltfDecoder) splatBudget() *nt3dmesh.ByteBudget {
 // The cloud is split first and each piece carried through on its own: the
 // whole of a cloud that needs splitting is more than one geometry may hold,
 // and carrying it through whole would refuse it for that.
-func (d *gltfDecoder) finishSplats(name string, g nt3d.Geometry, world mat4) (bool, error) {
-	fail := func(format string, a ...any) (bool, error) {
-		return false, fmt.Errorf("nt3dmesh: glTF %s splats: %s", name, fmt.Sprintf(format, a...))
+func (d *gltfDecoder) finishSplats(name string, g nt3d.Geometry, world mat4) (*decodedPrimitive, error) {
+	fail := func(format string, a ...any) (*decodedPrimitive, error) {
+		return nil, fmt.Errorf("nt3dmesh: glTF %s splats: %s", name, fmt.Sprintf(format, a...))
 	}
 	sound := func(g *nt3d.Geometry) bool {
 		for _, point := range g.Points {
@@ -389,7 +389,7 @@ func (d *gltfDecoder) finishSplats(name string, g nt3d.Geometry, world mat4) (bo
 	}
 	model, err := nt3dmesh.GaussianModel(GLTF, g, o)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if turned {
 		for i := range model.Objects {
@@ -402,18 +402,15 @@ func (d *gltfDecoder) finishSplats(name string, g nt3d.Geometry, world mat4) (bo
 			}
 		}
 		if err := nt3dmesh.ClusterPieces(model.Objects, d.o); err != nil {
-			return false, err
+			return nil, err
 		}
 	}
-	for _, piece := range model.Objects {
-		if d.capture {
-			d.sources = append(d.sources, nil)
-		}
-		d.objectFeatures = append(d.objectFeatures, nil)
-		piece.Name = name
-		d.m.Objects = append(d.m.Objects, piece)
+	out := &decodedPrimitive{}
+	for _, object := range model.Objects {
+		object.Name = name
+		out.pieces = append(out.pieces, primitivePiece{object: object})
 	}
-	return true, nil
+	return out, nil
 }
 
 // splatRotations reads ROTATION as float quaternions: float32, or signed
