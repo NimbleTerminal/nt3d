@@ -11,6 +11,7 @@
 - Software: the back of a smooth-shaded `Material.DoubleSided` mesh is lit by each corner's own normal. The third corner of a back-facing triangle took the first corner's.
 - Software: points of an alpha point geometry past the frame's slot limit, which are drawn unsorted, are cut by their own draw's clip planes and honor its `OnTop`, not those of the draw before them.
 - glTF: a read with `Options.AssetOnly`, as `nt3d/tiles3d/scene` makes of a tile's content, decodes an image once however many primitives' textures use it, and charges `Options.MaxBytes` for it once. Each primitive decoded and charged it again, so a tile whose primitives shared one large image could fail with `ErrTooLarge`.
+- `GPUSession.Pick` picks among the same draws as `Scene.Pick` when it has a depth read back from the GPU to go by: it no longer hits a draw the camera's occlusion test hid.
 
 ## v0.16.2 (2026-12-20)
 

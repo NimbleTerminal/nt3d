@@ -13,7 +13,7 @@ import (
 func linearNearest(g *Geometry, r nt3dmath.Ray, skip func(int, float32, float32) bool) (int, float32, bool) {
 	best, found := float32(0), -1
 	for i := 0; i+2 < len(g.Indices); i += 3 {
-		if t, u, w, ok := rayTriangle(r, g.Vertices[g.Indices[i]].Position, g.Vertices[g.Indices[i+1]].Position, g.Vertices[g.Indices[i+2]].Position); ok && (found < 0 || t < best) && (skip == nil || !skip(i/3, u, w)) {
+		if t, u, w, ok := rayTriangleSided(r, g.Vertices[g.Indices[i]].Position, g.Vertices[g.Indices[i+1]].Position, g.Vertices[g.Indices[i+2]].Position, false); ok && (found < 0 || t < best) && (skip == nil || !skip(i/3, u, w)) {
 			best, found = t, i/3
 		}
 	}

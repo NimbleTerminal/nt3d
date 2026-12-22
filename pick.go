@@ -58,6 +58,13 @@ func (s *Scene) Pick(camera Camera, f Frame, x, y, tolerance float32) *Hit {
 // ErrCPUReleased naming the node when any candidate draw along the pick ray had
 // its CPU geometry or cutout/sprite texture released after GPU upload.
 func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, error) {
+	return s.pick(camera, f, x, y, tolerance, nil)
+}
+
+// pick is the one CPU ray pick. A hint, when the GPU has drawn the frame and
+// its depth was read back, changes how soon the hit is found and never
+// which hit it is.
+func (s *Scene) pick(camera Camera, f Frame, x, y, tolerance float32, hint *gpuDepthHint) (*Hit, error) {
 	if err := validateDrawOrder(f.DrawOrder, len(f.Draws)); err != nil {
 		return nil, err
 	}
@@ -170,15 +177,47 @@ func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, 
 		} else if len(g.Indices) >= 3 && rayHitsMeshBounds(localRay, g.Bounds) {
 			verts := displacedVertices(&g, inst.world())
 			twoSided := g.Material.doubleSided()
-			for j := 0; j+2 < len(g.Indices); j += 3 {
-				i0, i1, i2 := int(g.Indices[j]), int(g.Indices[j+1]), int(g.Indices[j+2])
-				if i0 >= len(verts) || i1 >= len(verts) || i2 >= len(verts) {
-					continue
+			// scan tries the ray against every triangle, or, given a box,
+			// against those that reach into it.
+			scan := func(lo, hi *nt3dmath.Vec3) {
+				for j := 0; j+2 < len(g.Indices); j += 3 {
+					i0, i1, i2 := int(g.Indices[j]), int(g.Indices[j+1]), int(g.Indices[j+2])
+					if i0 >= len(verts) || i1 >= len(verts) || i2 >= len(verts) {
+						continue
+					}
+					a, b, c := verts[i0].Position, verts[i1].Position, verts[i2].Position
+					if lo != nil && (max(a.X, b.X, c.X) < lo.X || min(a.X, b.X, c.X) > hi.X ||
+						max(a.Y, b.Y, c.Y) < lo.Y || min(a.Y, b.Y, c.Y) > hi.Y ||
+						max(a.Z, b.Z, c.Z) < lo.Z || min(a.Z, b.Z, c.Z) > hi.Z) {
+						continue
+					}
+					if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) && !clipCutAt(inst, &g, j/3, u, w) {
+						set(TrianglePrimitive, j/3, j/3, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
+					}
 				}
-				a, b, c := verts[i0].Position, verts[i1].Position, verts[i2].Position
-				if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) && !clipCutAt(inst, &g, j/3, u, w) {
-					set(TrianglePrimitive, j/3, j/3, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
+			}
+			// A large mesh without an index is scanned whole, unless the
+			// GPU's depth says where the hit is: then only the triangles
+			// near that point are tried, and the whole mesh only if none of
+			// them is hit at that depth.
+			matched := false
+			if hint != nil && len(g.Indices)/3 >= bvhLinear && !transparent(&g) {
+				at := inv.Point(hint.world)
+				ext := g.Bounds.Max.Sub(g.Bounds.Min)
+				eps := max(float32(1e-2), float32(math.Sqrt(float64(ext.Dot(ext))))*0.025)
+				pad := nt3dmath.Vec3{X: eps, Y: eps, Z: eps}
+				lo, hi := at.Sub(pad), at.Add(pad)
+				if !g.Bounds.IsValid() ||
+					hi.X >= g.Bounds.Min.X && lo.X <= g.Bounds.Max.X &&
+						hi.Y >= g.Bounds.Min.Y && lo.Y <= g.Bounds.Max.Y &&
+						hi.Z >= g.Bounds.Min.Z && lo.Z <= g.Bounds.Max.Z {
+					before := best
+					scan(&lo, &hi)
+					matched = best < before && abs(best-hint.depth) <= 2e-2
 				}
+			}
+			if !matched {
+				scan(nil, nil)
 			}
 		}
 		for j, b := range g.Boxes {
@@ -225,13 +264,10 @@ func (s *Scene) TryPick(camera Camera, f Frame, x, y, tolerance float32) (*Hit, 
 	return hit, nil
 }
 
-// rayTriangle follows the renderer's counterclockwise, front-face convention.
-// It returns the ray parameter of the hit and its barycentric weights toward
-// b and c.
-func rayTriangle(r nt3dmath.Ray, a, b, c nt3dmath.Vec3) (t, u, w float32, ok bool) {
-	return rayTriangleSided(r, a, b, c, false)
-}
-
+// rayTriangleSided follows the renderer's counterclockwise, front-face
+// convention, unless twoSided has it hit a triangle from behind too. It
+// returns the ray parameter of the hit and its barycentric weights toward b
+// and c.
 func rayTriangleSided(r nt3dmath.Ray, a, b, c nt3dmath.Vec3, twoSided bool) (t, u, w float32, ok bool) {
 	edge1, edge2 := b.Sub(a), c.Sub(a)
 	p := r.Direction.Cross(edge2)
@@ -521,201 +557,23 @@ func (s *Scene) hasUnindexedLargeMesh(f Frame) bool {
 	return false
 }
 
+// gpuDepthHint is what the GPU's depth buffer held under a picked pixel:
+// where that is in the frame's world space, and its depth as a renderer
+// keeps it.
+type gpuDepthHint struct {
+	world nt3dmath.Vec3
+	depth float32
+}
+
+// pickWithGPUDepth is Pick with a depth read back from the GPU to go by: it
+// picks among the same draws and returns the same hit, sooner in a large mesh
+// that has no pick index. A pick that fails for released CPU data returns nil.
 func (s *Scene) pickWithGPUDepth(camera Camera, f Frame, x, y, tolerance float32, gpuWorld nt3dmath.Vec3, gpuDepth float32, gpuOK bool) *Hit {
-	if validateDrawOrder(f.DrawOrder, len(f.Draws)) != nil {
-		return nil
+	var hint *gpuDepthHint
+	if gpuOK {
+		hint = &gpuDepthHint{world: gpuWorld, depth: gpuDepth}
 	}
-	if x < 0 || y < 0 || x >= float32(f.Width) || y >= float32(f.Height) || !validFloat(x, y, tolerance) || tolerance < 0 {
-		return nil
-	}
-	relCam := camera.relativeTo(f.Origin)
-	ray := relCam.RayFromPixel(x, y, f.Width, f.Height)
-	best := float32(math.Inf(1))
-	var hit *Hit
-	drawn := f.drawn(1)
-	for pos := range f.Draws {
-		i := f.drawIndex(pos)
-		g := f.Draws[i].Geometry
-		inst := &f.Draws[i]
-		if !drawn[i] || edgeOn(g) || g.Billboard != nil && (g.Billboard.NoPick || len(g.Vertices) > 0 && g.Vertices[0].Color.A == 0) {
-			continue
-		}
-		inv, ok := inst.world().InverseAffine()
-		if !ok {
-			continue
-		}
-		localRay := nt3dmath.Ray{Origin: inv.Point(ray.Origin), Direction: inv.Direction(ray.Direction)}
-		if inst.pointCount() > 0 && !f.pointsOutOfReach(inst, x, y, tolerance) {
-			if (len(g.Points) == 0 && inst.state.cpuReleased()) || g.PointStyle.Texture.isCPUReleased() {
-				return nil
-			}
-		}
-		if inst.indexCount() >= 3 && rayHitsMeshBounds(localRay, g.Bounds) {
-			if (len(g.Indices) == 0 && inst.state.cpuReleased()) || (g.Material != nil && g.Material.cutout() && g.Material.Texture.isCPUReleased()) {
-				return nil
-			}
-		}
-		if inst.boxCount()+inst.lineCount()+inst.arrowCount() > 0 && len(g.Boxes)+len(g.Lines)+len(g.Arrows) == 0 && inst.state.cpuReleased() {
-			return nil
-		}
-		set := func(kind Primitive, index, datum int, p nt3dmath.Vec3, bias float32) {
-			world := inst.world().Point(p)
-			// What the node's clip planes cut away is not drawn, and so not
-			// picked: a line where it is hit, a point by its center.
-			// Gaussian splats are not cut.
-			if len(inst.Clip) > 0 && !(kind == PointPrimitive && g.PointStyle.Shape == GaussianPoint) && inst.clipped(world) {
-				return
-			}
-			_, _, z, w := f.Matrix.Transform(world)
-			if w <= 0 || z < 0 || z > w {
-				return
-			}
-			// A draw on top has its lines and points at the near plane.
-			if inst.OnTop && (kind == LinePrimitive || kind == ArrowPrimitive || kind == PointPrimitive && g.PointStyle.Shape != GaussianPoint) {
-				z, bias = 0, 0
-			}
-			if z/w+bias > best {
-				return
-			}
-			best = z/w + bias
-			wp := [3]float64{
-				f.Origin[0] + float64(world.X),
-				f.Origin[1] + float64(world.Y),
-				f.Origin[2] + float64(world.Z),
-			}
-			hit = &Hit{
-				Node:          inst.Node,
-				Name:          inst.Name,
-				Data:          inst.Data,
-				Primitive:     kind,
-				Index:         index,
-				Datum:         datum,
-				Position:      nt3dmath.Vec3{X: float32(wp[0]), Y: float32(wp[1]), Z: float32(wp[2])},
-				WorldPosition: wp,
-				Depth:         z / w,
-			}
-		}
-		for j, p := range g.Points {
-			if j == 0 && f.pointsOutOfReach(inst, x, y, tolerance) {
-				break // None of the draw's points can reach the pixel.
-			}
-			cx, cy, cz, cw := f.Matrix.Transform(inst.world().Point(p.Position))
-			if cw <= 0 || cz < 0 || cz > cw {
-				continue
-			}
-			px, py := (cx/cw+1)*float32(f.Width)*.5, (1-cy/cw)*float32(f.Height)*.5
-			if g.PointStyle.Texture != nil {
-				if !g.PointStyle.Texture.valid() {
-					continue
-				}
-				r := f.pointRadius(g.PointStyle, p.Radius, cw, 1)
-				dx, dy := x-px, y-py
-				if max(dx, -dx) <= max(tolerance, r) && max(dy, -dy) <= max(tolerance, r) {
-					alpha := g.PointStyle.spriteSample(p, (dx/r+1)*.5, (dy/r+1)*.5)[3]
-					if g.PointStyle.Blend == OpaqueBlend && alpha >= .5 || g.PointStyle.Blend != OpaqueBlend && alpha*float32(p.Color.A) > 0 {
-						set(PointPrimitive, j, p.Datum, p.Position, 0)
-					}
-				}
-				continue
-			}
-			if r := max(tolerance, f.pointRadius(g.PointStyle, p.Radius, cw, 1)); (px-x)*(px-x)+(py-y)*(py-y) <= r*r {
-				set(PointPrimitive, j, p.Datum, p.Position, 0)
-			}
-		}
-		if index := s.pickIndex(f, i); index != nil {
-			if tri, t, ok := index.nearest(&g, localRay, func(tri int, u, w float32) bool { return cutAt(&g, tri, u, w) || clipCutAt(inst, &g, tri, u, w) }); ok {
-				set(TrianglePrimitive, tri, tri, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
-			}
-		} else if len(g.Indices) >= 3 && rayHitsMeshBounds(localRay, g.Bounds) {
-			verts := displacedVertices(&g, inst.world())
-			twoSided := g.Material.doubleSided()
-			matchedGPU := false
-			if gpuOK && len(g.Indices)/3 >= bvhLinear && !transparent(&g) {
-				localHit := inv.Point(gpuWorld)
-				ext := g.Bounds.Max.Sub(g.Bounds.Min)
-				diag := float32(math.Sqrt(float64(ext.Dot(ext))))
-				eps := max(float32(1e-2), diag*0.025)
-				minX, maxX := localHit.X-eps, localHit.X+eps
-				minY, maxY := localHit.Y-eps, localHit.Y+eps
-				minZ, maxZ := localHit.Z-eps, localHit.Z+eps
-				if !g.Bounds.IsValid() ||
-					(localHit.X >= g.Bounds.Min.X-eps && localHit.X <= g.Bounds.Max.X+eps &&
-						localHit.Y >= g.Bounds.Min.Y-eps && localHit.Y <= g.Bounds.Max.Y+eps &&
-						localHit.Z >= g.Bounds.Min.Z-eps && localHit.Z <= g.Bounds.Max.Z+eps) {
-					prevBest := best
-					for j := 0; j+2 < len(g.Indices); j += 3 {
-						i0, i1, i2 := int(g.Indices[j]), int(g.Indices[j+1]), int(g.Indices[j+2])
-						if i0 >= len(verts) || i1 >= len(verts) || i2 >= len(verts) {
-							continue
-						}
-						a, b, c := verts[i0].Position, verts[i1].Position, verts[i2].Position
-						if max(a.X, max(b.X, c.X)) < minX || min(a.X, min(b.X, c.X)) > maxX ||
-							max(a.Y, max(b.Y, c.Y)) < minY || min(a.Y, min(b.Y, c.Y)) > maxY ||
-							max(a.Z, max(b.Z, c.Z)) < minZ || min(a.Z, min(b.Z, c.Z)) > maxZ {
-							continue
-						}
-						if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) && !clipCutAt(inst, &g, j/3, u, w) {
-							set(TrianglePrimitive, j/3, j/3, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
-						}
-					}
-					if best < prevBest && abs(best-gpuDepth) <= 2e-2 {
-						matchedGPU = true
-					}
-				}
-			}
-			if !matchedGPU {
-				for j := 0; j+2 < len(g.Indices); j += 3 {
-					i0, i1, i2 := int(g.Indices[j]), int(g.Indices[j+1]), int(g.Indices[j+2])
-					if i0 >= len(verts) || i1 >= len(verts) || i2 >= len(verts) {
-						continue
-					}
-					a, b, c := verts[i0].Position, verts[i1].Position, verts[i2].Position
-					if t, u, w, ok := rayTriangleSided(localRay, a, b, c, twoSided); ok && !cutAt(&g, j/3, u, w) && !clipCutAt(inst, &g, j/3, u, w) {
-						set(TrianglePrimitive, j/3, j/3, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
-					}
-				}
-			}
-		}
-		for j, b := range g.Boxes {
-			if t, ok := rayBox(localRay, b); ok {
-				set(BoxPrimitive, j, b.Datum, localRay.Origin.Add(localRay.Direction.Scale(t)), 0)
-			}
-		}
-		stroke := func(kind Primitive, index, datum int, a, b nt3dmath.Vec3, width, head, bias float32) {
-			projected, ok := projectStroke(f, inst.world().Point(a), inst.world().Point(b))
-			if !ok {
-				return
-			}
-			rx, ry := x-projected.a.x, y-projected.a.y
-			along := rx*projected.dx + ry*projected.dy
-			side := abs(-rx*projected.dy + ry*projected.dx)
-			limit := max(tolerance, lineWidth(width)*.5)
-			hl, hw := projected.head(head, lineWidth(width))
-			if hl > 0 && along > projected.length-hl && along <= projected.length {
-				// The head narrows to its point, the shaft ending where it begins.
-				limit = max(tolerance, hw*(projected.length-along)/hl)
-			}
-			if projected.length < 1e-5 {
-				if abs(rx) > limit || abs(ry) > limit {
-					return
-				}
-			} else if along < 0 || along > projected.length || side > limit {
-				return
-			}
-			t := float32(0)
-			if projected.length > 1e-5 {
-				t = max(0, min(1, along/projected.length))
-			}
-			t = projected.worldT(t)
-			set(kind, index, datum, a.Scale(1-t).Add(b.Scale(t)), bias)
-		}
-		for j := 0; j+1 < len(g.Lines); j += 2 {
-			stroke(LinePrimitive, j/2, j/2, g.Lines[j].Position, g.Lines[j+1].Position, g.LineWidth, 0, lineBias)
-		}
-		for j, a := range g.Arrows {
-			stroke(ArrowPrimitive, j, a.Datum, a.Start, a.End, a.Width, a.HeadSize, 0)
-		}
-	}
+	hit, _ := s.pick(camera, f, x, y, tolerance, hint)
 	return hit
 }
 
