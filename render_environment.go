@@ -38,15 +38,9 @@ func (t *gpuEnvironmentTexture) release() {
 		delete(t.shared.environments, t.key)
 		t.shared.mu.Unlock()
 	}
-	if t.view != nil {
-		t.view.Release()
-	}
-	if t.texture != nil {
-		t.texture.Release()
-	}
-	if t.sampler != nil {
-		t.sampler.Release()
-	}
+	release(&t.view)
+	release(&t.texture)
+	release(&t.sampler)
 	*t = gpuEnvironmentTexture{}
 }
 

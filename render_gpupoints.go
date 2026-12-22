@@ -25,13 +25,9 @@ type gpuPointDraw struct {
 }
 
 func (d *gpuPointDraw) releaseBinds() {
-	if d.bind != nil {
-		d.bind.Release()
-	}
-	if d.clamp != nil {
-		d.clamp.Release()
-	}
-	d.bind, d.clamp, d.key = nil, nil, gpuPointKey{}
+	release(&d.bind)
+	release(&d.clamp)
+	d.key = gpuPointKey{}
 }
 
 func (d *gpuPointDraw) release() {
@@ -39,11 +35,7 @@ func (d *gpuPointDraw) release() {
 		return
 	}
 	d.releaseBinds()
-	for _, b := range []*wgpu.Buffer{d.args, d.params, d.run} {
-		if b != nil {
-			b.Release()
-		}
-	}
+	release(&d.args, &d.params, &d.run)
 	*d = gpuPointDraw{}
 }
 
@@ -233,8 +225,5 @@ func (g *gpuRenderer) drawGPUPoints(pass *wgpu.RenderPassEncoder, f Frame, d gpu
 }
 
 func (g *gpuRenderer) releaseGPUPointClamp() {
-	if g.pointClampPipeline != nil {
-		g.pointClampPipeline.Release()
-		g.pointClampPipeline = nil
-	}
+	release(&g.pointClampPipeline)
 }

@@ -140,10 +140,7 @@ func (t *sessionGPUTimer) close() {
 	t.ringCount = 0
 	for i := range t.slots {
 		s := &t.slots[i]
-		if s.pending != nil {
-			s.pending.Release()
-			s.pending = nil
-		}
+		release(&s.pending)
 		if s.buf != nil {
 			if s.state == gpuSlotMapping {
 				_ = s.buf.Unmap()
@@ -153,14 +150,8 @@ func (t *sessionGPUTimer) close() {
 		}
 		s.state = gpuSlotFree
 	}
-	if t.resolveBuf != nil {
-		t.resolveBuf.Release()
-		t.resolveBuf = nil
-	}
-	if t.querySet != nil {
-		t.querySet.Release()
-		t.querySet = nil
-	}
+	release(&t.resolveBuf)
+	release(&t.querySet)
 }
 
 func (t *sessionGPUTimer) retake() {

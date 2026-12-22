@@ -16,18 +16,10 @@ type shadowTarget struct {
 }
 
 func (t *shadowTarget) release() {
-	for _, v := range t.faces {
-		v.Release()
-	}
-	if t.bind != nil {
-		t.bind.Release()
-	}
-	if t.view != nil {
-		t.view.Release()
-	}
-	if t.texture != nil {
-		t.texture.Release()
-	}
+	releaseEach(t.faces)
+	release(&t.bind)
+	release(&t.view)
+	release(&t.texture)
 	*t = shadowTarget{}
 }
 func (g *gpuRenderer) makeShadowTarget(dev *wgpu.Device, size, layers int) (t shadowTarget, err error) {

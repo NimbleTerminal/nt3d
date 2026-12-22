@@ -44,36 +44,18 @@ type gpuOITShared struct {
 
 func (s *gpuOITShared) release() {
 	for i := range 2 {
-		if s.meshPipelines[i] != nil {
-			s.meshPipelines[i].Release()
-		}
-		if s.texPipelines[i] != nil {
-			s.texPipelines[i].Release()
-		}
-		if s.arrayTexPipelines[i] != nil {
-			s.arrayTexPipelines[i].Release()
-		}
-		if s.compositePipelines[i] != nil {
-			s.compositePipelines[i].Release()
-		}
+		release(&s.meshPipelines[i])
+		release(&s.texPipelines[i])
+		release(&s.arrayTexPipelines[i])
+		release(&s.compositePipelines[i])
 		for k := range 3 {
-			if s.outlinePipelines[i][k] != nil {
-				s.outlinePipelines[i][k].Release()
-			}
-			if s.creasePipelines[i][k] != nil {
-				s.creasePipelines[i][k].Release()
-			}
+			release(&s.outlinePipelines[i][k])
+			release(&s.creasePipelines[i][k])
 		}
 	}
-	if s.compositeLayout != nil {
-		s.compositeLayout.Release()
-	}
-	if s.compositeGroup != nil {
-		s.compositeGroup.Release()
-	}
-	if s.compositeShader != nil {
-		s.compositeShader.Release()
-	}
+	release(&s.compositeLayout)
+	release(&s.compositeGroup)
+	release(&s.compositeShader)
 	*s = gpuOITShared{}
 }
 
@@ -91,19 +73,9 @@ type gpuOITTarget struct {
 }
 
 func (t *gpuOITTarget) release() {
-	if t.compositeBind != nil {
-		t.compositeBind.Release()
-	}
-	for _, v := range []*wgpu.TextureView{t.accumMSAAView, t.revealMSAAView, t.accumView, t.revealView} {
-		if v != nil {
-			v.Release()
-		}
-	}
-	for _, tex := range []*wgpu.Texture{t.accumMSAA, t.revealMSAA, t.accum, t.reveal} {
-		if tex != nil {
-			tex.Release()
-		}
-	}
+	release(&t.compositeBind)
+	release(&t.accumMSAAView, &t.revealMSAAView, &t.accumView, &t.revealView)
+	release(&t.accumMSAA, &t.revealMSAA, &t.accum, &t.reveal)
 	*t = gpuOITTarget{}
 }
 

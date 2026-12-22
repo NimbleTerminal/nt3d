@@ -78,15 +78,11 @@ func (s *gpuSort) initResolve(dev *wgpu.Device) error {
 // draw group, which hold the sort's buffers and the resolved splats.
 func (s *gpuSort) releaseResolveBinds() {
 	for _, b := range s.resolveBinds {
-		if b.bind != nil {
-			b.bind.Release()
-		}
+		release(&b.bind)
 	}
 	s.resolveBinds = nil
-	if s.splatBind != nil {
-		s.splatBind.Release()
-	}
-	s.splatBind, s.splatBound = nil, [4]*wgpu.Buffer{}
+	release(&s.splatBind)
+	s.splatBound = [4]*wgpu.Buffer{}
 }
 
 // encodeResolve records the resolve of the shared slot's clouds, total
@@ -167,10 +163,7 @@ func (g *gpuRenderer) encodeResolve(dev *wgpu.Device, encoder *wgpu.CommandEncod
 		if have.bind != nil && have.buffers == want {
 			continue
 		}
-		if have.bind != nil {
-			have.bind.Release()
-			have.bind = nil
-		}
+		release(&have.bind)
 		entries := make([]wgpu.BindGroupEntry, len(want))
 		for i, b := range want {
 			entries[i] = wgpu.BindGroupEntry{Binding: uint32(i), Buffer: b}
@@ -219,10 +212,7 @@ func (g *gpuRenderer) encodeResolve(dev *wgpu.Device, encoder *wgpu.CommandEncod
 	if s.splatBind != nil && s.splatBound == bound {
 		return nil
 	}
-	if s.splatBind != nil {
-		s.splatBind.Release()
-		s.splatBind = nil
-	}
+	release(&s.splatBind)
 	s.splatBind, err = dev.CreateBindGroup(&wgpu.BindGroupDescriptor{Label: "resolved splats", Layout: g.pointBindLayout, Entries: []wgpu.BindGroupEntry{
 		{Binding: 0, Buffer: g.uniform, Size: uniformSize},
 		{Binding: 1, Buffer: s.blank},

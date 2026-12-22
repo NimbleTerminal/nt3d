@@ -167,16 +167,8 @@ func (b *gpuBricks) setCounts(c brickCounts) {
 }
 
 func (b *gpuBricks) release() {
-	for _, v := range []*wgpu.TextureView{b.atlasView, b.pagesView, b.proxyView, b.rangesView} {
-		if v != nil {
-			v.Release()
-		}
-	}
-	for _, t := range []*wgpu.Texture{b.atlas, b.pages, b.proxy, b.ranges} {
-		if t != nil {
-			t.Release()
-		}
-	}
+	release(&b.atlasView, &b.pagesView, &b.proxyView, &b.rangesView)
+	release(&b.atlas, &b.pages, &b.proxy, &b.ranges)
 	*b = gpuBricks{}
 }
 

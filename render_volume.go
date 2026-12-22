@@ -219,12 +219,8 @@ type gpuLabels struct {
 }
 
 func (l *sharedLabels) release() {
-	if l.view != nil {
-		l.view.Release()
-	}
-	if l.tex != nil {
-		l.tex.Release()
-	}
+	release(&l.view)
+	release(&l.tex)
 }
 
 // sharedVolume is a volume's samples on a device, counted by the views that
@@ -244,12 +240,8 @@ func (sv *sharedVolume) release() {
 	if sv.bricks != nil {
 		sv.bricks.release()
 	}
-	if sv.view != nil {
-		sv.view.Release()
-	}
-	if sv.tex != nil {
-		sv.tex.Release()
-	}
+	release(&sv.view)
+	release(&sv.tex)
 }
 
 // samples is the texture view a draw's bind group reads the samples from.
@@ -292,39 +284,21 @@ func planVolume(dev *wgpu.Device, v *Volume, budget VolumeBudget) volumePlan {
 
 func (s *gpuVolumeShared) release() {
 	for i := range s.pipelines {
-		for _, p := range s.pipelines[i] {
-			if p != nil {
-				p.Release()
-			}
-		}
-		if s.layouts[i] != nil {
-			s.layouts[i].Release()
-		}
-		if s.groups[i] != nil {
-			s.groups[i].Release()
-		}
-		if s.shaders[i] != nil {
-			s.shaders[i].Release()
-		}
+		releaseEach(s.pipelines[i][:])
+		release(&s.layouts[i])
+		release(&s.groups[i])
+		release(&s.shaders[i])
 	}
-	if s.sampler != nil {
-		s.sampler.Release()
-	}
-	if s.lightGroup != nil {
-		s.lightGroup.Release()
-	}
+	release(&s.sampler)
+	release(&s.lightGroup)
 	for _, t := range s.textures {
 		t.release()
 	}
 	for _, l := range s.labels {
 		l.release()
 	}
-	if s.noLabelsView != nil {
-		s.noLabelsView.Release()
-	}
-	if s.noLabels != nil {
-		s.noLabels.Release()
-	}
+	release(&s.noLabelsView)
+	release(&s.noLabels)
 	*s = gpuVolumeShared{}
 }
 
@@ -371,20 +345,13 @@ type gpuCells struct {
 }
 
 func (c *gpuCells) release() {
-	if c.view != nil {
-		c.view.Release()
-	}
-	if c.tex != nil {
-		c.tex.Release()
-	}
+	release(&c.view)
+	release(&c.tex)
 	*c = gpuCells{}
 }
 
 func (l *gpuVolumeLight) release() {
-	if l.bind != nil {
-		l.bind.Release()
-		l.bind = nil
-	}
+	release(&l.bind)
 	l.sun.release()
 	l.air.release()
 }
@@ -413,10 +380,7 @@ func (g *gpuRenderer) holdCells(dev *wgpu.Device, h *gpuVolumeLight, c *gpuCells
 	size := wgpu.Extent3D{Width: uint32(dims[0]), Height: uint32(dims[1]), DepthOrArrayLayers: uint32(dims[2])}
 	made := c.tex == nil || c.dims != dims
 	if made {
-		if h.bind != nil {
-			h.bind.Release()
-			h.bind = nil
-		}
+		release(&h.bind)
 		c.release()
 		if c.tex, err = dev.CreateTexture(&wgpu.TextureDescriptor{
 			Label: "nt3d volume light", Size: size, MipLevelCount: 1, SampleCount: 1, Dimension: gputypes.TextureDimension3D, Format: format,
@@ -441,12 +405,8 @@ func (g *gpuRenderer) holdCells(dev *wgpu.Device, h *gpuVolumeLight, c *gpuCells
 }
 
 func (d *gpuVolumeDraw) release() {
-	if d.bind != nil {
-		d.bind.Release()
-	}
-	if d.uniform != nil {
-		d.uniform.Release()
-	}
+	release(&d.bind)
+	release(&d.uniform)
 	d.light.release()
 	d.nextLight.release()
 	*d = gpuVolumeDraw{}
@@ -1254,10 +1214,7 @@ func (g *gpuRenderer) bindVolumes(dev *wgpu.Device) error {
 		if d.bind != nil && d.depth == depth {
 			continue
 		}
-		if d.bind != nil {
-			d.bind.Release()
-			d.bind = nil
-		}
+		release(&d.bind)
 		entries := []wgpu.BindGroupEntry{
 			{Binding: 0, Buffer: d.uniform, Size: volumeUniformSize},
 			{Binding: 1, TextureView: depth},

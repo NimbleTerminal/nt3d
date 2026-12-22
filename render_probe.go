@@ -52,11 +52,7 @@ func (g *gpuRenderer) prepareReflectionProbes(dev *wgpu.Device, probes []Reflect
 		}
 		b, err := g.sceneLightingBind(dev, t.view, &g.reflection)
 		if err != nil {
-			for _, b := range binds {
-				if b != nil {
-					b.Release()
-				}
-			}
+			releaseEach(binds[:])
 			g.probeTextures = old
 			releaseNew()
 			return err
@@ -65,9 +61,7 @@ func (g *gpuRenderer) prepareReflectionProbes(dev *wgpu.Device, probes []Reflect
 	}
 	for i, t := range targets {
 		if binds[i] != nil {
-			if t.bind != nil {
-				t.bind.Release()
-			}
+			release(&t.bind)
 			t.bind = binds[i]
 		}
 	}

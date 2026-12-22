@@ -194,27 +194,23 @@ type scenePipelineSet struct {
 }
 
 func (ps *scenePipelineSet) release() {
-	for _, p := range []*wgpu.RenderPipeline{
-		ps.environmentPipeline,
-		ps.meshDoublePipeline,
-		ps.holdoutPipeline,
-		ps.holdoutDoublePipeline,
-		ps.dropPipeline,
-		ps.cutoutPipeline,
-		ps.cutoutDoublePipeline,
-		ps.texturePipeline,
-		ps.textureDoublePipeline,
-		ps.arrayCutoutPipeline,
-		ps.arrayCutoutDoublePipeline,
-		ps.arrayTexturePipeline,
-		ps.arrayTextureDoublePipeline,
-		ps.gpuPointIndexedPipeline,
-	} {
-		if p != nil {
-			p.Release()
-		}
-	}
-	for _, p := range slices.Concat(
+	release(
+		&ps.environmentPipeline,
+		&ps.meshDoublePipeline,
+		&ps.holdoutPipeline,
+		&ps.holdoutDoublePipeline,
+		&ps.dropPipeline,
+		&ps.cutoutPipeline,
+		&ps.cutoutDoublePipeline,
+		&ps.texturePipeline,
+		&ps.textureDoublePipeline,
+		&ps.arrayCutoutPipeline,
+		&ps.arrayCutoutDoublePipeline,
+		&ps.arrayTexturePipeline,
+		&ps.arrayTextureDoublePipeline,
+		&ps.gpuPointIndexedPipeline,
+	)
+	releaseEach(slices.Concat(
 		ps.pipelines[:],
 		ps.blendPipelines[:],
 		ps.pointBlends[0][:],
@@ -224,11 +220,7 @@ func (ps *scenePipelineSet) release() {
 		ps.arrayTextureBlends[:],
 		ps.spritePipelines[:],
 		ps.gpuPointAddIndexed[:],
-	) {
-		if p != nil {
-			p.Release()
-		}
-	}
+	))
 	*ps = scenePipelineSet{}
 }
 
@@ -324,15 +316,11 @@ func releaseTexDataResources(td *sharedTexData) {
 	}
 	releaseProceduralMips(td.gpuMips)
 	td.gpuMips = nil
-	if td.arrayView != nil && td.arrayView != td.view {
-		td.arrayView.Release()
+	if td.arrayView != td.view {
+		release(&td.arrayView)
 	}
-	if td.view != nil {
-		td.view.Release()
-	}
-	if td.tex != nil {
-		td.tex.Release()
-	}
+	release(&td.view)
+	release(&td.tex)
 }
 
 func releaseSharedGeometryResources(sg *sharedGeometry) {
@@ -642,160 +630,49 @@ func (s *gpuShared) release() {
 	for i := range s.msaaSets {
 		s.msaaSets[i].release()
 	}
-	if s.environmentUniform != nil {
-		s.environmentUniform.Release()
-		s.environmentUniform = nil
-	}
-	if s.skinPipeline != nil {
-		s.skinPipeline.Release()
-		s.skinPipeline = nil
-	}
-	if s.skinLayout != nil {
-		s.skinLayout.Release()
-		s.skinLayout = nil
-	}
-	for _, p := range []*wgpu.ComputePipeline{s.sortKeyPipeline, s.sortKeyClustered, s.sortHistPipeline, s.sortScanPipeline, s.sortScatterPipeline, s.sortCountPipeline, s.sortRunPipeline, s.sortResolvePipeline, s.sortResolveClustered} {
-		if p != nil {
-			p.Release()
-		}
-	}
-	for _, l := range []*wgpu.BindGroupLayout{s.sortKeyLayout, s.sortKeyClusteredLayout, s.sortLayout, s.sortRunLayout, s.sortResolveLayout} {
-		if l != nil {
-			l.Release()
-		}
-	}
+	release(&s.environmentUniform)
+	release(&s.skinPipeline)
+	release(&s.skinLayout)
+	release(
+		&s.sortKeyPipeline, &s.sortKeyClustered, &s.sortHistPipeline, &s.sortScanPipeline, &s.sortScatterPipeline,
+		&s.sortCountPipeline, &s.sortRunPipeline, &s.sortResolvePipeline, &s.sortResolveClustered,
+	)
+	release(&s.sortKeyLayout, &s.sortKeyClusteredLayout, &s.sortLayout, &s.sortRunLayout, &s.sortResolveLayout)
 	for pk, prog := range s.hookPrograms {
 		prog.release()
 		delete(s.hookPrograms, pk)
 	}
-	if s.arrayHookLayout != nil {
-		s.arrayHookLayout.Release()
-		s.arrayHookLayout = nil
-	}
-	if s.hookLayout != nil {
-		s.hookLayout.Release()
-		s.hookLayout = nil
-	}
-	if s.hookBindLayout != nil {
-		s.hookBindLayout.Release()
-		s.hookBindLayout = nil
-	}
-	if s.arrayTextureLayout != nil {
-		s.arrayTextureLayout.Release()
-		s.arrayTextureLayout = nil
-	}
-	if s.arrayMaterialBindLayout != nil {
-		s.arrayMaterialBindLayout.Release()
-		s.arrayMaterialBindLayout = nil
-	}
-	if s.arrayShader != nil {
-		s.arrayShader.Release()
-		s.arrayShader = nil
-	}
-	if s.defaultLayerBuffer != nil {
-		s.defaultLayerBuffer.Release()
-		s.defaultLayerBuffer = nil
-	}
-	if s.spriteLayout != nil {
-		s.spriteLayout.Release()
-		s.spriteLayout = nil
-	}
-	if s.textureLayout != nil {
-		s.textureLayout.Release()
-		s.textureLayout = nil
-	}
-	if s.spriteBindLayout != nil {
-		s.spriteBindLayout.Release()
-		s.spriteBindLayout = nil
-	}
-	if s.materialBindLayout != nil {
-		s.materialBindLayout.Release()
-		s.materialBindLayout = nil
-	}
-	for i, p := range s.procDownPipes {
-		if p != nil {
-			p.Release()
-			s.procDownPipes[i] = nil
-		}
-	}
-	if s.procDownLayout != nil {
-		s.procDownLayout.Release()
-		s.procDownLayout = nil
-	}
-	if s.procDownGroup != nil {
-		s.procDownGroup.Release()
-		s.procDownGroup = nil
-	}
-	if s.procDownShader != nil {
-		s.procDownShader.Release()
-		s.procDownShader = nil
-	}
-	if s.zeros != nil {
-		s.zeros.Release()
-		s.zeros = nil
-	}
-	if s.zeroRun != nil {
-		s.zeroRun.Release()
-		s.zeroRun = nil
-	}
-	if s.pointLayout != nil {
-		s.pointLayout.Release()
-		s.pointLayout = nil
-	}
-	if s.pointBindLayout != nil {
-		s.pointBindLayout.Release()
-		s.pointBindLayout = nil
-	}
-	if s.layout != nil {
-		s.layout.Release()
-		s.layout = nil
-	}
-	if s.bindLayout != nil {
-		s.bindLayout.Release()
-		s.bindLayout = nil
-	}
-	for i, p := range s.shadowPipelines {
-		if p != nil {
-			p.Release()
-			s.shadowPipelines[i] = nil
-		}
-	}
-	if s.shadowLayout != nil {
-		s.shadowLayout.Release()
-		s.shadowLayout = nil
-	}
-	if s.shader != nil {
-		s.shader.Release()
-		s.shader = nil
-	}
-	for key, p := range s.resolvePipelines {
-		if p != nil {
-			p.Release()
-		}
-		delete(s.resolvePipelines, key)
-	}
-	if s.resolveLayout != nil {
-		s.resolveLayout.Release()
-		s.resolveLayout = nil
-	}
-	for _, l := range []*wgpu.BindGroupLayout{s.resolveGroup, s.resolveSampledGroup} {
-		if l != nil {
-			l.Release()
-		}
-	}
-	if s.resolveShader != nil {
-		s.resolveShader.Release()
-		s.resolveShader = nil
-	}
+	release(&s.arrayHookLayout)
+	release(&s.hookLayout)
+	release(&s.hookBindLayout)
+	release(&s.arrayTextureLayout)
+	release(&s.arrayMaterialBindLayout)
+	release(&s.arrayShader)
+	release(&s.defaultLayerBuffer)
+	release(&s.spriteLayout)
+	release(&s.textureLayout)
+	release(&s.spriteBindLayout)
+	release(&s.materialBindLayout)
+	releaseEach(s.procDownPipes[:])
+	release(&s.procDownLayout)
+	release(&s.procDownGroup)
+	release(&s.procDownShader)
+	release(&s.zeros)
+	release(&s.zeroRun)
+	release(&s.pointLayout)
+	release(&s.pointBindLayout)
+	release(&s.layout)
+	release(&s.bindLayout)
+	releaseEach(s.shadowPipelines[:])
+	release(&s.shadowLayout)
+	release(&s.shader)
+	releaseMap(s.resolvePipelines)
+	release(&s.resolveLayout)
+	release(&s.resolveGroup, &s.resolveSampledGroup)
+	release(&s.resolveShader)
 	for i := range s.depthPickPipelines {
-		if s.depthPickPipelines[i] != nil {
-			s.depthPickPipelines[i].Release()
-			s.depthPickPipelines[i] = nil
-		}
-		if s.depthPickLayouts[i] != nil {
-			s.depthPickLayouts[i].Release()
-			s.depthPickLayouts[i] = nil
-		}
+		release(&s.depthPickPipelines[i])
+		release(&s.depthPickLayouts[i])
 	}
 }
 
@@ -2027,22 +1904,10 @@ func (g *gpuRenderer) releaseResources() {
 		g.environmentTexture = nil
 	}
 	g.environmentSource = nil
-	for bk, b := range g.hookBinds {
-		b.Release()
-		delete(g.hookBinds, bk)
-	}
-	for uk, ubuf := range g.hookUniforms {
-		ubuf.Release()
-		delete(g.hookUniforms, uk)
-	}
-	for mk, b := range g.materialBinds {
-		b.Release()
-		delete(g.materialBinds, mk)
-	}
-	for id, buf := range g.layerBuffers {
-		buf.Release()
-		delete(g.layerBuffers, id)
-	}
+	releaseMap(g.hookBinds)
+	releaseMap(g.hookUniforms)
+	releaseMap(g.materialBinds)
+	releaseMap(g.layerBuffers)
 	for src, t := range g.procedural {
 		g.releaseProcedural(t)
 		delete(g.procedural, src)
@@ -2055,10 +1920,7 @@ func (g *gpuRenderer) releaseResources() {
 	g.releaseExternals()
 	g.releaseGPUPointClamp()
 	g.releaseGPUBoxClamp()
-	if g.environmentBind != nil {
-		g.environmentBind.Release()
-		g.environmentBind = nil
-	}
+	release(&g.environmentBind)
 	for key, node := range g.geometries {
 		node.release(g.shared)
 		delete(g.geometries, key)
@@ -2069,22 +1931,12 @@ func (g *gpuRenderer) releaseResources() {
 	// The last frame's draws and runs point at the sets just released.
 	g.draws, g.blendDraw, g.sortedRuns = nil, nil, nil
 	for i, b := range g.batches {
-		if b.bind != nil {
-			b.bind.Release()
-		}
-		if b.buffer != nil {
-			b.buffer.Release()
-		}
+		release(&b.bind)
+		release(&b.buffer)
 		g.batches[i] = gpuBatch{}
 	}
-	if g.transforms != nil {
-		g.transforms.Release()
-		g.transforms = nil
-	}
-	if g.uniform != nil {
-		g.uniform.Release()
-		g.uniform = nil
-	}
+	release(&g.transforms)
+	release(&g.uniform)
 	g.noShadow.release()
 	g.shadowTarget.release()
 	g.releaseVolumes()

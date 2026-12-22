@@ -21,31 +21,13 @@ type sceneSnapshot struct {
 }
 
 func (s *sceneSnapshot) release() {
-	if s.captureBind != nil {
-		s.captureBind.Release()
-	}
-	if s.capturePipeline != nil {
-		s.capturePipeline.Release()
-	}
-	if s.capturePipelineLayout != nil {
-		s.capturePipelineLayout.Release()
-	}
-	if s.captureLayout != nil {
-		s.captureLayout.Release()
-	}
-	if s.captureShader != nil {
-		s.captureShader.Release()
-	}
-	for _, v := range []*wgpu.TextureView{s.colorView, s.depthView} {
-		if v != nil {
-			v.Release()
-		}
-	}
-	for _, t := range []*wgpu.Texture{s.color, s.depth} {
-		if t != nil {
-			t.Release()
-		}
-	}
+	release(&s.captureBind)
+	release(&s.capturePipeline)
+	release(&s.capturePipelineLayout)
+	release(&s.captureLayout)
+	release(&s.captureShader)
+	release(&s.colorView, &s.depthView)
+	release(&s.color, &s.depth)
 	*s = sceneSnapshot{}
 }
 func (g *gpuRenderer) prepareSnapshot(dev *wgpu.Device, w, h int) (err error) {
@@ -95,19 +77,13 @@ func (g *gpuRenderer) prepareSnapshot(dev *wgpu.Device, w, h int) (err error) {
 		binds[i], err = g.sceneLightingBind(dev, t.view, &g.reflection)
 		if err != nil {
 			g.screen = old
-			for _, b := range binds {
-				if b != nil {
-					b.Release()
-				}
-			}
+			releaseEach(binds[:])
 			return err
 		}
 	}
 	for i, t := range targets {
 		if binds[i] != nil {
-			if t.bind != nil {
-				t.bind.Release()
-			}
+			release(&t.bind)
 			t.bind = binds[i]
 		}
 	}

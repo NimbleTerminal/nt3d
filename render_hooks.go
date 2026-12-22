@@ -184,16 +184,12 @@ type gpuHookSampleSet struct {
 }
 
 func (s *gpuHookSampleSet) release() {
-	for _, p := range []*wgpu.RenderPipeline{
-		s.opaque, s.opaqueDouble, s.cutout, s.cutoutDouble, s.blends[0], s.blends[1],
-		s.outlines[0], s.outlines[1], s.outlines[2],
-		s.creases[0], s.creases[1], s.creases[2],
-		s.oit, s.oitOutline, s.oitCrease,
-	} {
-		if p != nil {
-			p.Release()
-		}
-	}
+	release(
+		&s.opaque, &s.opaqueDouble, &s.cutout, &s.cutoutDouble, &s.blends[0], &s.blends[1],
+		&s.outlines[0], &s.outlines[1], &s.outlines[2],
+		&s.creases[0], &s.creases[1], &s.creases[2],
+		&s.oit, &s.oitOutline, &s.oitCrease,
+	)
 	*s = gpuHookSampleSet{}
 }
 
@@ -220,16 +216,8 @@ func (p *gpuHookProgram) release() {
 	for i := range p.samples {
 		p.samples[i].release()
 	}
-	for i, sp := range p.shadows {
-		if sp != nil {
-			sp.Release()
-			p.shadows[i] = nil
-		}
-	}
-	if p.shader != nil {
-		p.shader.Release()
-		p.shader = nil
-	}
+	releaseEach(p.shadows[:])
+	release(&p.shader)
 }
 
 type hookUniformKey struct {

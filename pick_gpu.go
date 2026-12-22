@@ -758,23 +758,13 @@ func (p *gpuPicker) close(dev *wgpu.Device) {
 		}
 		*slot = pickSlot{}
 	}
-	for _, pl := range []*wgpu.RenderPipeline{
-		p.mesh, p.meshDouble, p.box, p.point, p.pointIndexed,
-		p.texture, p.textureDouble, p.cutout, p.cutoutDouble,
-		p.arrayTexture, p.arrayTextureDouble, p.arrayCutout, p.arrayCutoutDouble,
-	} {
-		if pl != nil {
-			pl.Release()
-		}
-	}
-	if p.idView != nil {
-		p.idView.Release()
-		p.ids.Release()
-	}
-	if p.depthView != nil {
-		p.depthView.Release()
-		p.depth.Release()
-	}
+	release(
+		&p.mesh, &p.meshDouble, &p.box, &p.point, &p.pointIndexed,
+		&p.texture, &p.textureDouble, &p.cutout, &p.cutoutDouble,
+		&p.arrayTexture, &p.arrayTextureDouble, &p.arrayCutout, &p.arrayCutoutDouble,
+	)
+	release(&p.idView, &p.depthView)
+	release(&p.ids, &p.depth)
 	*p = gpuPicker{last: p.last, gen: p.gen}
 }
 

@@ -170,21 +170,9 @@ func resolveTransfer(linear bool, format gputypes.TextureFormat) float32 {
 
 // releaseTextures frees the target's textures.
 func (t *sceneTarget) releaseTextures() {
-	for _, b := range []*wgpu.BindGroup{t.sampled, t.overlaySampled} {
-		if b != nil {
-			b.Release()
-		}
-	}
-	for _, v := range []*wgpu.TextureView{t.colorView, t.depthView, t.msaaColorView} {
-		if v != nil {
-			v.Release()
-		}
-	}
-	for _, x := range []*wgpu.Texture{t.color, t.depth, t.msaaColor} {
-		if x != nil {
-			x.Release()
-		}
-	}
+	release(&t.sampled, &t.overlaySampled)
+	release(&t.colorView, &t.depthView, &t.msaaColorView)
+	release(&t.color, &t.depth, &t.msaaColor)
 	t.w, t.h, t.samples = 0, 0, 0
 	t.color, t.depth, t.msaaColor = nil, nil, nil
 	t.colorView, t.depthView, t.msaaColorView = nil, nil, nil
@@ -346,10 +334,7 @@ func (g *gpuRenderer) resolve1xView(dev *wgpu.Device, encoder *wgpu.CommandEncod
 		return err
 	}
 	if t.overlaySrc != srcView || t.overlaySampled == nil {
-		if t.overlaySampled != nil {
-			t.overlaySampled.Release()
-			t.overlaySampled = nil
-		}
+		release(&t.overlaySampled)
 		t.overlaySampled, err = dev.CreateBindGroup(&wgpu.BindGroupDescriptor{
 			Layout:  t.sampledGroup,
 			Entries: []wgpu.BindGroupEntry{{Binding: 0, TextureView: srcView}},
@@ -414,12 +399,8 @@ func (g *gpuRenderer) encodePlainResolve(dev *wgpu.Device, encoder *wgpu.Command
 // resolve pipelines and layouts to gpuShared.
 func (t *sceneTarget) releaseView() {
 	t.releaseTextures()
-	if t.bind != nil {
-		t.bind.Release()
-	}
-	if t.uniform != nil {
-		t.uniform.Release()
-	}
+	release(&t.bind)
+	release(&t.uniform)
 	*t = sceneTarget{}
 }
 

@@ -200,11 +200,14 @@ move to Done with their commit; git history has the details.
   differs from the convention.
 - [ ] **Re-record the cloud poster** with `task tapes -- cloud`; `web/assets/cloud.png`
   is a `--snapshot` of the demo for now.
-- [ ] **Report the Metal wait that never ends upstream**: two goroutines
-  that wait for one Metal device at once, as two views' `RenderToImage` do,
-  can deadlock in `gogpu/wgpu`. `Device.WaitIdle` takes the frame semaphore's
-  slots and gives them all back while a frame's completion is still to give
-  its own, which then blocks Metal's callback queue. v0.15.0 does it too.
+- [ ] **Report the Metal wait that never ends upstream**: `Device.WaitIdle`
+  in `gogpu/wgpu`, which `RenderToImage` waits with, can deadlock. It takes
+  the frame semaphore's slots and gives them all back while a frame's
+  completion is still to give its own, which then blocks Metal's callback
+  queue. Two goroutines that wait for one device at once make it likely, but
+  one is enough on a busy machine: a 5 ms delay before the completion gives
+  its slot hangs `TestGPUViewsLoadOneVolumeAtOnce`, which waits one view at a
+  time. v0.15.0 does it too.
 - [ ] **Read volume sources outside the shared lock**: a call that waits on a
   `VolumeSource` holds the device's lock while it reads, and so holds up the
   other views that draw volumes.

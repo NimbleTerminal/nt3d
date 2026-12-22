@@ -31,13 +31,9 @@ type gpuBoxDraw struct {
 }
 
 func (d *gpuBoxDraw) releaseBinds() {
-	if d.bind != nil {
-		d.bind.Release()
-	}
-	if d.clamp != nil {
-		d.clamp.Release()
-	}
-	d.bind, d.clamp, d.key = nil, nil, gpuBoxKey{}
+	release(&d.bind)
+	release(&d.clamp)
+	d.key = gpuBoxKey{}
 }
 
 func (d *gpuBoxDraw) release() {
@@ -45,12 +41,8 @@ func (d *gpuBoxDraw) release() {
 		return
 	}
 	d.releaseBinds()
-	if d.args != nil {
-		d.args.Release()
-	}
-	if d.params != nil {
-		d.params.Release()
-	}
+	release(&d.args)
+	release(&d.params)
 	*d = gpuBoxDraw{}
 }
 
@@ -206,12 +198,6 @@ func (g *gpuRenderer) drawGPUBoxes(pass *wgpu.RenderPassEncoder, d gpuDraw) {
 }
 
 func (g *gpuRenderer) releaseGPUBoxClamp() {
-	if g.boxClampPipeline != nil {
-		g.boxClampPipeline.Release()
-		g.boxClampPipeline = nil
-	}
-	if g.boxClampLayout != nil {
-		g.boxClampLayout.Release()
-		g.boxClampLayout = nil
-	}
+	release(&g.boxClampPipeline)
+	release(&g.boxClampLayout)
 }

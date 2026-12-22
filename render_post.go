@@ -508,45 +508,17 @@ type gpuPostShared struct {
 }
 
 func (ps *gpuPostShared) release() {
-	for _, p := range []*wgpu.RenderPipeline{ps.ssaoPipelines[0], ps.ssaoPipelines[1], ps.blurX, ps.blurY, ps.bloomPrefilter, ps.bloomDownsample, ps.bloomUpsample, ps.overlayPipeline} {
-		if p != nil {
-			p.Release()
-		}
-	}
-	for k, p := range ps.resolvePipelines {
-		if p != nil {
-			p.Release()
-		}
-		delete(ps.resolvePipelines, k)
-	}
-	for _, l := range []*wgpu.PipelineLayout{ps.ssaoLayouts[0], ps.ssaoLayouts[1], ps.blurLayout, ps.bloomLayout, ps.resolveLayout} {
-		if l != nil {
-			l.Release()
-		}
-	}
-	for _, g := range []*wgpu.BindGroupLayout{ps.ssaoUniformGroup, ps.ssaoDepthGroups[0], ps.ssaoDepthGroups[1], ps.blurGroup, ps.bloomUniformGroup, ps.bloomTexGroup, ps.resolveUniformGroup, ps.resolveTexGroup} {
-		if g != nil {
-			g.Release()
-		}
-	}
-	for _, s := range []*wgpu.ShaderModule{ps.ssaoShaders[0], ps.ssaoShaders[1], ps.blurShader, ps.bloomShader, ps.resolveShader} {
-		if s != nil {
-			s.Release()
-		}
-	}
-	for _, v := range []*wgpu.TextureView{ps.whiteV, ps.blackV} {
-		if v != nil {
-			v.Release()
-		}
-	}
-	for _, t := range []*wgpu.Texture{ps.white, ps.black} {
-		if t != nil {
-			t.Release()
-		}
-	}
-	if ps.sampler != nil {
-		ps.sampler.Release()
-	}
+	release(&ps.ssaoPipelines[0], &ps.ssaoPipelines[1], &ps.blurX, &ps.blurY, &ps.bloomPrefilter, &ps.bloomDownsample, &ps.bloomUpsample, &ps.overlayPipeline)
+	releaseMap(ps.resolvePipelines)
+	release(&ps.ssaoLayouts[0], &ps.ssaoLayouts[1], &ps.blurLayout, &ps.bloomLayout, &ps.resolveLayout)
+	release(
+		&ps.ssaoUniformGroup, &ps.ssaoDepthGroups[0], &ps.ssaoDepthGroups[1], &ps.blurGroup, &ps.bloomUniformGroup,
+		&ps.bloomTexGroup, &ps.resolveUniformGroup, &ps.resolveTexGroup,
+	)
+	release(&ps.ssaoShaders[0], &ps.ssaoShaders[1], &ps.blurShader, &ps.bloomShader, &ps.resolveShader)
+	release(&ps.whiteV, &ps.blackV)
+	release(&ps.white, &ps.black)
+	release(&ps.sampler)
 	*ps = gpuPostShared{}
 }
 
@@ -793,15 +765,9 @@ type bloomMip struct {
 }
 
 func (m *bloomMip) release() {
-	if m.sampled != nil {
-		m.sampled.Release()
-	}
-	if m.view != nil {
-		m.view.Release()
-	}
-	if m.tex != nil {
-		m.tex.Release()
-	}
+	release(&m.sampled)
+	release(&m.view)
+	release(&m.tex)
 	*m = bloomMip{}
 }
 
@@ -838,22 +804,10 @@ type gpuPost struct {
 }
 
 func (p *gpuPost) releaseSSAO() {
-	for _, b := range []*wgpu.BindGroup{p.blurXBind, p.blurYBind} {
-		if b != nil {
-			b.Release()
-		}
-	}
-	for _, v := range []*wgpu.TextureView{p.aoRawView, p.aoTempV} {
-		if v != nil {
-			v.Release()
-		}
-	}
-	for _, t := range []*wgpu.Texture{p.aoRaw, p.aoTemp} {
-		if t != nil {
-			t.Release()
-		}
-	}
-	p.aoW, p.aoH, p.aoRaw, p.aoTemp, p.aoRawView, p.aoTempV, p.blurXBind, p.blurYBind = 0, 0, nil, nil, nil, nil, nil, nil
+	release(&p.blurXBind, &p.blurYBind)
+	release(&p.aoRawView, &p.aoTempV)
+	release(&p.aoRaw, &p.aoTemp)
+	p.aoW, p.aoH = 0, 0
 }
 
 func (p *gpuPost) releaseBloom() {
@@ -869,29 +823,17 @@ func (p *gpuPost) releaseBloom() {
 }
 
 func (p *gpuPost) releaseOverlay() {
-	if p.overlayView != nil {
-		p.overlayView.Release()
-	}
-	if p.overlayTex != nil {
-		p.overlayTex.Release()
-	}
-	p.overlayW, p.overlayH, p.overlayTex, p.overlayView = 0, 0, nil, nil
+	release(&p.overlayView)
+	release(&p.overlayTex)
+	p.overlayW, p.overlayH = 0, 0
 }
 
 func (p *gpuPost) release() {
 	p.releaseSSAO()
 	p.releaseBloom()
 	p.releaseOverlay()
-	for _, b := range []*wgpu.BindGroup{p.ssaoUniformBind, p.depthBind, p.bloomUniformBind, p.resolveUniformBind, p.resolveTexBind} {
-		if b != nil {
-			b.Release()
-		}
-	}
-	for _, u := range []*wgpu.Buffer{p.ssaoUniform, p.bloomUniform, p.resolveUniform} {
-		if u != nil {
-			u.Release()
-		}
-	}
+	release(&p.ssaoUniformBind, &p.depthBind, &p.bloomUniformBind, &p.resolveUniformBind, &p.resolveTexBind)
+	release(&p.ssaoUniform, &p.bloomUniform, &p.resolveUniform)
 	*p = gpuPost{}
 }
 
@@ -990,10 +932,7 @@ func (g *gpuRenderer) encodeSSAO(dev *wgpu.Device, enc *wgpu.CommandEncoder, ps 
 	}
 
 	if p.depthView != g.target.depthView || p.depthMSAA != msaa || p.depthBind == nil {
-		if p.depthBind != nil {
-			p.depthBind.Release()
-			p.depthBind = nil
-		}
+		release(&p.depthBind)
 		p.depthBind, err = dev.CreateBindGroup(&wgpu.BindGroupDescriptor{
 			Layout:  depthGroup,
 			Entries: []wgpu.BindGroupEntry{{Binding: 0, TextureView: g.target.depthView}},
@@ -1083,10 +1022,7 @@ func (g *gpuRenderer) encodeBloom(dev *wgpu.Device, enc *wgpu.CommandEncoder, ps
 	}
 
 	if p.bloomSceneView != g.target.colorView || p.bloomPrefilterBnd == nil {
-		if p.bloomPrefilterBnd != nil {
-			p.bloomPrefilterBnd.Release()
-			p.bloomPrefilterBnd = nil
-		}
+		release(&p.bloomPrefilterBnd)
 		var err error
 		p.bloomPrefilterBnd, err = dev.CreateBindGroup(&wgpu.BindGroupDescriptor{
 			Layout:  ps.bloomTexGroup,
@@ -1167,10 +1103,7 @@ func (g *gpuRenderer) resolveWithPost(dev *wgpu.Device, enc *wgpu.CommandEncoder
 
 	p := &g.post
 	if p.resolveScene != g.target.colorView || p.resolveBloom != bloomView || p.resolveTexBind == nil {
-		if p.resolveTexBind != nil {
-			p.resolveTexBind.Release()
-			p.resolveTexBind = nil
-		}
+		release(&p.resolveTexBind)
 		p.resolveTexBind, err = dev.CreateBindGroup(&wgpu.BindGroupDescriptor{
 			Layout: ps.resolveTexGroup,
 			Entries: []wgpu.BindGroupEntry{

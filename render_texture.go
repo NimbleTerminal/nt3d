@@ -39,15 +39,9 @@ type gpuMipScratch struct {
 
 func releaseProceduralMips(mips []proceduralMip) {
 	for _, mip := range mips {
-		if mip.downBind != nil {
-			mip.downBind.Release()
-		}
-		if mip.view != nil {
-			mip.view.Release()
-		}
-		if mip.tex != nil {
-			mip.tex.Release()
-		}
+		release(&mip.downBind)
+		release(&mip.view)
+		release(&mip.tex)
 	}
 }
 
@@ -160,26 +154,18 @@ func (st *sharedTexture) release() {
 		}
 		st.shared.mu.Unlock()
 	}
-	if st.spriteBind != nil {
-		st.spriteBind.Release()
-	}
-	if st.sampler != nil {
-		st.sampler.Release()
-	}
+	release(&st.spriteBind)
+	release(&st.sampler)
 	if releaseTexData {
 		if st.data != nil {
 			releaseProceduralMips(st.data.gpuMips)
 			st.data.gpuMips = nil
 		}
-		if st.arrayView != nil && st.arrayView != st.view {
-			st.arrayView.Release()
+		if st.arrayView != st.view {
+			release(&st.arrayView)
 		}
-		if st.view != nil {
-			st.view.Release()
-		}
-		if st.tex != nil {
-			st.tex.Release()
-		}
+		release(&st.view)
+		release(&st.tex)
 	}
 	*st = sharedTexture{}
 }
@@ -193,25 +179,17 @@ func (t *gpuTexture) release() {
 		*t = gpuTexture{}
 		return
 	}
-	if t.spriteBind != nil {
-		t.spriteBind.Release()
-	}
-	if t.sampler != nil {
-		t.sampler.Release()
-	}
+	release(&t.spriteBind)
+	release(&t.sampler)
 	if t.data != nil {
 		releaseProceduralMips(t.data.gpuMips)
 		t.data.gpuMips = nil
 	}
-	if t.arrayView != nil && t.arrayView != t.view {
-		t.arrayView.Release()
+	if t.arrayView != t.view {
+		release(&t.arrayView)
 	}
-	if t.view != nil {
-		t.view.Release()
-	}
-	if t.tex != nil {
-		t.tex.Release()
-	}
+	release(&t.view)
+	release(&t.tex)
 	*t = gpuTexture{}
 }
 
@@ -661,12 +639,8 @@ func (g *gpuRenderer) writeTextureGPUMipsLayer(dev *wgpu.Device, enc *wgpu.Comma
 }
 
 func releaseBatch(b gpuBatch) {
-	if b.bind != nil {
-		b.bind.Release()
-	}
-	if b.buffer != nil {
-		b.buffer.Release()
-	}
+	release(&b.bind)
+	release(&b.buffer)
 }
 
 func sampledEntries(pairs int) []gputypes.BindGroupLayoutEntry {

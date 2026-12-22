@@ -23,14 +23,8 @@ func (s *gpuSkin) release() {
 	if s == nil {
 		return
 	}
-	if s.bind != nil {
-		s.bind.Release()
-	}
-	for _, b := range []*wgpu.Buffer{s.source, s.influences, s.palette} {
-		if b != nil {
-			b.Release()
-		}
-	}
+	release(&s.bind)
+	release(&s.source, &s.influences, &s.palette)
 }
 func (g *gpuRenderer) initSkin(dev *wgpu.Device) error {
 	if g.skinPipeline != nil {

@@ -443,47 +443,17 @@ func (g *gpuRenderer) releaseProcedural(t *proceduralTexture) {
 			}
 		}
 	}
-	if t.pipeline != nil {
-		t.pipeline.Release()
-	}
-	if t.layout != nil {
-		t.layout.Release()
-	}
-	if t.bind != nil {
-		t.bind.Release()
-	}
-	if t.uniform != nil {
-		t.uniform.Release()
-	}
-	if t.bindLayout != nil {
-		t.bindLayout.Release()
-	}
-	if t.shader != nil {
-		t.shader.Release()
-	}
-	for _, mip := range t.mips {
-		if mip.downBind != nil {
-			mip.downBind.Release()
-		}
-		if mip.view != nil {
-			mip.view.Release()
-		}
-		if mip.tex != nil {
-			mip.tex.Release()
-		}
-	}
+	release(&t.pipeline)
+	release(&t.layout)
+	release(&t.bind)
+	release(&t.uniform)
+	release(&t.bindLayout)
+	release(&t.shader)
+	releaseProceduralMips(t.mips)
 	t.mips = nil
-	if t.sampler != nil {
-		t.sampler.Release()
-	}
-	if t.arrayView != nil {
-		t.arrayView.Release()
-	}
-	if t.view != nil {
-		t.view.Release()
-	}
-	if t.sampled != nil {
-		t.sampled.Release()
-	}
+	release(&t.sampler)
+	release(&t.arrayView)
+	release(&t.view)
+	release(&t.sampled)
 	*t = proceduralTexture{}
 }

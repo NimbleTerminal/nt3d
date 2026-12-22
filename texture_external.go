@@ -209,18 +209,10 @@ func (c *externalCopy) release() {
 	if c == nil {
 		return
 	}
-	if c.bind != nil {
-		c.bind.Release()
-	}
-	if c.sampler != nil {
-		c.sampler.Release()
-	}
-	if c.view != nil {
-		c.view.Release()
-	}
-	if c.texture != nil {
-		c.texture.Release()
-	}
+	release(&c.bind)
+	release(&c.sampler)
+	release(&c.view)
+	release(&c.texture)
 	*c = externalCopy{}
 }
 
@@ -251,12 +243,8 @@ func (e *externalTexture) release() {
 	if e == nil {
 		return
 	}
-	if e.sprite != nil {
-		e.sprite.Release()
-	}
-	if e.sampler != nil {
-		e.sampler.Release()
-	}
+	release(&e.sprite)
+	release(&e.sampler)
 	*e = externalTexture{}
 }
 
@@ -499,20 +487,8 @@ func (g *gpuRenderer) releaseExternals() {
 	}
 	g.pruneExternalCopies()
 	clear(g.externalSlots)
-	if g.externalPipeline != nil {
-		g.externalPipeline.Release()
-		g.externalPipeline = nil
-	}
-	if g.externalLayout != nil {
-		g.externalLayout.Release()
-		g.externalLayout = nil
-	}
-	if g.externalBindLayout != nil {
-		g.externalBindLayout.Release()
-		g.externalBindLayout = nil
-	}
-	if g.externalShader != nil {
-		g.externalShader.Release()
-		g.externalShader = nil
-	}
+	release(&g.externalPipeline)
+	release(&g.externalLayout)
+	release(&g.externalBindLayout)
+	release(&g.externalShader)
 }

@@ -17,15 +17,9 @@ type reflectionTexture struct {
 
 func (r *reflectionTexture) release() {
 	if !r.borrowed {
-		if r.view != nil {
-			r.view.Release()
-		}
-		if r.texture != nil {
-			r.texture.Release()
-		}
-		if r.sampler != nil {
-			r.sampler.Release()
-		}
+		release(&r.view)
+		release(&r.texture)
+		release(&r.sampler)
 	}
 	*r = reflectionTexture{}
 }
@@ -80,19 +74,13 @@ func (g *gpuRenderer) updateReflection(dev *wgpu.Device, e *Environment) (err er
 		}
 		binds[i], err = g.sceneLightingBind(dev, t.view, &r)
 		if err != nil {
-			for _, b := range binds {
-				if b != nil {
-					b.Release()
-				}
-			}
+			releaseEach(binds[:])
 			return err
 		}
 	}
 	for i, t := range targets {
 		if binds[i] != nil {
-			if t.bind != nil {
-				t.bind.Release()
-			}
+			release(&t.bind)
 			t.bind = binds[i]
 		}
 	}
@@ -132,11 +120,7 @@ func (g *gpuRenderer) bindLightingAO(dev *wgpu.Device, ao *wgpu.TextureView, ret
 		}
 		b, err := g.sceneLightingBind(dev, t.view, &g.reflection)
 		if err != nil {
-			for _, b := range binds {
-				if b != nil {
-					b.Release()
-				}
-			}
+			releaseEach(binds[:])
 			g.lightingAO = old
 			return err
 		}
@@ -158,8 +142,6 @@ func (g *gpuRenderer) bindLightingAO(dev *wgpu.Device, ao *wgpu.TextureView, ret
 }
 
 func (g *gpuRenderer) releaseAOPrepassBinds() {
-	for _, b := range g.aoPrepassBinds {
-		b.Release()
-	}
+	releaseEach(g.aoPrepassBinds)
 	g.aoPrepassBinds = g.aoPrepassBinds[:0]
 }

@@ -423,10 +423,7 @@ func (s *gpuSort) encodeKeys(dev *wgpu.Device, encoder *wgpu.CommandEncoder, pla
 		if sl.count == 0 || sl.ranges == nil || s.lodBinds[slot] != nil && s.lodPoints[slot] == sl.points && s.lodOrders[slot] == sl.order {
 			continue
 		}
-		if s.lodBinds[slot] != nil {
-			s.lodBinds[slot].Release()
-			s.lodBinds[slot] = nil
-		}
+		release(&s.lodBinds[slot])
 		bind, err := dev.CreateBindGroup(&wgpu.BindGroupDescriptor{Label: "sort keys clustered", Layout: s.keyClusteredLayout, Entries: []wgpu.BindGroupEntry{{Binding: 0, Buffer: s.params, Size: sortRecord}, {Binding: 1, Buffer: sl.points}, {Binding: 2, Buffer: s.keys[0]}, {Binding: 3, Buffer: s.payload[0]}, {Binding: 4, Buffer: sl.order}, {Binding: 5, Buffer: s.ranges}}})
 		if err != nil {
 			return err
@@ -437,10 +434,7 @@ func (s *gpuSort) encodeKeys(dev *wgpu.Device, encoder *wgpu.CommandEncoder, pla
 		if sl.count == 0 || sl.ranges != nil || s.keyBinds[slot] != nil && s.keyPoints[slot] == sl.points {
 			continue
 		}
-		if s.keyBinds[slot] != nil {
-			s.keyBinds[slot].Release()
-			s.keyBinds[slot] = nil
-		}
+		release(&s.keyBinds[slot])
 		bind, err := dev.CreateBindGroup(&wgpu.BindGroupDescriptor{Label: "sort keys", Layout: s.keyLayout, Entries: []wgpu.BindGroupEntry{{Binding: 0, Buffer: s.params, Size: sortRecord}, {Binding: 1, Buffer: sl.points}, {Binding: 2, Buffer: s.keys[0]}, {Binding: 3, Buffer: s.payload[0]}}})
 		if err != nil {
 			return err
@@ -550,22 +544,16 @@ func (s *gpuSort) encodeRuns(dev *wgpu.Device, encoder *wgpu.CommandEncoder, n i
 func (s *gpuSort) releaseBinds() {
 	s.releaseLODBinds()
 	s.releaseResolveBinds()
-	for _, b := range append(s.keyBinds, s.passBinds[0], s.passBinds[1], s.runBind) {
-		if b != nil {
-			b.Release()
-		}
-	}
-	s.passBinds, s.runBind, s.keyBinds, s.keyPoints = [2]*wgpu.BindGroup{}, nil, nil, nil
+	releaseEach(s.keyBinds)
+	releaseEach(s.passBinds[:])
+	release(&s.runBind)
+	s.keyBinds, s.keyPoints = nil, nil
 }
 
 // releaseLODBinds drops the clustered slots' key bind groups, which hold
 // the ranges buffer as well as the sort's.
 func (s *gpuSort) releaseLODBinds() {
-	for _, b := range s.lodBinds {
-		if b != nil {
-			b.Release()
-		}
-	}
+	releaseEach(s.lodBinds)
 	s.lodBinds, s.lodPoints, s.lodOrders = nil, nil, nil
 }
 
@@ -573,31 +561,18 @@ func (s *gpuSort) releaseLODBinds() {
 // shared layouts and pipelines to gpuShared.
 func (s *gpuSort) releaseBuffers() {
 	s.releaseBinds()
-	for _, b := range []*wgpu.Buffer{s.keys[0], s.keys[1], s.payload[0], s.payload[1], s.hist, s.counts, s.runs, s.args, s.params, s.ranges, s.resolved, s.resolveParams, s.blank} {
-		if b != nil {
-			b.Release()
-		}
-	}
+	release(&s.keys[0], &s.keys[1], &s.payload[0], &s.payload[1], &s.hist, &s.counts, &s.runs, &s.args, &s.params, &s.ranges, &s.resolved, &s.resolveParams, &s.blank)
 	*s = gpuSort{}
 }
 
 // release frees the sort's buffers, bind groups, layouts and pipelines.
 func (s *gpuSort) release() {
 	s.releaseBinds()
-	for _, b := range []*wgpu.Buffer{s.keys[0], s.keys[1], s.payload[0], s.payload[1], s.hist, s.counts, s.runs, s.args, s.params, s.ranges, s.resolved, s.resolveParams, s.blank} {
-		if b != nil {
-			b.Release()
-		}
-	}
-	for _, p := range []*wgpu.ComputePipeline{s.keyPipeline, s.keyClusteredPipeline, s.histPipeline, s.scanPipeline, s.scatterPipeline, s.countPipeline, s.runPipeline, s.resolvePipeline, s.resolveClusteredPipeline} {
-		if p != nil {
-			p.Release()
-		}
-	}
-	for _, l := range []*wgpu.BindGroupLayout{s.keyLayout, s.keyClusteredLayout, s.sortLayout, s.runLayout, s.resolveLayout} {
-		if l != nil {
-			l.Release()
-		}
-	}
+	release(&s.keys[0], &s.keys[1], &s.payload[0], &s.payload[1], &s.hist, &s.counts, &s.runs, &s.args, &s.params, &s.ranges, &s.resolved, &s.resolveParams, &s.blank)
+	release(
+		&s.keyPipeline, &s.keyClusteredPipeline, &s.histPipeline, &s.scanPipeline, &s.scatterPipeline,
+		&s.countPipeline, &s.runPipeline, &s.resolvePipeline, &s.resolveClusteredPipeline,
+	)
+	release(&s.keyLayout, &s.keyClusteredLayout, &s.sortLayout, &s.runLayout, &s.resolveLayout)
 	*s = gpuSort{}
 }

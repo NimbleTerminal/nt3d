@@ -117,14 +117,8 @@ type gpuDepthPicker struct {
 // release drops the picker's own buffers and bind group. Its pipelines and
 // layouts belong to the device's shared state.
 func (p *gpuDepthPicker) release() {
-	if p.bind != nil {
-		p.bind.Release()
-	}
-	for _, b := range []*wgpu.Buffer{p.uniform, p.result, p.stage} {
-		if b != nil {
-			b.Release()
-		}
-	}
+	release(&p.bind)
+	release(&p.uniform, &p.result, &p.stage)
 	*p = gpuDepthPicker{}
 }
 

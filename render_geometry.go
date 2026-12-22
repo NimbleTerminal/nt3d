@@ -293,9 +293,7 @@ func (n *gpuGeometry) clearCreases(shared *gpuShared) {
 		}
 	}
 	for _, s := range n.sets {
-		for _, b := range s.creaseBinds {
-			b.Release()
-		}
+		releaseMap(s.creaseBinds)
 		s.creaseBinds = nil
 	}
 }
@@ -358,18 +356,10 @@ type instanceSet struct {
 }
 
 func (s *instanceSet) release() {
-	for _, b := range s.binds {
-		if b != nil {
-			b.Release()
-		}
-	}
-	for _, b := range s.creaseBinds {
-		b.Release()
-	}
+	releaseEach(s.binds[:])
+	releaseMap(s.creaseBinds)
 	s.creaseBinds = nil
-	if s.transform != nil {
-		s.transform.Release()
-	}
+	release(&s.transform)
 	s.gpuBoxes.release()
 	s.gpuPoints.release()
 }
@@ -2109,10 +2099,7 @@ func (g *gpuRenderer) bindPoints(dev *wgpu.Device, node *gpuGeometry, s *instanc
 	if s.binds[slotPoint] != nil && s.order == order && s.runs == runs && s.generation == g.sort.generation {
 		return nil
 	}
-	if s.binds[slotPoint] != nil {
-		s.binds[slotPoint].Release()
-		s.binds[slotPoint] = nil
-	}
+	release(&s.binds[slotPoint])
 	entries := []wgpu.BindGroupEntry{{Binding: 0, Buffer: g.uniform, Size: uniformSize}, {Binding: 1, Buffer: g.zeros, Size: 48}, {Binding: 2, Buffer: s.transform, Size: uint64(s.capacity) * instanceRecordSize}, {Binding: 3, Buffer: b.buffer, Size: b.size}, {Binding: 4, Buffer: order, Size: orderSize}}
 	sh, shSize := g.zeros, uint64(4*shHeaderFloats)
 	if node.sh.buffer != nil {
