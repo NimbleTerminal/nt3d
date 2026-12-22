@@ -5,6 +5,7 @@ package main
 import (
 	"image"
 	"image/color"
+	"strings"
 
 	"github.com/gogpu/wgpu"
 
@@ -15,8 +16,9 @@ import (
 
 // hostGPUExtras holds scratch buffers used during the "cloud" demo so browser
 // WGSL compilers also verify GPUPointRecordWGSL, GPUBoxRecordWGSL, indirect
-// clamp shaders, indexed GPU point pipelines, GPU pick shaders, and layered
-// 2D texture-array scene/shadow/pick/OIT/hook shaders.
+// clamp shaders, indexed GPU point pipelines, GPU pick shaders, layered
+// 2D texture-array scene/shadow/pick/OIT/hook shaders, and what is drawn for
+// its depth alone: holdouts, and the shadows of cutouts and clipped meshes.
 type hostGPUExtras struct {
 	buffers []*wgpu.Buffer
 	module  *wgpu.ShaderModule
@@ -130,7 +132,47 @@ func newHostGPUExtras(dev *wgpu.Device) (*hostGPUExtras, error) {
 		ex.release()
 		return nil, err
 	}
+	if err := addDepthOnlyExtras(ex.scene); err != nil {
+		ex.release()
+		return nil, err
+	}
 	return ex, nil
+}
+
+// addDepthOnlyExtras adds what a pass draws with a fragment stage that gives
+// no color, which a browser takes only from a pipeline that says so.
+func addDepthOnlyExtras(scene *nt3d.Scene) error {
+	leaf := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	leaf.SetNRGBA(0, 0, color.NRGBA{R: 90, G: 160, B: 70, A: 255})
+	leaf.SetNRGBA(1, 1, color.NRGBA{R: 90, G: 160, B: 70, A: 255})
+	tex, err := nt3d.NewTexture(leaf)
+	if err != nil {
+		return err
+	}
+	for name, material := range map[string]*nt3d.Material{
+		"holdout":         {Shading: nt3d.ShadeUnlit, Alpha: nt3d.AlphaHoldout},
+		"holdout_double":  {Shading: nt3d.ShadeUnlit, Alpha: nt3d.AlphaHoldout, DoubleSided: true},
+		"cutout":          {Alpha: nt3d.AlphaCutout, Texture: tex},
+		"cutout_double":   {Alpha: nt3d.AlphaCutout, Texture: tex, DoubleSided: true},
+		"clipped":         {},
+		"clipped_double":  {DoubleSided: true},
+		"clipped_texture": {Texture: tex},
+	} {
+		g, err := nt3d.BuildCuboid(nt3d.Cuboid{Size: nt3dmath.Vec3{X: 0.2, Y: 0.2, Z: 0.2}, Color: color.RGBA{R: 255, G: 255, B: 255, A: 255}, Material: material})
+		if err != nil {
+			return err
+		}
+		id, err := scene.SetGeometry("depth_"+name, g)
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(name, "clipped") {
+			if err := scene.SetNodeClip(id, []nt3d.ClipPlane{{Normal: nt3dmath.Vec3{X: 1}}}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func addLayeredShaderExtras(scene *nt3d.Scene) error {

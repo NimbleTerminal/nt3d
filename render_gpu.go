@@ -1959,10 +1959,9 @@ func (g *gpuRenderer) activateSampleCount(msaa bool) {
 	g.sampleIdx = idx
 }
 
-// holdoutPipelineMS draws a depth-only occluder with zero-alpha blending so
-// browsers that drop zero color write masks still leave color untouched.
+// holdoutPipelineMS draws a depth-only occluder: the scene pass has a color
+// target, which its write mask leaves untouched.
 func holdoutPipelineMS(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, cull gputypes.CullMode, ms gputypes.MultisampleState) (*wgpu.RenderPipeline, error) {
-	blend := gputypes.BlendStateAlpha()
 	label := "holdout mesh"
 	if cull == gputypes.CullModeNone {
 		label = "double-sided holdout mesh"
@@ -1973,7 +1972,7 @@ func holdoutPipelineMS(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wg
 		Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull},
 		DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
 		Multisample:  ms,
-		Fragment:     &wgpu.FragmentState{Module: shader, EntryPoint: "fs_holdout", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, Blend: &blend, WriteMask: gputypes.ColorWriteMaskAll}}},
+		Fragment:     &wgpu.FragmentState{Module: shader, EntryPoint: "fs_holdout", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskNone}}},
 	})
 }
 

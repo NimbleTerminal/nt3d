@@ -37,6 +37,21 @@ func TestWGSLShiftsAreParenthesized(t *testing.T) {
 	}
 }
 
+// What only occludes is drawn for its depth alone: its fragment stage cuts
+// away what clip planes or a texture leave out, and gives no color for a
+// blend or a scratch target to throw away.
+func TestDepthOnlyFragmentStagesGiveNoColor(t *testing.T) {
+	for _, entry := range []string{"fs_holdout"} {
+		_, rest, found := strings.Cut(sceneShader, "@fragment fn "+entry+"(")
+		signature, _, _ := strings.Cut(rest, "{")
+		if !found {
+			t.Errorf("the scene shader has no fragment stage %s", entry)
+		} else if strings.Contains(signature, "->") {
+			t.Errorf("%s returns a color: %s", entry, signature)
+		}
+	}
+}
+
 // wgslShiftMixes lists the lines (as "line: text") where a shift and a
 // bitwise or, and, or xor meet at the same parenthesis depth within one
 // expression. Expressions end at ';', ',', '{', '}', and '=' (an

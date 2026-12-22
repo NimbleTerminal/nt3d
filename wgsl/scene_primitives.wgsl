@@ -64,7 +64,7 @@ fn meshOutput(vi:u32,ii:u32,side:f32)->Out {let p=items[vi];let bc=instanceBaseC
  o.clip=u.matrix*vec4<f32>(wp,1.0);
  return o;
 }
-@fragment fn fs_holdout(o:Out)->@location(0) vec4<f32> {if clipped(o) {discard;} return vec4<f32>(0.0);}
+@fragment fn fs_holdout(o:Out) {if clipped(o) {discard;}}
 // Depth-clip the centerline before expanding it in pixel space.
 struct StrokeClip { a:vec4<f32>, b:vec4<f32>, t0:f32, t1:f32, visible:u32 };
 fn clipStroke(a:vec4<f32>,b:vec4<f32>)->StrokeClip {
