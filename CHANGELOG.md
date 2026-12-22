@@ -9,6 +9,7 @@
 ### Fixed
 
 - Software: the back of a smooth-shaded `Material.DoubleSided` mesh is lit by each corner's own normal. The third corner of a back-facing triangle took the first corner's.
+- Software: points of an alpha point geometry past the frame's slot limit, which are drawn unsorted, are cut by their own draw's clip planes and honor its `OnTop`, not those of the draw before them.
 
 ## v0.16.2 (2026-12-20)
 

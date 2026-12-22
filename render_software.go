@@ -791,6 +791,7 @@ func softwareDrawWithAO(f Frame, scale int, depth []float32, wantHDR bool, ao []
 		for _, gi := range overflow[slice] {
 			g, world := &f.Draws[gi].Geometry, f.Draws[gi].world()
 			m := f.Matrix.Mul(world)
+			pointClip, pointOnTop = f.Draws[gi].Clip, f.Draws[gi].OnTop
 			drawPointsUnsorted(g, world, &m)
 		}
 		for ; next < len(order) && int(keys[order[next]]>>22) == slice; next++ {

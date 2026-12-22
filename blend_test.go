@@ -267,3 +267,28 @@ func TestBlendSlotOverflow(t *testing.T) {
 		t.Errorf("overflow slot: %v at the right dot, want %v", got, red)
 	}
 }
+
+// A slot past the limit is drawn unsorted, but still as its own draw: its
+// clip planes cut its points, not those of whichever draw came before it.
+func TestBlendSlotOverflowKeepsItsOwnClip(t *testing.T) {
+	dot := func(x float32, c color.RGBA) Geometry {
+		return styled(PointStyle{Blend: AlphaBlend}, Point{Position: nt3dmath.Vec3{X: x, Z: -2}, Radius: 4, Color: c})
+	}
+	red := color.RGBA{255, 0, 0, 255}
+	var many []Geometry
+	for range maxBlendSlots {
+		many = append(many, dot(-.5, white))
+	}
+	many = append(many, dot(.5, red))
+	f := depthFrame(32, 32, many...)
+	background := at(softwareRender(depthFrame(32, 32)), 24, 16)
+	// Only x ≤ 0 is kept: the overflow slot's dot, at x = .5, is cut away.
+	f.Draws[maxBlendSlots].Clip = []ClipPlane{{Normal: nt3dmath.Vec3{X: -1}}}
+	img := softwareRender(f)
+	if got := at(img, 8, 16); got != white {
+		t.Errorf("sorted slots: %v at the left dot, want %v", got, white)
+	}
+	if got := at(img, 24, 16); got != background {
+		t.Errorf("overflow slot: %v where its clip plane cuts its dot away, want the background %v", got, background)
+	}
+}
