@@ -141,9 +141,59 @@ move to Done with their commit; git history has the details.
   `createRenderPipelineAsync`; with it, `GPUSession.Warm` could compile
   without holding frames back. The post, outline, texture and sort
   pipelines were already made on first use and are untouched.
-- [ ] **Per-view copies of the GPU pipelines are kept in step by hand.**
-  Each `gpuRenderer` copies the shared pipelines so it can read them without
-  the lock; a field added to one and not the other is caught by nothing.
+- [ ] **Per-view copies of the device's GPU objects are kept in step by hand.**
+  The scene pipelines no longer are: a view reads them from its own
+  `scenePipelineSet`, the type the device's views share. The layouts, the
+  sort's pipelines and the rest (about 40 fields) are still copied field by
+  field in `syncFrom` and `copyTo`, and a geometry's and a texture's records
+  exist in a shared and a per-view form; a field added to one and not the
+  other is caught by nothing. Per-view structs could read through
+  `g.shared`.
+- [ ] **A node's geometry is stored in two shapes that must agree.** A node
+  with levels of detail keeps each level's geometry, and its own fields
+  mirror the first level's. The setters that edit a material now share
+  `editStored` and `replaceNodeMap`, but `ApplyMaterial`,
+  `ApplyMaterialShader`, `ApplyDisplacement`, and the code that reads a
+  node's geometry still fork on `len(n.lod) > 0`. A plain node could be a
+  chain of one level.
+- [ ] **What a draw needs is decided in several places.** `Upload`,
+  `UploadRemaining` and `Encode` each walk a frame's draws with their own
+  copy of the test (`itemNeedsUpload` and `inspectItem` in
+  `render_geometry.go` had drifted apart once), `Scene.uploadFrame`
+  repeats `frameInto`'s frustum test and draw construction, and a volume
+  is staged by `uploadFrame` and by `prepareVolumes`.
+- [ ] **Some of a geometry's and a material's rules are written twice.**
+  `validateReleasedFrameGeometry` restates about a dozen of
+  `validateGeometryCert`'s rules and omits `validateLayerOutline`; the
+  rules that a map needs vertex UVs are in `checkMaterial` and twice more
+  in `material.go`. Splitting the geometry check into the part that needs
+  no vertex data and the scans would let the released path call the first.
+- [ ] **Package `math` lacks what the engine spells out by hand**: a
+  float32 `Vec3` has no `Len`, `Lerp` or `IsFinite` (about 35 sites take a
+  square root of a dot product), there is no clamp, an `AABB` has no
+  corners or `Contains` (the eight-corner loop is written about a dozen
+  times), and ray against triangle is in `pick.go` and again in `collide`.
+- [ ] **`nt3d/mesh` links the tileset fetcher**, and so `net/http`, because
+  the metadata schema and property tables that glTF features are read into
+  live in `nt3d/tiles3d`. A leaf package for them would serve both.
+- [ ] **The occlusion pass**: `applyFrameOcclusion` is one function of 730
+  lines; `buildMeshClusters` runs for every mesh a scene is given whether
+  or not a frame ever asks for `Occlude`; its shadow fit repeats
+  `shadow.go`'s and must match it exactly; and nothing in
+  `docs/performance/` records what its tuning bought.
+- [ ] **The inset rules an iPhone draws by are Swift's**
+  (`host/ios/HostApp.swift`), while `mergeOcclusionRect` and
+  `mergeIOSOcclusionInsets` in `host` are called only by their tests and
+  no longer say what the Swift does.
+- [ ] **The list of demos is kept by hand in about ten places** (the
+  Taskfile's two lists and their expansions, `demoNames` and the two setup
+  switches in `examples/demos/internal/demo`, `cmd/*`, `web/*`, the README,
+  the guide, the reference pictures, and `examples/gogpu`'s menu, which
+  lists 18 of the 24); no test joins them, and `run` and `NewRunner` set a
+  demo up twice.
+- [ ] **A globe tile that fails three times is missing for good**
+  (`globe/cache.go`): there is no delay between tries and no telling a
+  passing failure from a lasting one, as `tiles3d/scene` does.
 - [ ] **Older per-node scene methods lack the `SetNode` prefix**
   (`SetTransform`, `SetVisible`, `SetLOD`, `SetDeformation`,
   `SetMorphWeights`). They take a `NodeID` like the rest; only the name
