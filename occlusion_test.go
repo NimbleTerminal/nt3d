@@ -1496,10 +1496,16 @@ func TestOcclusionAutoClustersWithTerrainStripsAndSidewalkRibbons(t *testing.T) 
 		stOff := fOff640.Stats()
 		stOn := fOn640.Stats()
 		savedPct := 100.0 * float64(stOn.OccludedTriangles) / float64(max(1, stOff.Triangles))
-		t.Logf("%s: tris %d -> %d (-%.1f%%), draws %d -> %d (-%d), occludedClusters=%d, autoCands=%d",
+		t.Logf("%s: tris %d -> %d (-%.1f%%), draws %d -> %d (-%d), drawSpans=%d, occludedClusters=%d, autoCands=%d",
 			tc.name, stOff.Triangles, stOn.Triangles, savedPct,
 			stOff.DrawnInstances, stOn.DrawnInstances, stOn.OccludedDraws,
-			stOn.OccludedClusters, len(scratch.autoCands))
+			stOn.DrawSpans, stOn.OccludedClusters, len(scratch.autoCands))
+		if stOn.DrawSpans < stOn.Batches && stOn.Triangles > 0 {
+			t.Fatalf("%s: DrawSpans=%d < Batches=%d", tc.name, stOn.DrawSpans, stOn.Batches)
+		}
+		if stOn.DrawSpans > stOn.Batches*maxSpansPerDraw {
+			t.Fatalf("%s: DrawSpans=%d exceeded Batches*maxSpansPerDraw (%d)", tc.name, stOn.DrawSpans, stOn.Batches*maxSpansPerDraw)
+		}
 		if stOn.OccludedClusters == 0 || savedPct < 25.0 {
 			t.Fatalf("%s: auto-cluster occlusion saved only %.1f%% triangles (%d / %d, occludedClusters=%d); straddling strips crowded out wall occluders",
 				tc.name, savedPct, stOn.OccludedTriangles, stOff.Triangles, stOn.OccludedClusters)

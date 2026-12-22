@@ -78,6 +78,9 @@ func TestFrameStatsCullingVisibilityAndBatches(t *testing.T) {
 	if st.Batches != 1 {
 		t.Fatalf("Batches = %d, want 1 shared batch", st.Batches)
 	}
+	if st.DrawSpans != 1 {
+		t.Fatalf("DrawSpans = %d, want 1 shared mesh span", st.DrawSpans)
+	}
 	if st.Triangles != 2*meshTris {
 		t.Fatalf("Triangles = %d, want %d", st.Triangles, 2*meshTris)
 	}
@@ -95,8 +98,8 @@ func TestFrameStatsCullingVisibilityAndBatches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st = f.Stats(); st.Batches != 2 {
-		t.Fatalf("Batches with distinct texture = %d, want 2", st.Batches)
+	if st = f.Stats(); st.Batches != 2 || st.DrawSpans != 2 {
+		t.Fatalf("Batches/DrawSpans with distinct texture = %d/%d, want 2/2", st.Batches, st.DrawSpans)
 	}
 
 	// Disabling frustum culling includes the offscreen shared instance with a's untextured batch.

@@ -42,6 +42,10 @@ type FrameStats struct {
 	// shared instances with matching outline and textures batch together, while
 	// unshared or blended instances each form their own group.
 	Batches int
+	// DrawSpans is the total number of indexed mesh draw spans across
+	// DrawnInstances: 1 per unsplit mesh batch, or the number of coalesced
+	// visible spans for draws partly occluded by FrameOptions.Occlude.
+	DrawSpans int
 	// Triangles is the total mesh and box triangle count across DrawnInstances
 	// (3 indices per indexed triangle, 3 vertices per unindexed triangle, and 12 per Box).
 	Triangles int
@@ -163,6 +167,16 @@ func (f Frame) statsWithDrawn(drawn []bool, scratch *StatsScratch, precomputedSp
 		}
 		if d.transparent() || d.blendedPoints() {
 			stats.Batches++
+			if d.state.hasVisSpans {
+				stats.DrawSpans += len(d.state.visSpans)
+			} else if d.indexCount() > 0 {
+				stats.DrawSpans++
+			}
+			continue
+		}
+		if d.state.hasVisSpans {
+			stats.Batches++
+			stats.DrawSpans += len(d.state.visSpans)
 			continue
 		}
 		if scratch.batches == nil {
@@ -181,6 +195,9 @@ func (f Frame) statsWithDrawn(drawn []bool, scratch *StatsScratch, precomputedSp
 		if _, ok := scratch.batches[k]; !ok {
 			scratch.batches[k] = struct{}{}
 			stats.Batches++
+			if d.indexCount() > 0 {
+				stats.DrawSpans++
+			}
 		}
 	}
 	if hasAlphaPoints {
