@@ -531,6 +531,35 @@ func TestSceneLetsGoOfReleasedCPUAtItsNextFrame(t *testing.T) {
 	}
 }
 
+// RenderSoftware refuses a frame whose CPU data was released, as the software
+// renderer does, and never returns an empty picture for it.
+func TestRenderSoftwareRefusesReleasedCPU(t *testing.T) {
+	s, id, f := releaseSphere(t, 24)
+	releaseDraws(f)
+	f, err := s.Frame(DefaultCamera(), 64, 64)
+	check(t, err)
+	_, err = RenderSoftware(f)
+	var ce *CPUReleasedError
+	if !errors.As(err, &ce) || ce.Node != id || ce.Resource != "geometry" {
+		t.Fatalf("released geometry: %v, want a *CPUReleasedError naming the node", err)
+	}
+
+	tex, err := NewTexture(image.NewNRGBA(image.Rect(0, 0, 8, 8)))
+	check(t, err)
+	cube, err := BuildCuboid(Cuboid{Size: nt3dmath.Vec3{X: 1, Y: 1, Z: 1}, Material: &Material{Texture: tex}})
+	check(t, err)
+	cube.KeepCPU = true
+	s = NewScene()
+	_, err = s.SetGeometry("cube", cube)
+	check(t, err)
+	f, err = s.Frame(DefaultCamera(), 64, 64)
+	check(t, err)
+	tex.releaseCPU(&gpuShared{})
+	if _, err = RenderSoftware(f); !errors.As(err, &ce) || ce.Texture != tex {
+		t.Fatalf("released texture: %v, want a *CPUReleasedError naming it", err)
+	}
+}
+
 // A SharedGeometry that NewSharedGeometry did not make holds nothing, and
 // shows nothing, without a panic.
 func TestZeroSharedGeometryShowsNothing(t *testing.T) {

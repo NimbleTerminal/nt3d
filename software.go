@@ -33,6 +33,9 @@ func RenderSoftware(f Frame) (SoftwareResult, error) {
 	if err := validateFrame(f); err != nil {
 		return SoftwareResult{}, err
 	}
+	if err := checkSoftwareFrameCPU(f); err != nil {
+		return SoftwareResult{}, err
+	}
 	retryVolumeSources(&f)
 	img, depth := softwareRenderDepth(f)
 	if err := volumeSourceError(&f); err != nil {
