@@ -449,7 +449,9 @@ func (s *GPUSession) VolumeResidency(v *Volume) (VolumeResidency, bool) {
 
 // UploadRemaining reports the estimated GPU bytes and item count in f that have
 // not yet been uploaded to s (or views sharing s via NewView), without
-// uploading, evicting, or mutating any GPU state.
+// uploading, evicting, or mutating any GPU state. An item whose outline's
+// crease edges are yet to be made is counted, and the edges' bytes are not:
+// they are known once the edges are found, which Upload does.
 func (s *GPUSession) UploadRemaining(f Frame) (remainingBytes int64, remainingItems int, err error) {
 	s.g.mu.Lock()
 	defer s.g.mu.Unlock()

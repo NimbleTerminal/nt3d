@@ -178,6 +178,21 @@ type gpuCrease struct {
 	shared       *sharedCrease
 }
 
+// hasCrease reports whether lookupCrease would find the crease edges for key,
+// without taking them for this view as lookupCrease does.
+func (n *gpuGeometry) hasCrease(shared *gpuShared, key creaseUploadKey) bool {
+	if n.creases[key] != nil {
+		return true
+	}
+	if n.shared == nil || shared == nil {
+		return false
+	}
+	shared.mu.Lock()
+	defer shared.mu.Unlock()
+	sc := n.shared.creases[key]
+	return sc != nil && sc.meshRev == n.creasesRev
+}
+
 func (n *gpuGeometry) lookupCrease(shared *gpuShared, key creaseUploadKey) *gpuCrease {
 	if c := n.creases[key]; c != nil {
 		return c
@@ -1751,7 +1766,7 @@ func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingI
 			}
 		}
 		if allMatTexLive && mapped(*geom) && st.indexCount(geom) > 0 {
-			if g.materialBindLayout == nil {
+			if g.materialBindLayout == nil || geom.Material.layered() && g.arrayMaterialBindLayout == nil {
 				needs = true
 			} else if mk := g.materialKey(geom.Material, aniso); mk.complete() && (g.materialBinds == nil || g.materialBinds[mk] == nil) {
 				needs = true
@@ -1772,6 +1787,14 @@ func (g *gpuRenderer) uploadRemaining(f Frame) (remainingBytes int64, remainingI
 				if wantTotal > warmSets && curSets < wantTotal {
 					remainingBytes += int64(wantTotal-curSets) * instanceRecordSize
 				}
+			}
+		}
+		// Crease edges are found when they are uploaded, so how many bytes
+		// they take is not known here: they make the item one that remains,
+		// and add nothing to the estimate.
+		if geom.hasOutline() && geom.Outline.Crease > 0 && st.indexCount(geom) >= 3 && st.posed == nil && geom.Displacement == nil {
+			if node == nil || !node.hasCrease(g.shared, staticCreaseKey(geom, st)) {
+				needs = true
 			}
 		}
 		g.uploadCountGeom[key] = flags
