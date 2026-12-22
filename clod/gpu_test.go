@@ -1,6 +1,6 @@
-//go:build webgpu
-
 // Copyright (c) 2026 Neomantra Corp.
+
+//go:build webgpu
 
 package nt3dclod_test
 

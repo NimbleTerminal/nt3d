@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Neomantra Corp.
+
 package nt3dsh_test
 
 import (

@@ -1,4 +1,4 @@
-// nt3d - Copyright (c) 2026 Neomantra Corp.
+// Copyright (c) 2026 Neomantra Corp.
 
 // Package nt3dmath is nt3d's math, all of it: the vectors, quaternions,
 // matrices, bounds, and intersection tests that the engine, the mesh

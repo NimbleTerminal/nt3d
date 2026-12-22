@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Neomantra Corp.
+
 //go:build webgpu
 
 package demo

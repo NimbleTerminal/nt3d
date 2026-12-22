@@ -1,4 +1,4 @@
-// nt3d - Copyright (c) 2026 Neomantra Corp.
+// Copyright (c) 2026 Neomantra Corp.
 
 package nt3d
 
