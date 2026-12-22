@@ -234,16 +234,13 @@ func (g *gpuRenderer) scenePipeline(id scenePipe) *wgpu.RenderPipeline {
 		}
 		*shared = p
 	}
-	set := g.currentPipelineSet()
-	*set.scene(id) = *shared
-	g.applyPipelineSet(set)
-	g.msaaSets[g.sampleIdx] = set
+	*g.set().scene(id) = *shared
 	return *shared
 }
 
 // slotPipeline draws a slot's primitives.
 func (g *gpuRenderer) slotPipeline(kind int) *wgpu.RenderPipeline {
-	if p := g.pipelines[kind]; p != nil {
+	if p := g.set().pipelines[kind]; p != nil {
 		return p
 	}
 	return g.scenePipeline(pipeSlot + scenePipe(kind))
@@ -254,7 +251,7 @@ func (g *gpuRenderer) meshScenePipeline(doubleSided bool) *wgpu.RenderPipeline {
 	if !doubleSided {
 		return g.slotPipeline(slotMesh)
 	}
-	if p := g.meshDoublePipeline; p != nil {
+	if p := g.set().meshDoublePipeline; p != nil {
 		return p
 	}
 	return g.scenePipeline(pipeMeshDouble)
@@ -263,12 +260,12 @@ func (g *gpuRenderer) meshScenePipeline(doubleSided bool) *wgpu.RenderPipeline {
 // holdoutScenePipeline draws depth-only occluders.
 func (g *gpuRenderer) holdoutScenePipeline(doubleSided bool) *wgpu.RenderPipeline {
 	if doubleSided {
-		if p := g.holdoutDoublePipeline; p != nil {
+		if p := g.set().holdoutDoublePipeline; p != nil {
 			return p
 		}
 		return g.scenePipeline(pipeHoldoutDouble)
 	}
-	if p := g.holdoutPipeline; p != nil {
+	if p := g.set().holdoutPipeline; p != nil {
 		return p
 	}
 	return g.scenePipeline(pipeHoldout)
@@ -276,7 +273,7 @@ func (g *gpuRenderer) holdoutScenePipeline(doubleSided bool) *wgpu.RenderPipelin
 
 // blendPipeline draws transparent meshes' back faces (side 0) or front.
 func (g *gpuRenderer) blendPipeline(side int) *wgpu.RenderPipeline {
-	if p := g.blendPipelines[side]; p != nil {
+	if p := g.set().blendPipelines[side]; p != nil {
 		return p
 	}
 	return g.scenePipeline(pipeBlend + scenePipe(side))
@@ -285,7 +282,7 @@ func (g *gpuRenderer) blendPipeline(side int) *wgpu.RenderPipeline {
 // pointBlendPipeline draws blended points: alpha (blend 0) or additive, by
 // shape, with resolvedSplats the shared slot's resolved splats.
 func (g *gpuRenderer) pointBlendPipeline(blend, shape int) *wgpu.RenderPipeline {
-	if p := g.pointBlends[blend][shape]; p != nil {
+	if p := g.set().pointBlends[blend][shape]; p != nil {
 		return p
 	}
 	return g.scenePipeline(pipePoint + scenePipe(blend*4+shape))
@@ -293,7 +290,7 @@ func (g *gpuRenderer) pointBlendPipeline(blend, shape int) *wgpu.RenderPipeline 
 
 // dropScenePipeline draws drop shadows.
 func (g *gpuRenderer) dropScenePipeline() *wgpu.RenderPipeline {
-	if p := g.dropPipeline; p != nil {
+	if p := g.set().dropPipeline; p != nil {
 		return p
 	}
 	return g.scenePipeline(pipeDrop)
@@ -301,21 +298,21 @@ func (g *gpuRenderer) dropScenePipeline() *wgpu.RenderPipeline {
 
 // spriteScenePipeline draws sprites (0 opaque, 1 alpha, 2 additive).
 func (g *gpuRenderer) spriteScenePipeline(blend int) *wgpu.RenderPipeline {
-	if p := g.spritePipelines[blend]; p != nil {
+	if p := g.set().spritePipelines[blend]; p != nil {
 		return p
 	}
 	return g.scenePipeline(pipeSprite + scenePipe(blend))
 }
 
 func (g *gpuRenderer) gpuPointIndexedPipeline() *wgpu.RenderPipeline {
-	if p := g.gpuPointIndexedPipe; p != nil {
+	if p := g.set().gpuPointIndexedPipeline; p != nil {
 		return p
 	}
 	return g.scenePipeline(pipeGPUPointIndexed)
 }
 
 func (g *gpuRenderer) gpuPointAddIndexedPipeline(shape int) *wgpu.RenderPipeline {
-	if p := g.gpuPointAddIndexed[shape]; p != nil {
+	if p := g.set().gpuPointAddIndexed[shape]; p != nil {
 		return p
 	}
 	return g.scenePipeline(pipeGPUPointAddIndexed + scenePipe(shape))

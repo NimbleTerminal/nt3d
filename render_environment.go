@@ -192,7 +192,7 @@ func (g *gpuRenderer) prepareEnvironment(dev *wgpu.Device, f Frame, activeDraws 
 			return err
 		}
 	}
-	if f.Environment == nil || (g.environmentPipeline != nil && g.environmentBind != nil) {
+	if f.Environment == nil || (g.set().environmentPipeline != nil && g.environmentBind != nil) {
 		return nil
 	}
 	idx := g.sampleIdx
@@ -222,8 +222,7 @@ func (g *gpuRenderer) prepareEnvironment(dev *wgpu.Device, f Frame, activeDraws 
 	}
 	uniformLayout := g.shared.environmentUniform
 	g.environmentUniform = uniformLayout
-	g.environmentPipeline = g.shared.msaaSets[idx].environmentPipeline
-	g.msaaSets[idx].environmentPipeline = g.environmentPipeline
+	g.msaaSets[idx].environmentPipeline = g.shared.msaaSets[idx].environmentPipeline
 	g.shared.mu.Unlock()
 	if g.environmentBind == nil {
 		bind, err := dev.CreateBindGroup(&wgpu.BindGroupDescriptor{Layout: uniformLayout, Entries: []wgpu.BindGroupEntry{{Binding: 0, Buffer: g.uniform, Size: uniformSize}}})

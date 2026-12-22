@@ -109,7 +109,7 @@ func (g *gpuRenderer) prepareOutlines(dev *wgpu.Device, f Frame, activeDraws []i
 
 func (g *gpuRenderer) prepareOutline(dev *wgpu.Device, geom *Geometry, baseKind int) error {
 	kind := layeredOutlineSlot(baseKind, geom.Material)
-	if g.outlinePipelines[kind] != nil {
+	if g.set().outlinePipelines[kind] != nil {
 		return nil
 	}
 	needsTexLayout := baseKind == 2 || baseKind == 3 || baseKind == 4 || baseKind == creaseCutoutPipeline || baseKind == creaseBlendMapPipeline || baseKind == capMapPipeline
@@ -129,7 +129,6 @@ func (g *gpuRenderer) prepareOutline(dev *wgpu.Device, geom *Geometry, baseKind 
 	g.shared.mu.Lock()
 	defer g.shared.mu.Unlock()
 	if p := g.shared.msaaSets[idx].outlinePipelines[kind]; p != nil {
-		g.outlinePipelines[kind] = p
 		g.msaaSets[idx].outlinePipelines[kind] = p
 		return nil
 	}
@@ -167,7 +166,7 @@ func (g *gpuRenderer) prepareOutline(dev *wgpu.Device, geom *Geometry, baseKind 
 	ms := g.multisample()
 	var err error
 	if isBlended {
-		g.outlinePipelines[kind], err = blendPipelineMS(dev, layout, shader, vertex, fragment, blendSide, ms)
+		g.set().outlinePipelines[kind], err = blendPipelineMS(dev, layout, shader, vertex, fragment, blendSide, ms)
 	} else {
 		label := "outline hull"
 		if baseKind >= creasePipeline {
@@ -176,7 +175,7 @@ func (g *gpuRenderer) prepareOutline(dev *wgpu.Device, geom *Geometry, baseKind 
 		if baseKind >= capPipeline {
 			label = "clip cap"
 		}
-		g.outlinePipelines[kind], err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
+		g.set().outlinePipelines[kind], err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 			Label: label, Layout: layout, Vertex: wgpu.VertexState{Module: shader, EntryPoint: vertex},
 			Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull},
 			DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
@@ -187,8 +186,7 @@ func (g *gpuRenderer) prepareOutline(dev *wgpu.Device, geom *Geometry, baseKind 
 	if err != nil {
 		return err
 	}
-	g.msaaSets[idx].outlinePipelines[kind] = g.outlinePipelines[kind]
-	g.shared.msaaSets[idx].outlinePipelines[kind] = g.outlinePipelines[kind]
+	g.shared.msaaSets[idx].outlinePipelines[kind] = g.set().outlinePipelines[kind]
 	return nil
 }
 
@@ -454,7 +452,7 @@ func (g *gpuRenderer) drawCrease(pass *wgpu.RenderPassEncoder, f Frame, d gpuDra
 	kind := creasePipelineKindDraw(fd)
 	slot := layeredOutlineSlot(kind, geom.Material)
 	if creaseNeedsMaterialBindDraw(fd) {
-		g.setHookOrScenePipeline(pass, geom, g.outlinePipelines[slot], hookCreasePipeKind(kind))
+		g.setHookOrScenePipeline(pass, geom, g.set().outlinePipelines[slot], hookCreasePipeKind(kind))
 		pass.SetBindGroup(0, d.set.creaseBinds[c], nil)
 		mk := g.materialKey(geom.Material, f.anisotropy())
 		pass.SetBindGroup(2, g.materialBinds[mk], nil)
@@ -462,7 +460,7 @@ func (g *gpuRenderer) drawCrease(pass *wgpu.RenderPassEncoder, f Frame, d gpuDra
 			pass.SetBindGroup(3, bind, nil)
 		}
 	} else {
-		g.setScenePipeline(pass, g.outlinePipelines[slot])
+		g.setScenePipeline(pass, g.set().outlinePipelines[slot])
 		pass.SetBindGroup(0, d.set.creaseBinds[c], nil)
 	}
 	pass.Draw(gputypes.DrawArgs{VertexCount: c.batch.count / 2 * 6, InstanceCount: d.count})
@@ -524,17 +522,17 @@ func (g *gpuRenderer) drawCap(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) 
 	}
 	if mapped(fd.Geometry) {
 		slot := layeredOutlineSlot(capMapPipeline, fd.Geometry.Material)
-		if d.geom.batches[slotTextured].count == 0 || g.outlinePipelines[slot] == nil {
+		if d.geom.batches[slotTextured].count == 0 || g.set().outlinePipelines[slot] == nil {
 			return
 		}
-		g.setScenePipeline(pass, g.outlinePipelines[slot])
+		g.setScenePipeline(pass, g.set().outlinePipelines[slot])
 		g.drawTextured(pass, f, d)
 		return
 	}
-	if d.geom.batches[slotMesh].count == 0 || g.outlinePipelines[capPipeline] == nil {
+	if d.geom.batches[slotMesh].count == 0 || g.set().outlinePipelines[capPipeline] == nil {
 		return
 	}
-	g.setScenePipeline(pass, g.outlinePipelines[capPipeline])
+	g.setScenePipeline(pass, g.set().outlinePipelines[capPipeline])
 	pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 	g.drawMeshSpansGPU(pass, fd, d, d.geom.batches[slotMesh].count, 0)
 }
@@ -551,14 +549,14 @@ func (g *gpuRenderer) drawOutline(pass *wgpu.RenderPassEncoder, f Frame, d gpuDr
 			return
 		}
 		slot := layeredOutlineSlot(kind, geom.Material)
-		g.setHookOrScenePipeline(pass, geom, g.outlinePipelines[slot], hookOutlinePipeKind(kind))
+		g.setHookOrScenePipeline(pass, geom, g.set().outlinePipelines[slot], hookOutlinePipeKind(kind))
 		g.drawTextured(pass, f, d)
 		return
 	}
 	if d.geom.batches[slotMesh].count == 0 {
 		return
 	}
-	g.setScenePipeline(pass, g.outlinePipelines[kind])
+	g.setScenePipeline(pass, g.set().outlinePipelines[kind])
 	pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 	g.drawMeshSpansGPU(pass, fd, d, d.geom.batches[slotMesh].count, 0)
 }

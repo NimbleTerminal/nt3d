@@ -563,7 +563,6 @@ func (s *gpuShared) copyTo(g *gpuRenderer) {
 	g.pointLayout = s.pointLayout
 	g.msaaSets = s.msaaSets
 	g.sampleIdx = 0
-	g.applyPipelineSet(g.msaaSets[0])
 	g.zeros = s.zeros
 	g.zeroRun = s.zeroRun
 	g.shadowPipelines = s.shadowPipelines
@@ -801,138 +800,115 @@ func (s *gpuShared) release() {
 }
 
 type gpuRenderer struct {
-	probeTextures              [MaxReflectionProbes]*gpuEnvironmentTexture
-	aoPrepassBinds             []*wgpu.BindGroup // Keep encoded prepass bindings alive through submission.
-	lightingAO                 *wgpu.TextureView // Borrowed post texture; nil disables screen-space AO.
-	shared                     *gpuShared
-	msaaSets                   [2]scenePipelineSet
-	sampleIdx                  int
-	screen                     sceneSnapshot
-	reflection                 reflectionTexture
-	environmentSource          *Environment
-	environmentTexture         *gpuEnvironmentTexture
-	environmentUniform         *wgpu.BindGroupLayout
-	environmentPipeline        *wgpu.RenderPipeline
-	environmentBind            *wgpu.BindGroup
-	skinPipeline               *wgpu.ComputePipeline
-	skinLayout                 *wgpu.BindGroupLayout
-	sort                       gpuSort   // The frame-wide blended point sort.
-	plan                       blendPlan // The frame's blended work, as the sort and the draws see it.
-	lod                        lodPlan   // The splats of plan's slots the sort keys: its points are their total.
-	dropPipeline               *wgpu.RenderPipeline
-	outlinePipelines           [18]*wgpu.RenderPipeline
-	creaseFrame                uint64 // Counts frames, to tell which crease edges are in use.
-	shadowLayout               *wgpu.BindGroupLayout
-	noShadow, shadowTarget     shadowTarget
-	shadowActive               bool
-	shadowPipelines            [18]*wgpu.RenderPipeline
-	materialBindLayout         *wgpu.BindGroupLayout
-	spriteBindLayout           *wgpu.BindGroupLayout
-	textureLayout              *wgpu.PipelineLayout
-	arrayShader                *wgpu.ShaderModule
-	arrayMaterialBindLayout    *wgpu.BindGroupLayout
-	arrayTextureLayout         *wgpu.PipelineLayout
-	arrayHookLayout            *wgpu.PipelineLayout
-	hookBindLayout             *wgpu.BindGroupLayout
-	hookLayout                 *wgpu.PipelineLayout
-	hookUniforms               map[hookUniformKey]*wgpu.Buffer
-	hookBinds                  map[hookBindKey]*wgpu.BindGroup
-	texturePipeline            *wgpu.RenderPipeline
-	textureDoublePipeline      *wgpu.RenderPipeline
-	cutoutPipeline             *wgpu.RenderPipeline
-	cutoutDoublePipeline       *wgpu.RenderPipeline
-	arrayTexturePipeline       *wgpu.RenderPipeline
-	arrayTextureDoublePipeline *wgpu.RenderPipeline
-	arrayCutoutPipeline        *wgpu.RenderPipeline
-	arrayCutoutDoublePipeline  *wgpu.RenderPipeline
-	procDownGroup              *wgpu.BindGroupLayout
-	procDownPipes              [2]*wgpu.RenderPipeline
-	// Transparent meshes' back faces, then front faces: untextured and textured.
-	meshDoublePipeline    *wgpu.RenderPipeline
-	holdoutPipeline       *wgpu.RenderPipeline
-	holdoutDoublePipeline *wgpu.RenderPipeline
-	blendPipelines        [2]*wgpu.RenderPipeline
-	textureBlends         [2]*wgpu.RenderPipeline
-	arrayTextureBlends    [2]*wgpu.RenderPipeline
+	probeTextures           [MaxReflectionProbes]*gpuEnvironmentTexture
+	aoPrepassBinds          []*wgpu.BindGroup // Keep encoded prepass bindings alive through submission.
+	lightingAO              *wgpu.TextureView // Borrowed post texture; nil disables screen-space AO.
+	shared                  *gpuShared
+	msaaSets                [2]scenePipelineSet
+	sampleIdx               int
+	screen                  sceneSnapshot
+	reflection              reflectionTexture
+	environmentSource       *Environment
+	environmentTexture      *gpuEnvironmentTexture
+	environmentUniform      *wgpu.BindGroupLayout
+	environmentBind         *wgpu.BindGroup
+	skinPipeline            *wgpu.ComputePipeline
+	skinLayout              *wgpu.BindGroupLayout
+	sort                    gpuSort   // The frame-wide blended point sort.
+	plan                    blendPlan // The frame's blended work, as the sort and the draws see it.
+	lod                     lodPlan   // The splats of plan's slots the sort keys: its points are their total.
+	creaseFrame             uint64    // Counts frames, to tell which crease edges are in use.
+	shadowLayout            *wgpu.BindGroupLayout
+	noShadow, shadowTarget  shadowTarget
+	shadowActive            bool
+	shadowPipelines         [18]*wgpu.RenderPipeline
+	materialBindLayout      *wgpu.BindGroupLayout
+	spriteBindLayout        *wgpu.BindGroupLayout
+	textureLayout           *wgpu.PipelineLayout
+	arrayShader             *wgpu.ShaderModule
+	arrayMaterialBindLayout *wgpu.BindGroupLayout
+	arrayTextureLayout      *wgpu.PipelineLayout
+	arrayHookLayout         *wgpu.PipelineLayout
+	hookBindLayout          *wgpu.BindGroupLayout
+	hookLayout              *wgpu.PipelineLayout
+	hookUniforms            map[hookUniformKey]*wgpu.Buffer
+	hookBinds               map[hookBindKey]*wgpu.BindGroup
+	procDownGroup           *wgpu.BindGroupLayout
+	procDownPipes           [2]*wgpu.RenderPipeline
 	// Points bind their records and order in place of items: opaque points
 	// through pipelines[0], blended ones through pointBlends, alpha then
 	// additive, hard then soft then Gaussian. Alpha points read the sort's
 	// order from their run of it (binding 6, at a dynamic offset). zeros
 	// stands in for unsorted points' order and fills binding 1 (see setup);
 	// zeroRun stands in for the run table, an empty run at offset 0.
-	pointBindLayout     *wgpu.BindGroupLayout
-	pointLayout         *wgpu.PipelineLayout
-	spriteLayout        *wgpu.PipelineLayout
-	spritePipelines     [3]*wgpu.RenderPipeline
-	gpuPointIndexedPipe *wgpu.RenderPipeline
-	gpuPointAddIndexed  [2]*wgpu.RenderPipeline
-	pointBlends         [2][4]*wgpu.RenderPipeline
-	zeros, zeroRun      *wgpu.Buffer
-	textures            map[textureKey]*gpuTexture // Image textures, by addressing.
-	procedural          map[proceduralKey]*proceduralTexture
-	materialBinds       map[materialBindKey]*wgpu.BindGroup
-	layerBuffers        map[uint64]*wgpu.Buffer
-	arrayLayerLimit     uint32 // Override for device MaxTextureArrayLayers in tests; 0 queries device.
-	geometries          map[geometryKey]*gpuGeometry
-	texRetireSeq        map[uint64]uint64
-	geomRetireSeq       map[uint64]uint64
-	sceneLiveSeen       map[uint64]*sceneLiveSet
-	nodes               []*gpuGeometry // By frame geometry index.
-	activeGeomNodes     []*gpuGeometry
-	prevGeomNodes       []*gpuGeometry
-	drawnScratch        []bool
-	activeDraws         []int
-	uniformScratch      []byte
-	groupPool           []geomGroup
-	groupsScratch       []*geomGroup
-	byGroupKey          map[geomGroupKey]*geomGroup
-	groupOfScratch      []*geomGroup
-	groupBounds         []nt3dmath.AABB
-	groupBounded        []int8
-	transformScratch    []transformState
-	transformBytes      []byte
-	draws               []gpuDraw   // The frame's draws of geometry.
-	blendDraw           map[int]int // A transparent frame geometry's draw.
-	sortedRuns          []sortedRun // The frame's alpha point slots, resolved once, in plan order.
-	runOffsets          []uint32    // Each slice's run offset for each slot, one dynamic offset apiece.
-	meshScratch         []byte      // Reusable encoding scratch for in-place mesh updates.
-	flowScratch         []UV        // Reusable vertex flow scratch for in-place mesh updates.
-	uploadSeenGroups    map[uploadSetGroup]bool
-	uploadWantSets      map[geometryKey]int
-	uploadCountedTex    map[sharedTexDataKey]bool
-	uploadCountGeom     map[geometryKey]uint8
-	gpuMipScratch       gpuMipScratch
-	gpuTimer            sessionGPUTimer
-	statsScratch        StatsScratch
-	lastStats           FrameStats
-	textureUploads      uint64
-	mu                  sync.Mutex
-	closed              bool
-	warming             bool // True during GPUSession.Warm so warmed hook programs stay pinned.
-	stagingUpload       bool // True during Upload, Warm, UploadTexture, UploadSharedGeometry.
-	measureTimings      bool // Set by GPU benchmarks to time Encode sub-stages without per-frame overhead in production.
-	lastTimings         gpuEncodeTimings
-	initErr             error
-	r                   *gpuimage.Renderer
-	shader              *wgpu.ShaderModule
-	dev                 *wgpu.Device // The device of the frame being encoded, for pipelines made as they are first drawn with.
-	pipelineErr         error        // The first such pipeline that could not be made this frame.
-	bindLayout          *wgpu.BindGroupLayout
-	layout              *wgpu.PipelineLayout
-	uniform             *wgpu.Buffer
-	transforms          *wgpu.Buffer
-	pipelines           [slotPipelines]*wgpu.RenderPipeline
-	batches             [7]gpuBatch // points, triangles, boxes, lines, overlays, dynamic lines, arrows
-	uploads             uint64
-	target              sceneTarget
-	post                gpuPost
-	oit                 gpuOITTarget
-	volumes             gpuVolumes
-	volumeBudget        VolumeBudget // Set by setVolumeBudget, for the device when it next draws.
-	volumeBudgetSet     bool
-	clipSets            clipSets // The frame's sets of clip planes, as the scene uniform holds them.
-	volumeWait          bool     // True while a picture is drawn that is returned: it waits for its volumes' bricks.
-	depthPick           gpuDepthPicker
+	pointBindLayout  *wgpu.BindGroupLayout
+	pointLayout      *wgpu.PipelineLayout
+	spriteLayout     *wgpu.PipelineLayout
+	zeros, zeroRun   *wgpu.Buffer
+	textures         map[textureKey]*gpuTexture // Image textures, by addressing.
+	procedural       map[proceduralKey]*proceduralTexture
+	materialBinds    map[materialBindKey]*wgpu.BindGroup
+	layerBuffers     map[uint64]*wgpu.Buffer
+	arrayLayerLimit  uint32 // Override for device MaxTextureArrayLayers in tests; 0 queries device.
+	geometries       map[geometryKey]*gpuGeometry
+	texRetireSeq     map[uint64]uint64
+	geomRetireSeq    map[uint64]uint64
+	sceneLiveSeen    map[uint64]*sceneLiveSet
+	nodes            []*gpuGeometry // By frame geometry index.
+	activeGeomNodes  []*gpuGeometry
+	prevGeomNodes    []*gpuGeometry
+	drawnScratch     []bool
+	activeDraws      []int
+	uniformScratch   []byte
+	groupPool        []geomGroup
+	groupsScratch    []*geomGroup
+	byGroupKey       map[geomGroupKey]*geomGroup
+	groupOfScratch   []*geomGroup
+	groupBounds      []nt3dmath.AABB
+	groupBounded     []int8
+	transformScratch []transformState
+	transformBytes   []byte
+	draws            []gpuDraw   // The frame's draws of geometry.
+	blendDraw        map[int]int // A transparent frame geometry's draw.
+	sortedRuns       []sortedRun // The frame's alpha point slots, resolved once, in plan order.
+	runOffsets       []uint32    // Each slice's run offset for each slot, one dynamic offset apiece.
+	meshScratch      []byte      // Reusable encoding scratch for in-place mesh updates.
+	flowScratch      []UV        // Reusable vertex flow scratch for in-place mesh updates.
+	uploadSeenGroups map[uploadSetGroup]bool
+	uploadWantSets   map[geometryKey]int
+	uploadCountedTex map[sharedTexDataKey]bool
+	uploadCountGeom  map[geometryKey]uint8
+	gpuMipScratch    gpuMipScratch
+	gpuTimer         sessionGPUTimer
+	statsScratch     StatsScratch
+	lastStats        FrameStats
+	textureUploads   uint64
+	mu               sync.Mutex
+	closed           bool
+	warming          bool // True during GPUSession.Warm so warmed hook programs stay pinned.
+	stagingUpload    bool // True during Upload, Warm, UploadTexture, UploadSharedGeometry.
+	measureTimings   bool // Set by GPU benchmarks to time Encode sub-stages without per-frame overhead in production.
+	lastTimings      gpuEncodeTimings
+	initErr          error
+	r                *gpuimage.Renderer
+	shader           *wgpu.ShaderModule
+	dev              *wgpu.Device // The device of the frame being encoded, for pipelines made as they are first drawn with.
+	pipelineErr      error        // The first such pipeline that could not be made this frame.
+	bindLayout       *wgpu.BindGroupLayout
+	layout           *wgpu.PipelineLayout
+	uniform          *wgpu.Buffer
+	transforms       *wgpu.Buffer
+	batches          [7]gpuBatch // points, triangles, boxes, lines, overlays, dynamic lines, arrows
+	uploads          uint64
+	target           sceneTarget
+	post             gpuPost
+	oit              gpuOITTarget
+	volumes          gpuVolumes
+	volumeBudget     VolumeBudget // Set by setVolumeBudget, for the device when it next draws.
+	volumeBudgetSet  bool
+	clipSets         clipSets // The frame's sets of clip planes, as the scene uniform holds them.
+	volumeWait       bool     // True while a picture is drawn that is returned: it waits for its volumes' bricks.
+	depthPick        gpuDepthPicker
 	// deviceLimit is the most bytes one storage binding on the device holds,
 	// the smaller of its binding and buffer limits, read at setup; a geometry
 	// past it is refused at upload. Zero before setup. Tests lower it.
@@ -1607,7 +1583,7 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 			return err
 		}
 		if f.Environment != nil && !prepass {
-			g.setScenePipeline(pass, g.environmentPipeline)
+			g.setScenePipeline(pass, g.set().environmentPipeline)
 			pass.SetBindGroup(0, g.environmentBind, nil)
 			pass.Draw(gputypes.DrawArgs{VertexCount: 3, InstanceCount: 1})
 		}
@@ -1966,60 +1942,13 @@ func (g *gpuRenderer) multisample() gputypes.MultisampleState {
 	return gputypes.DefaultMultisampleState()
 }
 
-func (g *gpuRenderer) currentPipelineSet() scenePipelineSet {
-	return scenePipelineSet{
-		pipelines:                  g.pipelines,
-		meshDoublePipeline:         g.meshDoublePipeline,
-		holdoutPipeline:            g.holdoutPipeline,
-		holdoutDoublePipeline:      g.holdoutDoublePipeline,
-		blendPipelines:             g.blendPipelines,
-		pointBlends:                g.pointBlends,
-		dropPipeline:               g.dropPipeline,
-		outlinePipelines:           g.outlinePipelines,
-		texturePipeline:            g.texturePipeline,
-		textureDoublePipeline:      g.textureDoublePipeline,
-		cutoutPipeline:             g.cutoutPipeline,
-		cutoutDoublePipeline:       g.cutoutDoublePipeline,
-		textureBlends:              g.textureBlends,
-		arrayTexturePipeline:       g.arrayTexturePipeline,
-		arrayTextureDoublePipeline: g.arrayTextureDoublePipeline,
-		arrayCutoutPipeline:        g.arrayCutoutPipeline,
-		arrayCutoutDoublePipeline:  g.arrayCutoutDoublePipeline,
-		arrayTextureBlends:         g.arrayTextureBlends,
-		spritePipelines:            g.spritePipelines,
-		gpuPointIndexedPipeline:    g.gpuPointIndexedPipe,
-		gpuPointAddIndexed:         g.gpuPointAddIndexed,
-		environmentPipeline:        g.environmentPipeline,
-	}
-}
+// set is the view's scene pipelines at the frame's sample count: its own
+// copy of those the device's views share, which it reads without their lock.
+func (g *gpuRenderer) set() *scenePipelineSet { return &g.msaaSets[g.sampleIdx] }
 
-func (g *gpuRenderer) applyPipelineSet(ps scenePipelineSet) {
-	g.pipelines = ps.pipelines
-	g.meshDoublePipeline = ps.meshDoublePipeline
-	g.holdoutPipeline = ps.holdoutPipeline
-	g.holdoutDoublePipeline = ps.holdoutDoublePipeline
-	g.blendPipelines = ps.blendPipelines
-	g.pointBlends = ps.pointBlends
-	g.dropPipeline = ps.dropPipeline
-	g.outlinePipelines = ps.outlinePipelines
-	g.texturePipeline = ps.texturePipeline
-	g.textureDoublePipeline = ps.textureDoublePipeline
-	g.cutoutPipeline = ps.cutoutPipeline
-	g.cutoutDoublePipeline = ps.cutoutDoublePipeline
-	g.textureBlends = ps.textureBlends
-	g.arrayTexturePipeline = ps.arrayTexturePipeline
-	g.arrayTextureDoublePipeline = ps.arrayTextureDoublePipeline
-	g.arrayCutoutPipeline = ps.arrayCutoutPipeline
-	g.arrayCutoutDoublePipeline = ps.arrayCutoutDoublePipeline
-	g.arrayTextureBlends = ps.arrayTextureBlends
-	g.spritePipelines = ps.spritePipelines
-	g.gpuPointIndexedPipe = ps.gpuPointIndexedPipeline
-	g.gpuPointAddIndexed = ps.gpuPointAddIndexed
-	g.environmentPipeline = ps.environmentPipeline
-}
-
+// activateSampleCount has the view draw with the pipelines of a sample
+// count, taking those other views of the device have made since.
 func (g *gpuRenderer) activateSampleCount(msaa bool) {
-	g.msaaSets[g.sampleIdx] = g.currentPipelineSet()
 	idx := 0
 	if msaa {
 		idx = 1
@@ -2028,7 +1957,6 @@ func (g *gpuRenderer) activateSampleCount(msaa bool) {
 	g.msaaSets[idx] = g.shared.msaaSets[idx]
 	g.shared.mu.Unlock()
 	g.sampleIdx = idx
-	g.applyPipelineSet(g.msaaSets[idx])
 }
 
 // holdoutPipelineMS draws a depth-only occluder with zero-alpha blending so
@@ -2215,7 +2143,6 @@ func (g *gpuRenderer) releaseResources() {
 	g.target.releaseView()
 	g.msaaSets = [2]scenePipelineSet{}
 	g.sampleIdx = 0
-	g.applyPipelineSet(scenePipelineSet{})
 	g.environmentUniform = nil
 	g.skinPipeline = nil
 	g.skinLayout = nil

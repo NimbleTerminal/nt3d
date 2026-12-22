@@ -175,7 +175,7 @@ func TestGPUViewsShareThePipelinesEitherMakes(t *testing.T) {
 	if n := scenePipelineCount(s); n != made {
 		t.Fatalf("the view made %d pipelines the session already had", n-made)
 	}
-	if v.g.pipelines[slotMesh] == nil || v.g.pipelines[slotMesh] != s.g.pipelines[slotMesh] {
+	if v.g.set().pipelines[slotMesh] == nil || v.g.set().pipelines[slotMesh] != s.g.set().pipelines[slotMesh] {
 		t.Fatal("the view does not draw meshes with the session's pipeline")
 	}
 	// And the other way: what the view makes first, the session uses.
