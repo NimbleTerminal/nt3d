@@ -3,11 +3,16 @@
 package nt3dgltf
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -499,5 +504,61 @@ func TestGaussianSplattingFollowsThePrimitivesIndices(t *testing.T) {
 	doc, files := indexed(2)
 	if _, err := Decode(doc, &nt3dmesh.Options{Open: opener(files)}); err == nil || !strings.Contains(err.Error(), "index") {
 		t.Fatalf("an index past the records: %v, want an error naming the index", err)
+	}
+}
+
+// Each place a splat mesh is shown holds a cloud of its own, so it counts
+// against MaxBytes each time, whether its splats are attributes or SPZ. A
+// small file that names one cloud over and over is refused when the limit is
+// reached, not once every cloud has been unpacked.
+func TestGaussianSplattingStopsUnpackingAtMaxBytes(t *testing.T) {
+	const splats, shown = 20_000, 40
+	nodes := `{"children":[1`
+	for i := 2; i <= shown; i++ {
+		nodes += fmt.Sprintf(",%d", i)
+	}
+	nodes += "]}" + strings.Repeat(`,{"mesh":0}`, shown)
+
+	attrs := vectorAttrs(readGaussianVector(t), 0)
+	for i := range attrs {
+		attrs[i].rows = slices.Repeat(attrs[i].rows[:1], splats)
+	}
+	plain, plainFiles := splatDoc(t, attrs, ellipse, nodes)
+
+	raw := make([]byte, 16, 16+19*splats) // Version 2, no harmonics: 19 bytes a splat.
+	binary.LittleEndian.PutUint32(raw, 0x5053474e)
+	binary.LittleEndian.PutUint32(raw[4:], 2)
+	binary.LittleEndian.PutUint32(raw[8:], splats)
+	raw[13] = 12
+	raw = append(raw, bytes.Repeat([]byte{128}, 19*splats)...)
+	var payload bytes.Buffer
+	w := gzip.NewWriter(&payload)
+	_, err := w.Write(raw)
+	check(t, err)
+	check(t, w.Close())
+
+	for name, c := range map[string]struct {
+		doc   []byte
+		files map[string][]byte
+	}{
+		"attributes": {plain, plainFiles},
+		"SPZ":        {spzSplatDoc(payload.Bytes(), splats, spzNested, spzUsed, nodes), map[string][]byte{"side.bin": payload.Bytes()}},
+	} {
+		const limit = 4 << 20
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := Decode(c.doc, &nt3dmesh.Options{Open: opener(c.files), MaxBytes: limit, NoClusters: true})
+		runtime.ReadMemStats(&after)
+		if !errors.Is(err, nt3dmesh.ErrTooLarge) {
+			t.Errorf("%s: %d clouds within %d bytes: %v, want ErrTooLarge", name, shown, limit, err)
+		}
+		// Reading a cloud passes through several copies of it.
+		if used := after.TotalAlloc - before.TotalAlloc; used > 10*limit {
+			t.Errorf("%s: allocated %d MiB before refusing a model past %d MiB", name, used>>20, limit>>20)
+		}
+		m, err := Decode(c.doc, &nt3dmesh.Options{Open: opener(c.files), NoClusters: true})
+		if err != nil || len(m.Objects) != shown {
+			t.Errorf("%s: under the default limit: %v", name, err)
+		}
 	}
 }

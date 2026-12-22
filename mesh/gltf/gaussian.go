@@ -137,8 +137,8 @@ func (d *gltfDecoder) gaussians(name string, p *gltf.Primitive, world mat4) (boo
 		}
 		return raw, a.Normalized, nil
 	}
-	// What the asset pass may hold decoded: 16 floats of geometry a splat.
-	if err := d.decoded.Take(int64(n)*64, "glTF splats decoded"); err != nil {
+	// What is held decoded: 16 floats of geometry a splat.
+	if err := d.splatBudget().Take(int64(n)*64, "glTF splats decoded"); err != nil {
 		return false, err
 	}
 	raw, normalized, err := read("ROTATION", gltf.AccessorVec4)
@@ -182,7 +182,7 @@ func (d *gltfDecoder) gaussians(name string, p *gltf.Primitive, world mat4) (boo
 			if a.ComponentType != gltf.ComponentFloat || a.Normalized {
 				return fail("%s must be float", key)
 			}
-			if err := d.decoded.Take(int64(n)*12, "glTF splat harmonics decoded"); err != nil {
+			if err := d.splatBudget().Take(int64(n)*12, "glTF splat harmonics decoded"); err != nil {
 				return false, err
 			}
 			raw, err := modeler.ReadAccessor(d.doc, a, nil)
@@ -263,7 +263,7 @@ func (d *gltfDecoder) indexSplats(name string, p *gltf.Primitive, g *nt3d.Geomet
 	}
 	// Indices may name a record many times: what they select is counted as
 	// what the records were.
-	if err := d.decoded.Take(int64(len(indices))*int64(64+12*per), "glTF splats decoded"); err != nil {
+	if err := d.splatBudget().Take(int64(len(indices))*int64(64+12*per), "glTF splats decoded"); err != nil {
 		return err
 	}
 	points := make([]nt3d.Point, 0, len(indices))
@@ -315,7 +315,14 @@ func (d *gltfDecoder) spzSplats(name string, p *gltf.Primitive, world mat4, spz 
 	if err != nil {
 		return fail("SPZ payload: %v", err)
 	}
-	g, err := nt3dspz.Unpack(payload, d.o)
+	// A payload unpacks to less than the cloud it makes, which is charged
+	// below, so one that does not fit what is left is refused unread. Unpack
+	// takes a limit of zero as the default, so nothing left is refused here.
+	left := min(d.splatBudget().Left(), d.o.ByteLimit())
+	if left <= 0 {
+		return false, d.splatBudget().Take(1, "glTF splats decoded")
+	}
+	g, err := nt3dspz.Unpack(payload, &nt3dmesh.Options{MaxBytes: left})
 	if err != nil {
 		return false, fmt.Errorf("nt3dmesh: glTF %s splats: %w", name, err)
 	}
@@ -328,13 +335,23 @@ func (d *gltfDecoder) spzSplats(name string, p *gltf.Primitive, world mat4, spz 
 			return fail("POSITION counts %d splats and the SPZ payload holds %d", a.Count, len(g.Points))
 		}
 	}
-	if err := d.decoded.Take(int64(len(g.Points))*64+int64(len(g.GaussianSH))*12, "glTF splats decoded"); err != nil {
+	if err := d.splatBudget().Take(int64(len(g.Points))*64+int64(len(g.GaussianSH))*12, "glTF splats decoded"); err != nil {
 		return false, err
 	}
 	if err := d.indexSplats(name, p, &g); err != nil {
 		return false, err
 	}
 	return d.finishSplats(name, g, world)
+}
+
+// splatBudget is what the pass being read may still hold in splats: the asset
+// pass counts them with everything else it decodes, and the flat pass, which
+// makes a cloud for each place a primitive is shown, has a budget for them.
+func (d *gltfDecoder) splatBudget() *nt3dmesh.ByteBudget {
+	if d.decoded != nil {
+		return d.decoded
+	}
+	return d.flatSplats
 }
 
 // finishSplats finishes a cloud built in the primitive's space as every

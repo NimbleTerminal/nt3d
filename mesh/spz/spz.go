@@ -143,7 +143,8 @@ func Unpack(data []byte, o *nt3dmesh.Options) (nt3d.Geometry, error) {
 }
 
 // readGzip reads a version 2 or 3 file: the header and arrays in one gzip
-// stream, read no further than the budget.
+// stream, whose size the header gives and the budget must hold. An extension
+// may follow the arrays, and is left packed.
 func readGzip(data []byte, budget int64) (header, [6][]byte, error) {
 	var arrays [6][]byte
 	r, err := gzip.NewReader(bytes.NewReader(data))
@@ -151,22 +152,36 @@ func readGzip(data []byte, budget int64) (header, [6][]byte, error) {
 		return header{}, arrays, fmt.Errorf("nt3dmesh: SPZ: %w", err)
 	}
 	var b bytes.Buffer
-	if _, err := b.ReadFrom(io.LimitReader(r, budget+1)); err != nil {
+	if _, err := b.ReadFrom(io.LimitReader(r, 16)); err != nil {
 		return header{}, arrays, fmt.Errorf("nt3dmesh: SPZ: %w", err)
 	}
-	if int64(b.Len()) > budget {
-		return header{}, arrays, fmt.Errorf("%w: SPZ decompresses past %d bytes", nt3dmesh.ErrTooLarge, budget)
-	}
-	raw := b.Bytes()
-	h, err := readHeader(raw)
+	h, err := readHeader(b.Bytes())
 	if err != nil {
 		return header{}, arrays, err
 	}
+	sizes := h.sizes()
+	total := uint64(16)
+	for _, size := range sizes {
+		total += size
+	}
+	if total > uint64(budget) {
+		return header{}, arrays, fmt.Errorf("%w: SPZ decompresses to %d bytes", nt3dmesh.ErrTooLarge, total)
+	}
+	// The buffer grows with what is there, not with what the header claims.
+	if _, err := b.ReadFrom(io.LimitReader(r, int64(total)-16)); err != nil {
+		return header{}, arrays, fmt.Errorf("nt3dmesh: SPZ: %w", err)
+	}
+	raw := b.Bytes()
+	if uint64(len(raw)) < total {
+		return header{}, arrays, fmt.Errorf("nt3dmesh: SPZ claims %d splats, more than its %d bytes hold", h.points, len(raw))
+	}
+	// Reading on to the end, where the arrays are all there is, is what
+	// checks the stream's sum.
+	if _, err := io.ReadFull(r, make([]byte, 1)); err != nil && err != io.EOF {
+		return header{}, arrays, fmt.Errorf("nt3dmesh: SPZ: %w", err)
+	}
 	at := uint64(16)
-	for i, size := range h.sizes() {
-		if size > uint64(len(raw))-at {
-			return header{}, arrays, fmt.Errorf("nt3dmesh: SPZ claims %d splats, more than its %d bytes hold", h.points, len(raw))
-		}
+	for i, size := range sizes {
 		arrays[i] = raw[at : at+size]
 		at += size
 	}

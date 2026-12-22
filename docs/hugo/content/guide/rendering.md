@@ -304,7 +304,7 @@ What is refused, and what is passed over:
 - `colorSpace` `lin_rec709_display` is drawn as display sRGB, with a warning: harmonics are a sum and cannot be converted exactly.
 - A primitive whose attributes are left to a compression other than SPZ is an error that names it.
 
-**Compressed with SPZ.** A splat primitive may keep all its data in one [SPZ](#spz) payload in a buffer view, about a tenth the size, with accessors that describe the result and hold nothing. The decoder reads the payload with the SPZ decoder's own `nt3dspz.Unpack` and places and finishes the cloud as above, so a compressed tile and an `.spz` file of the same bytes give the same cloud. All of SPZ versions 2 through 4 are read.
+**Compressed with SPZ.** A splat primitive may keep all its data in one [SPZ](#spz) payload in a buffer view, about a tenth the size, with accessors that describe the result and hold nothing. The decoder reads the payload with the SPZ decoder's own `nt3dspz.Unpack` and places and finishes the cloud as above, so a compressed tile and an `.spz` file of the same bytes give the same cloud. All of SPZ versions 2 through 4 are read. Splats count against `Options.MaxBytes`, compressed or not, once for each place their mesh is shown.
 
 The compression extension is still a draft at Khronos, so its name has moved. These are read, and accepted in `extensionsRequired`:
 

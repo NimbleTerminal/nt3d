@@ -611,3 +611,21 @@ func TestClustersFollowOrientation(t *testing.T) {
 		}
 	}
 }
+
+// A version 2 or 3 file is read to the end of its arrays and no further: an
+// extension may follow them, and is neither unpacked nor counted against
+// MaxBytes. What ends where its arrays do is still checked against its sum.
+func TestGzipIsReadNoFurtherThanItsArrays(t *testing.T) {
+	one := []splat{{alpha: 255, scale: [3]uint8{160, 160, 160}, rotation: [4]float32{0, 0, 0, 1}}}
+	for _, version := range []int{2, 3} {
+		data := encodeSPZ(t, version, one)
+		longer := gz(t, append(gunzip(t, data), make([]byte, 2<<20)...))
+		if _, err := Decode(longer, &nt3dmesh.Options{MaxBytes: 1 << 20}); err != nil {
+			t.Errorf("version %d with 2 MiB after its arrays: %v", version, err)
+		}
+		data[len(data)-8] ^= 1 // The sum of what is packed.
+		if _, err := Decode(data, nil); !errors.Is(err, gzip.ErrChecksum) {
+			t.Errorf("version %d with a wrong checksum: %v, want gzip.ErrChecksum", version, err)
+		}
+	}
+}

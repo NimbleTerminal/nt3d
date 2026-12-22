@@ -105,6 +105,7 @@ func Decode(data []byte, o *nt3dmesh.Options) (*nt3dmesh.Model, error) {
 	d.textures, d.normalTextures, d.ormTextures = map[int]*nt3d.Texture{}, map[int]*nt3d.Texture{}, map[[2]int]*nt3d.Texture{}
 	d.nodeInst = map[int]nodeInstances{}
 	d.files = sideFiles{bytes: o.ByteBudget()}
+	d.flatSplats = o.ByteBudget()
 	if o != nil {
 		d.files.open = o.Open
 	}
@@ -163,17 +164,21 @@ func Decode(data []byte, o *nt3dmesh.Options) (*nt3dmesh.Model, error) {
 
 type gltfDecoder struct {
 	// decoded is what the asset pass may hold in decoded accessors and
-	// instances; nil, without a limit, in the flat pass.
-	decoded   *nt3dmesh.ByteBudget
-	budgetErr error
-	depth     int
-	capture   bool
-	assetMode bool
-	sources   [][]uint32
-	doc       *gltf.Document
-	o         *nt3dmesh.Options
-	m         *nt3dmesh.Model
-	budget    *nt3dmesh.TriangleBudget
+	// instances; nil, without a limit, in the flat pass, where triangles,
+	// points and line ends are counted instead, and splats by flatSplats.
+	decoded *nt3dmesh.ByteBudget
+	// flatSplats is what the flat pass may hold in splats, as MaxBytes: a
+	// cloud past nt3d.PointLimit is split, so their number has no limit.
+	flatSplats *nt3dmesh.ByteBudget
+	budgetErr  error
+	depth      int
+	capture    bool
+	assetMode  bool
+	sources    [][]uint32
+	doc        *gltf.Document
+	o          *nt3dmesh.Options
+	m          *nt3dmesh.Model
+	budget     *nt3dmesh.TriangleBudget
 	// The asset pass reads each primitive with a decoder of its own, and
 	// totals what they held here, so that the model's limits hold when the
 	// flat pass that also enforces them is skipped (Options.AssetOnly).
