@@ -915,18 +915,18 @@ func (g *gpuRenderer) hookPipelineFor(geom *Geometry, kind hookPipelineKind) *wg
 
 func (g *gpuRenderer) setHookOrScenePipeline(pass *wgpu.RenderPassEncoder, geom *Geometry, fallback *wgpu.RenderPipeline, kind hookPipelineKind) {
 	if hp := g.hookPipelineFor(geom, kind); hp != nil {
-		g.setScenePipeline(pass, hp)
+		pass.SetPipeline(hp)
 		return
 	}
-	g.setScenePipeline(pass, fallback)
+	pass.SetPipeline(fallback)
 }
 
 func (g *gpuRenderer) setHookOrTexturedPipeline(pass *wgpu.RenderPassEncoder, geom *Geometry, fallback scenePipe, kind hookPipelineKind) {
 	if hp := g.hookPipelineFor(geom, kind); hp != nil {
-		g.setScenePipeline(pass, hp)
+		pass.SetPipeline(hp)
 		return
 	}
-	g.setScenePipeline(pass, g.scenePipeline(texturedScenePipe(fallback, geom.Material)))
+	pass.SetPipeline(g.scenePipeline(texturedScenePipe(fallback, geom.Material)))
 }
 
 func (g *gpuRenderer) hookOrShadowPipeline(geom *Geometry, fallbackSlot int, slot int) *wgpu.RenderPipeline {

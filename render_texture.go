@@ -1370,7 +1370,7 @@ func (g *gpuRenderer) prepareTextures(dev *wgpu.Device, enc *wgpu.CommandEncoder
 // points bind with the empty run at offset 0 of the run table.
 func (g *gpuRenderer) drawSprite(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) {
 	style := f.Draws[d.index].Geometry.PointStyle
-	g.setScenePipeline(pass, g.spriteScenePipeline(int(style.Blend)))
+	pass.SetPipeline(g.spriteScenePipeline(int(style.Blend)))
 	pass.SetBindGroup(0, d.set.binds[slotPoint], noRunOffset)
 	pass.SetBindGroup(2, g.spriteBind(textureKey{src: style.Texture, aniso: f.anisotropy()}), nil)
 	pass.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: d.geom.batches[slotPoint].count})

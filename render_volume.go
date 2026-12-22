@@ -1318,6 +1318,7 @@ func (g *gpuRenderer) drawVolume(pass *wgpu.RenderPassEncoder, d *gpuVolumeDraw)
 	pass.SetBindGroup(1, d.light.bind, nil)
 	pass.SetBindGroup(2, d.nextLight.bind, nil)
 	pass.Draw(gputypes.DrawArgs{VertexCount: 3, InstanceCount: 1})
+	g.bindLighting(pass)
 }
 
 // releaseVolumes ends everything the view holds for volumes.

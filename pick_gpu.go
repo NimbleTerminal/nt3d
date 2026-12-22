@@ -524,13 +524,7 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 	if err != nil {
 		return err
 	}
-	// Lighting is bound after each pipeline, as setScenePipeline binds it:
-	// Vulkan binds a group through the current pipeline's layout, so it
-	// needs one set, and a change of group 0's layout unbinds group 1.
-	setPipeline := func(pipeline *wgpu.RenderPipeline) {
-		pass.SetPipeline(pipeline)
-		pass.SetBindGroup(1, g.noShadow.bind, nil)
-	}
+	pass.SetBindGroup(1, g.noShadow.bind, nil) // The layouts need the lighting group; a pick reads no light.
 	aniso := f.anisotropy()
 	for k, col := range columns {
 		pass.SetViewport(gputypes.Viewport{X: float32(col), Width: 1, Height: 1, MaxDepth: 1})
@@ -546,7 +540,7 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 				continue
 			}
 			if d.set.gpuBoxes != nil {
-				setPipeline(p.box)
+				pass.SetPipeline(p.box)
 				pass.SetBindGroup(0, d.set.gpuBoxes.bind, nil)
 				pass.DrawIndirect(d.set.gpuBoxes.args, uint64(GPUBoxIndirectBytes*(1+col)))
 				continue
@@ -554,9 +548,9 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 			if d.set.gpuPoints != nil {
 				if !fd.blendedPoints() {
 					if d.set.gpuPoints.indexed {
-						setPipeline(p.pointIndexed)
+						pass.SetPipeline(p.pointIndexed)
 					} else {
-						setPipeline(p.point)
+						pass.SetPipeline(p.point)
 					}
 					pass.SetBindGroup(0, d.set.gpuPoints.bind, noRunOffset)
 					pass.DrawIndirect(d.set.gpuPoints.args, uint64(GPUPointIndirectBytes*(1+col)))
@@ -566,9 +560,9 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 			double := geom.Material.doubleSided()
 			if b := d.geom.batches[slotMesh]; b.count > 0 && !mapped(*geom) {
 				if double {
-					setPipeline(p.meshDouble)
+					pass.SetPipeline(p.meshDouble)
 				} else {
-					setPipeline(p.mesh)
+					pass.SetPipeline(p.mesh)
 				}
 				pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 				g.drawMeshSpansGPU(pass, fd, d, b.count, first)
@@ -580,26 +574,26 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 					if isLayered {
 						if geom.Material != nil && geom.Material.cutout() && !fd.transmitting() {
 							if double {
-								setPipeline(p.arrayCutoutDouble)
+								pass.SetPipeline(p.arrayCutoutDouble)
 							} else {
-								setPipeline(p.arrayCutout)
+								pass.SetPipeline(p.arrayCutout)
 							}
 						} else if double {
-							setPipeline(p.arrayTextureDouble)
+							pass.SetPipeline(p.arrayTextureDouble)
 						} else {
-							setPipeline(p.arrayTexture)
+							pass.SetPipeline(p.arrayTexture)
 						}
 					} else {
 						if geom.Material != nil && geom.Material.cutout() && !fd.transmitting() {
 							if double {
-								setPipeline(p.cutoutDouble)
+								pass.SetPipeline(p.cutoutDouble)
 							} else {
-								setPipeline(p.cutout)
+								pass.SetPipeline(p.cutout)
 							}
 						} else if double {
-							setPipeline(p.textureDouble)
+							pass.SetPipeline(p.textureDouble)
 						} else {
-							setPipeline(p.texture)
+							pass.SetPipeline(p.texture)
 						}
 					}
 					matBind := d.matBind
@@ -612,12 +606,12 @@ func (s *GPUSession) drawPicks(enc *wgpu.CommandEncoder, f Frame, columns []int,
 				}
 			}
 			if b := d.geom.batches[slotBox]; b.count > 0 {
-				setPipeline(p.box)
+				pass.SetPipeline(p.box)
 				pass.SetBindGroup(0, d.set.binds[slotBox], nil)
 				pass.Draw(gputypes.DrawArgs{VertexCount: 36, InstanceCount: b.count, FirstVertex: first})
 			}
 			if b := d.geom.batches[slotPoint]; b.count > 0 && !fd.blendedPoints() && geom.PointStyle.Texture == nil {
-				setPipeline(p.point)
+				pass.SetPipeline(p.point)
 				pass.SetBindGroup(0, d.set.binds[slotPoint], noRunOffset)
 				pass.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: b.count, FirstVertex: first})
 			}

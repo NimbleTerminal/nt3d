@@ -594,3 +594,42 @@ func TestGPUVolumeOverATransparentBackground(t *testing.T) {
 		t.Errorf("a half-covering white volume over an opaque red background: %v; want pink", got)
 	}
 }
+
+// A volume brings its own light to its draw, where the scene's lighting is
+// bound for every other. What is blended over a volume, or drawn after it,
+// is still lit and shadowed by the scene's lights.
+func TestGPUSceneLightingOutlastsAVolume(t *testing.T) {
+	_, _, dev := newTestHostDevice(t)
+	sess, err := NewGPUSession(dev)
+	check(t, err)
+	defer sess.Close()
+	v := testPhantom(t, VolumeUint8, [3]int{20, 20, 20}, nt3dmath.Vec3{X: .1, Y: .1, Z: .1})
+	s := NewScene()
+	s.SetLook(Look{Background: color.RGBA{A: 255}, Lighting: shadowLit})
+	id, err := s.SetGeometry("volume", Geometry{Volume: v, VolumeStyle: VolumeStyle{Mode: VolumeComposite, OpacityLength: .05, Range: [2]float32{-1, 0}}})
+	check(t, err)
+	check(t, s.SetTransform(id, nt3dmath.Translation(nt3dmath.Vec3{X: -1, Y: -1, Z: -1})))
+	pane := quad(1.6, 1.5, color.RGBA{0, 120, 255, 160}, &Material{Alpha: AlphaTransparent}, false)
+	_, err = s.SetGeometry("pane", pane)
+	check(t, err)
+	_, err = s.SetGeometry("caster", quad(.5, 2.5, color.RGBA{255, 200, 90, 255}, nil, false))
+	check(t, err)
+	hole := cube(t, .6, white)
+	hole.Material = &Material{Shading: ShadeUnlit, Alpha: AlphaHoldout}
+	hole.Outline = OutlineStyle{Width: 3, Color: color.RGBA{255, 0, 200, 255}}
+	id, err = s.SetGeometry("hole", hole)
+	check(t, err)
+	check(t, s.SetTransform(id, nt3dmath.Translation(nt3dmath.Vec3{X: 1.2, Y: -1.2, Z: 3})))
+	camera := lookAlong(nt3dmath.Vec3{Z: 20}, nt3dmath.Vec3{Z: -1}, nt3dmath.Vec3{Y: 1}, 2, 60)
+	got, software := parityScene(t, sess, s, camera, 1, .02)
+	// The pane shows light and shadow: the caster's shadow falls on it.
+	f, err := s.Frame(camera, 160, 160)
+	check(t, err)
+	lx, ly := pixel(f, nt3dmath.Vec3{X: 1.3, Y: .8, Z: 1.5})
+	dx, dy := pixel(f, nt3dmath.Vec3{X: -1.2, Z: 1.5})
+	for name, img := range map[string]image.Image{"the GPU": got, "software": software} {
+		if lit, dark := at(img, lx, ly), at(img, dx, dy); int(dark.B)+30 > int(lit.B) {
+			t.Errorf("%s: the pane over the volume is %v lit and %v in shadow", name, lit, dark)
+		}
+	}
+}

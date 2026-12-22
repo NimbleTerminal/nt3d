@@ -135,7 +135,12 @@ func (g *gpuRenderer) resumeScene(e *wgpu.CommandEncoder, color, depth *wgpu.Tex
 		att.View = g.target.msaaColorView
 		att.ResolveTarget = color
 	}
-	return g.beginRenderPass(e, &wgpu.RenderPassDescriptor{ColorAttachments: []wgpu.RenderPassColorAttachment{att}, DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: depth, DepthLoadOp: gputypes.LoadOpLoad, DepthStoreOp: gputypes.StoreOpStore, StencilReadOnly: true}}, gpuStageScene)
+	pass, err := g.beginRenderPass(e, &wgpu.RenderPassDescriptor{ColorAttachments: []wgpu.RenderPassColorAttachment{att}, DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: depth, DepthLoadOp: gputypes.LoadOpLoad, DepthStoreOp: gputypes.StoreOpStore, StencilReadOnly: true}}, gpuStageScene)
+	if err != nil {
+		return nil, err
+	}
+	g.bindLighting(pass)
+	return pass, nil
 }
 
 const captureShader = `

@@ -1558,11 +1558,11 @@ func background(f Frame, load bool) gputypes.Color {
 	return gputypes.Color{R: c[0], G: c[1], B: c[2], A: 1}
 }
 
-// setScenePipeline binds lighting after selecting the pipeline. Vulkan needs
-// the current pipeline layout to bind descriptor sets; changing group 0's
-// layout can also invalidate group 1, so restore lighting on every switch.
-func (g *gpuRenderer) setScenePipeline(pass *wgpu.RenderPassEncoder, pipeline *wgpu.RenderPipeline) {
-	pass.SetPipeline(pipeline)
+// bindLighting binds the frame's lighting, group 1 of every scene pipeline,
+// for the rest of a pass: a group stays bound as the pipelines change. Only
+// what binds a group 1 of its own (a volume, the post-process resolve) has
+// to be followed by it again.
+func (g *gpuRenderer) bindLighting(pass *wgpu.RenderPassEncoder) {
 	lighting := g.noShadow.bind
 	if g.shadowActive {
 		lighting = g.shadowTarget.bind
@@ -1582,8 +1582,9 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 		if err != nil {
 			return err
 		}
+		g.bindLighting(pass)
 		if f.Environment != nil && !prepass {
-			g.setScenePipeline(pass, g.set().environmentPipeline)
+			pass.SetPipeline(g.set().environmentPipeline)
 			pass.SetBindGroup(0, g.environmentBind, nil)
 			pass.Draw(gputypes.DrawArgs{VertexCount: 3, InstanceCount: 1})
 		}
@@ -1623,7 +1624,7 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 						continue
 					}
 					if d.geom.batches[slotDrop].count > 0 {
-						g.setScenePipeline(pass, g.dropScenePipeline())
+						pass.SetPipeline(g.dropScenePipeline())
 						pass.SetBindGroup(0, d.set.binds[slotDrop], nil)
 						pass.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: d.count})
 					}
@@ -1659,7 +1660,7 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 								g.drawTextured(pass, f, d)
 							}
 						} else if b := d.geom.batches[slotMesh]; b.count > 0 {
-							g.setScenePipeline(pass, g.meshScenePipeline(double))
+							pass.SetPipeline(g.meshScenePipeline(double))
 							pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 							g.drawMeshSpansGPU(pass, fd, d, b.count, 0)
 						}
@@ -1749,7 +1750,7 @@ func (g *gpuRenderer) drawScene(f Frame, snapshot, oitActive, load, prepass bool
 			var curPipe *wgpu.RenderPipeline
 			setPipe := func(p *wgpu.RenderPipeline) {
 				if p != curPipe {
-					g.setScenePipeline(pass, p)
+					pass.SetPipeline(p)
 					curPipe = p
 				}
 			}
@@ -1848,7 +1849,7 @@ func (g *gpuRenderer) drawBlended(pass *wgpu.RenderPassEncoder, f Frame, d gpuDr
 					g.drawTextured(pass, f, d)
 				}
 			} else if b := d.geom.batches[slotMesh]; b.count > 0 {
-				g.setScenePipeline(pass, g.blendPipeline(side))
+				pass.SetPipeline(g.blendPipeline(side))
 				pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 				g.drawMeshSpansGPU(pass, fd, d, b.count, 0)
 			}
@@ -1865,7 +1866,7 @@ func (g *gpuRenderer) drawBlended(pass *wgpu.RenderPassEncoder, f Frame, d gpuDr
 				g.drawSprite(pass, f, d)
 				return
 			}
-			g.setScenePipeline(pass, g.pointBlendPipeline(1, int(geom.PointStyle.Shape)))
+			pass.SetPipeline(g.pointBlendPipeline(1, int(geom.PointStyle.Shape)))
 			pass.SetBindGroup(0, d.set.binds[slotPoint], noRunOffset)
 			pass.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: d.geom.batches[slotPoint].count})
 		}
@@ -1924,7 +1925,7 @@ func (g *gpuRenderer) drawSortedRun(pass *wgpu.RenderPassEncoder, run sortedRun,
 		return last
 	}
 	if run.pipeline != last {
-		g.setScenePipeline(pass, run.pipeline)
+		pass.SetPipeline(run.pipeline)
 	}
 	i := slice*len(g.sortedRuns) + slot
 	pass.SetBindGroup(0, run.bind, g.runOffsets[i:i+1:i+1])
@@ -2260,7 +2261,7 @@ func (g *gpuRenderer) drawBatch(pass *wgpu.RenderPassEncoder, kind int, b gpuBat
 	if b.count == 0 {
 		return
 	}
-	g.setScenePipeline(pass, g.slotPipeline(kind))
+	pass.SetPipeline(g.slotPipeline(kind))
 	if kind == slotPoint {
 		pass.SetBindGroup(0, bind, noRunOffset) // Opaque points: the empty run.
 	} else {

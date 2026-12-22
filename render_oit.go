@@ -387,6 +387,7 @@ func (g *gpuRenderer) encodeOITPass(f Frame, encoder *wgpu.CommandEncoder, depth
 	if err != nil {
 		return err
 	}
+	g.bindLighting(pass)
 
 	idx := g.sampleIdx
 	g.shared.mu.Lock()
@@ -414,7 +415,7 @@ func (g *gpuRenderer) encodeOITPass(f Frame, encoder *wgpu.CommandEncoder, depth
 					g.drawTextured(pass, f, d)
 				}
 			} else if d.geom.batches[slotMesh].count > 0 {
-				g.setScenePipeline(pass, outlinePipes[0])
+				pass.SetPipeline(outlinePipes[0])
 				pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 				g.drawMeshSpansGPU(pass, fd, d, d.geom.batches[slotMesh].count, 0)
 			}
@@ -429,7 +430,7 @@ func (g *gpuRenderer) encodeOITPass(f Frame, encoder *wgpu.CommandEncoder, depth
 				g.drawTextured(pass, f, d)
 			}
 		} else if b := d.geom.batches[slotMesh]; b.count > 0 {
-			g.setScenePipeline(pass, meshPipe)
+			pass.SetPipeline(meshPipe)
 			pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 			g.drawMeshSpansGPU(pass, fd, d, b.count, 0)
 		}

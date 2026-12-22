@@ -200,7 +200,7 @@ func (g *gpuRenderer) clampGPUBoxes(enc *wgpu.CommandEncoder) error {
 // drawGPUBoxes draws a set's GPU boxes from nt3d's arguments, at offset 0,
 // through the box pipeline, the caller's records bound as its items.
 func (g *gpuRenderer) drawGPUBoxes(pass *wgpu.RenderPassEncoder, d gpuDraw) {
-	g.setScenePipeline(pass, g.slotPipeline(slotBox))
+	pass.SetPipeline(g.slotPipeline(slotBox))
 	pass.SetBindGroup(0, d.set.gpuBoxes.bind, nil)
 	pass.DrawIndirect(d.set.gpuBoxes.args, 0)
 }

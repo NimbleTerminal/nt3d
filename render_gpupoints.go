@@ -227,7 +227,7 @@ func (g *gpuRenderer) drawGPUPoints(pass *wgpu.RenderPassEncoder, f Frame, d gpu
 	default:
 		pipe = g.slotPipeline(slotPoint)
 	}
-	g.setScenePipeline(pass, pipe)
+	pass.SetPipeline(pipe)
 	pass.SetBindGroup(0, gp.bind, noRunOffset)
 	pass.DrawIndirect(gp.args, 0)
 }

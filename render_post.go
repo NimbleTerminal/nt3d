@@ -1375,7 +1375,8 @@ func (g *gpuRenderer) resolvePostWithOverlays(dev *wgpu.Device, enc *wgpu.Comman
 	pass.SetBindGroup(1, p.resolveTexBind, nil)
 	pass.Draw(gputypes.DrawArgs{VertexCount: 3, InstanceCount: 1})
 
-	g.setScenePipeline(pass, uiPipe)
+	g.bindLighting(pass)
+	pass.SetPipeline(uiPipe)
 	pass.SetBindGroup(0, g.batches[slotUI].bind, nil)
 	pass.Draw(gputypes.DrawArgs{VertexCount: g.batches[slotUI].count, InstanceCount: 1})
 	if err := pass.End(); err != nil {

@@ -126,6 +126,8 @@ func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face
 	if err != nil {
 		return err
 	}
+	// The layouts need the lighting group, but never bind the map being written.
+	pass.SetBindGroup(1, g.noShadow.bind, nil)
 	first := uint32(face) << 28
 	for _, d := range g.draws {
 		fd := &f.Draws[d.index]
@@ -135,8 +137,6 @@ func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face
 			if mapped(*geom) {
 				if d.geom.batches[slotTextured].count > 0 {
 					pass.SetPipeline(g.texturedShadowPipeline(geom, clipped))
-					// Never bind the map being written; this group is required by the layouts.
-					pass.SetBindGroup(1, g.noShadow.bind, nil)
 					g.drawTexturedOffset(pass, f, d, first)
 				}
 			} else if b := d.geom.batches[slotMesh]; b.count > 0 {
@@ -150,7 +150,6 @@ func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face
 					slot = 4
 				}
 				pass.SetPipeline(g.shadowScenePipeline(slot))
-				pass.SetBindGroup(1, g.noShadow.bind, nil)
 				pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: first})
 			}
@@ -161,7 +160,6 @@ func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face
 				slot = 8
 			}
 			pass.SetPipeline(g.shadowScenePipeline(slot))
-			pass.SetBindGroup(1, g.noShadow.bind, nil)
 			pass.SetBindGroup(0, d.set.binds[slotBox], nil)
 			pass.Draw(gputypes.DrawArgs{VertexCount: 36, InstanceCount: b.count, FirstVertex: first})
 		}

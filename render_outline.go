@@ -460,7 +460,7 @@ func (g *gpuRenderer) drawCrease(pass *wgpu.RenderPassEncoder, f Frame, d gpuDra
 			pass.SetBindGroup(3, bind, nil)
 		}
 	} else {
-		g.setScenePipeline(pass, g.set().outlinePipelines[slot])
+		pass.SetPipeline(g.set().outlinePipelines[slot])
 		pass.SetBindGroup(0, d.set.creaseBinds[c], nil)
 	}
 	pass.Draw(gputypes.DrawArgs{VertexCount: c.batch.count / 2 * 6, InstanceCount: d.count})
@@ -490,7 +490,7 @@ func (g *gpuRenderer) drawCreaseOIT(pass *wgpu.RenderPassEncoder, f Frame, d gpu
 			pass.SetBindGroup(3, bind, nil)
 		}
 	} else {
-		g.setScenePipeline(pass, creasePipes[0])
+		pass.SetPipeline(creasePipes[0])
 		pass.SetBindGroup(0, d.set.creaseBinds[c], nil)
 	}
 	pass.Draw(gputypes.DrawArgs{VertexCount: c.batch.count / 2 * 6, InstanceCount: d.count})
@@ -525,14 +525,14 @@ func (g *gpuRenderer) drawCap(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw) 
 		if d.geom.batches[slotTextured].count == 0 || g.set().outlinePipelines[slot] == nil {
 			return
 		}
-		g.setScenePipeline(pass, g.set().outlinePipelines[slot])
+		pass.SetPipeline(g.set().outlinePipelines[slot])
 		g.drawTextured(pass, f, d)
 		return
 	}
 	if d.geom.batches[slotMesh].count == 0 || g.set().outlinePipelines[capPipeline] == nil {
 		return
 	}
-	g.setScenePipeline(pass, g.set().outlinePipelines[capPipeline])
+	pass.SetPipeline(g.set().outlinePipelines[capPipeline])
 	pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 	g.drawMeshSpansGPU(pass, fd, d, d.geom.batches[slotMesh].count, 0)
 }
@@ -556,7 +556,7 @@ func (g *gpuRenderer) drawOutline(pass *wgpu.RenderPassEncoder, f Frame, d gpuDr
 	if d.geom.batches[slotMesh].count == 0 {
 		return
 	}
-	g.setScenePipeline(pass, g.set().outlinePipelines[kind])
+	pass.SetPipeline(g.set().outlinePipelines[kind])
 	pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
 	g.drawMeshSpansGPU(pass, fd, d, d.geom.batches[slotMesh].count, 0)
 }
