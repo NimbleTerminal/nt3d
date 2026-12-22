@@ -125,14 +125,7 @@ func (g *gpuRenderer) ensureProcDownPipeline(dev *wgpu.Device, data bool) (*wgpu
 			return nil, nil, err
 		}
 	}
-	pipe, err := dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-		Label:       "nt3d procedural mip down",
-		Layout:      g.shared.procDownLayout,
-		Vertex:      wgpu.VertexState{Module: g.shared.procDownShader, EntryPoint: "vs_mip_down"},
-		Fragment:    &wgpu.FragmentState{Module: g.shared.procDownShader, EntryPoint: "fs_mip_down", Targets: []gputypes.ColorTargetState{{Format: format, WriteMask: gputypes.ColorWriteMaskAll}}},
-		Primitive:   gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
-		Multisample: gputypes.DefaultMultisampleState(),
-	})
+	pipe, err := pipelineSpec{label: "nt3d procedural mip down", layout: g.shared.procDownLayout, shader: g.shared.procDownShader, vertex: "vs_mip_down", fragment: "fs_mip_down", depth: depthAbsent, format: format}.create(dev)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -320,13 +313,7 @@ func (g *gpuRenderer) prepareProcedural(dev *wgpu.Device, f Frame, activeDraws [
 			t.layout, err = dev.CreatePipelineLayout(&wgpu.PipelineLayoutDescriptor{BindGroupLayouts: []*wgpu.BindGroupLayout{t.bindLayout}})
 		}
 		if err == nil {
-			t.pipeline, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-				Layout:      t.layout,
-				Vertex:      wgpu.VertexState{Module: t.shader, EntryPoint: "nt3d_texture_vertex"},
-				Fragment:    &wgpu.FragmentState{Module: t.shader, EntryPoint: "nt3d_texture_fragment", Targets: []gputypes.ColorTargetState{{Format: format, WriteMask: gputypes.ColorWriteMaskAll}}},
-				Primitive:   gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
-				Multisample: gputypes.DefaultMultisampleState(),
-			})
+			t.pipeline, err = pipelineSpec{layout: t.layout, shader: t.shader, vertex: "nt3d_texture_vertex", fragment: "nt3d_texture_fragment", depth: depthAbsent, format: format}.create(dev)
 		}
 		if err != nil {
 			g.releaseProcedural(t)

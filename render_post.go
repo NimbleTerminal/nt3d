@@ -638,23 +638,13 @@ func (ps *gpuPostShared) init(dev *wgpu.Device) (err error) {
 	if ps.blurLayout, err = dev.CreatePipelineLayout(&wgpu.PipelineLayoutDescriptor{BindGroupLayouts: []*wgpu.BindGroupLayout{ps.blurGroup}}); err != nil {
 		return err
 	}
-	for i, ep := range [2]string{"fs_blur_x", "fs_blur_y"} {
-		p, e := dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-			Label:       "nt3d " + ep,
-			Layout:      ps.blurLayout,
-			Vertex:      wgpu.VertexState{Module: ps.blurShader, EntryPoint: "vs_blur"},
-			Primitive:   gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
-			Multisample: gputypes.DefaultMultisampleState(),
-			Fragment:    &wgpu.FragmentState{Module: ps.blurShader, EntryPoint: ep, Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}},
-		})
-		if e != nil {
-			return e
-		}
-		if i == 0 {
-			ps.blurX = p
-		} else {
-			ps.blurY = p
-		}
+	blur := pipelineSpec{label: "nt3d fs_blur_x", layout: ps.blurLayout, shader: ps.blurShader, vertex: "vs_blur", fragment: "fs_blur_x", depth: depthAbsent}
+	if ps.blurX, err = blur.create(dev); err != nil {
+		return err
+	}
+	blur.label, blur.fragment = "nt3d fs_blur_y", "fs_blur_y"
+	if ps.blurY, err = blur.create(dev); err != nil {
+		return err
 	}
 
 	// Bloom pipelines.
@@ -679,30 +669,19 @@ func (ps *gpuPostShared) init(dev *wgpu.Device) (err error) {
 	if ps.bloomLayout, err = dev.CreatePipelineLayout(&wgpu.PipelineLayoutDescriptor{BindGroupLayouts: []*wgpu.BindGroupLayout{ps.bloomUniformGroup, ps.bloomTexGroup}}); err != nil {
 		return err
 	}
-	makeBloomPipe := func(ep string, additive bool) (*wgpu.RenderPipeline, error) {
-		ct := gputypes.ColorTargetState{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}
-		if additive {
-			ct.Blend = &gputypes.BlendState{
-				Color: gputypes.BlendComponent{SrcFactor: gputypes.BlendFactorOne, DstFactor: gputypes.BlendFactorOne, Operation: gputypes.BlendOperationAdd},
-				Alpha: gputypes.BlendComponent{SrcFactor: gputypes.BlendFactorZero, DstFactor: gputypes.BlendFactorOne, Operation: gputypes.BlendOperationAdd},
-			}
-		}
-		return dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-			Label:       "nt3d bloom " + ep,
-			Layout:      ps.bloomLayout,
-			Vertex:      wgpu.VertexState{Module: ps.bloomShader, EntryPoint: "vs_bloom"},
-			Primitive:   gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
-			Multisample: gputypes.DefaultMultisampleState(),
-			Fragment:    &wgpu.FragmentState{Module: ps.bloomShader, EntryPoint: ep, Targets: []gputypes.ColorTargetState{ct}},
-		})
+	makeBloomPipe := func(ep string, blend *gputypes.BlendState) (*wgpu.RenderPipeline, error) {
+		return pipelineSpec{label: "nt3d bloom " + ep, layout: ps.bloomLayout, shader: ps.bloomShader, vertex: "vs_bloom", fragment: ep, depth: depthAbsent, blend: blend}.create(dev)
 	}
-	if ps.bloomPrefilter, err = makeBloomPipe("fs_prefilter", false); err != nil {
+	if ps.bloomPrefilter, err = makeBloomPipe("fs_prefilter", nil); err != nil {
 		return err
 	}
-	if ps.bloomDownsample, err = makeBloomPipe("fs_downsample", false); err != nil {
+	if ps.bloomDownsample, err = makeBloomPipe("fs_downsample", nil); err != nil {
 		return err
 	}
-	if ps.bloomUpsample, err = makeBloomPipe("fs_upsample", true); err != nil {
+	if ps.bloomUpsample, err = makeBloomPipe("fs_upsample", &gputypes.BlendState{
+		Color: gputypes.BlendComponent{SrcFactor: gputypes.BlendFactorOne, DstFactor: gputypes.BlendFactorOne, Operation: gputypes.BlendOperationAdd},
+		Alpha: gputypes.BlendComponent{SrcFactor: gputypes.BlendFactorZero, DstFactor: gputypes.BlendFactorOne, Operation: gputypes.BlendOperationAdd},
+	}); err != nil {
 		return err
 	}
 
@@ -770,14 +749,7 @@ func (ps *gpuPostShared) ensureSSAO(dev *wgpu.Device, msaa bool) (*wgpu.BindGrou
 		dg.Release()
 		return nil, nil, err
 	}
-	pipe, err := dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-		Label:       "nt3d ssao",
-		Layout:      pl,
-		Vertex:      wgpu.VertexState{Module: sm, EntryPoint: "vs_ssao"},
-		Primitive:   gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
-		Multisample: gputypes.DefaultMultisampleState(),
-		Fragment:    &wgpu.FragmentState{Module: sm, EntryPoint: "fs_ssao", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}},
-	})
+	pipe, err := pipelineSpec{label: "nt3d ssao", layout: pl, shader: sm, vertex: "vs_ssao", fragment: "fs_ssao", depth: depthAbsent}.create(dev)
 	if err != nil {
 		sm.Release()
 		pl.Release()
@@ -796,19 +768,11 @@ func (ps *gpuPostShared) resolvePipeline(dev *wgpu.Device, format gputypes.Textu
 	if p := ps.resolvePipelines[key]; p != nil {
 		return p, nil
 	}
-	target := gputypes.ColorTargetState{Format: format, WriteMask: gputypes.ColorWriteMaskAll}
+	spec := pipelineSpec{label: "nt3d post resolve", layout: ps.resolveLayout, shader: ps.resolveShader, vertex: "vs_post_resolve", fragment: "fs_post_resolve", depth: depthAbsent, format: format}
 	if load {
-		blend := gputypes.BlendStateAlpha()
-		target.Blend = &blend
+		spec.blend = blendOver()
 	}
-	p, err := dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-		Label:       "nt3d post resolve",
-		Layout:      ps.resolveLayout,
-		Vertex:      wgpu.VertexState{Module: ps.resolveShader, EntryPoint: "vs_post_resolve"},
-		Primitive:   gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
-		Multisample: gputypes.DefaultMultisampleState(),
-		Fragment:    &wgpu.FragmentState{Module: ps.resolveShader, EntryPoint: "fs_post_resolve", Targets: []gputypes.ColorTargetState{target}},
-	})
+	p, err := spec.create(dev)
 	if err != nil {
 		return nil, err
 	}
@@ -817,22 +781,8 @@ func (ps *gpuPostShared) resolvePipeline(dev *wgpu.Device, format gputypes.Textu
 }
 
 func (ps *gpuPostShared) ensureOverlayPipeline(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule) (*wgpu.RenderPipeline, error) {
-	if ps.overlayPipeline != nil {
-		return ps.overlayPipeline, nil
-	}
-	p, err := dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-		Label:       "nt3d post overlay",
-		Layout:      layout,
-		Vertex:      wgpu.VertexState{Module: shader, EntryPoint: "vs_ui"},
-		Primitive:   gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
-		Multisample: gputypes.DefaultMultisampleState(),
-		Fragment:    &wgpu.FragmentState{Module: shader, EntryPoint: "fs_overlay", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}},
-	})
-	if err != nil {
-		return nil, err
-	}
-	ps.overlayPipeline = p
-	return p, nil
+	err := pipelineSpec{label: "nt3d post overlay", layout: layout, shader: shader, vertex: "vs_ui", fragment: "fs_overlay", depth: depthAbsent}.ensure(dev, &ps.overlayPipeline)
+	return ps.overlayPipeline, err
 }
 
 type bloomMip struct {

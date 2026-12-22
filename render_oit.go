@@ -122,79 +122,74 @@ func oitFragmentTargets() []gputypes.ColorTargetState {
 	}
 }
 
-func createOITPipeline(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, vertex, fragment string, cull gputypes.CullMode, ms gputypes.MultisampleState) (*wgpu.RenderPipeline, error) {
-	return dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-		Label:        "oit " + vertex + " " + fragment,
-		Layout:       layout,
-		Vertex:       wgpu.VertexState{Module: shader, EntryPoint: vertex},
-		Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull},
-		DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: false, DepthCompare: gputypes.CompareFunctionLessEqual},
-		Multisample:  ms,
-		Fragment:     &wgpu.FragmentState{Module: shader, EntryPoint: fragment, Targets: oitFragmentTargets()},
-	})
+// weighted draws a transparent surface into the accumulation and revealage
+// targets.
+func (p pipelineSpec) weighted() pipelineSpec {
+	p.label = "oit " + p.vertex + " " + p.fragment
+	p.depth, p.targets = depthTested, oitFragmentTargets()
+	return p
 }
+
+// oitKinds is which kinds of mesh something is wanted for: untextured,
+// textured, and textured by a layer.
+type oitKinds [3]bool
 
 func (g *gpuRenderer) prepareOIT(dev *wgpu.Device, f Frame, drawn []bool) error {
 	if !hasOITWork(f, drawn) {
 		return nil
 	}
-	idx := g.sampleIdx
-	samples := g.target.samples
-	ms := g.multisample()
-
-	needMesh, needTex, needArrayTex := false, false, false
-	var needOutline [3]bool
-	var needCrease [3]bool
+	var needMesh, needOutline, needCrease oitKinds
 	for i := range f.Draws {
 		fd := &f.Draws[i]
 		geom := &fd.Geometry
 		if !drawn[i] || (!g.warming && fd.state.cameraOccluded) || !fd.transparent() {
 			continue
 		}
+		kind := 0
 		if mapped(*geom) {
-			if !hasShaderHook(*geom) {
-				slot := 1
-				if geom.Material.layered() {
-					needArrayTex = true
-					slot = 2
-				} else {
-					needTex = true
-				}
-				if geom.hasOutline() && fd.indexCount() > 0 {
-					needOutline[slot] = true
-					if fd.creased() {
-						needCrease[slot] = true
-					}
-				}
+			if hasShaderHook(*geom) {
+				continue
 			}
-		} else {
-			needMesh = true
-			if geom.hasOutline() && fd.indexCount() > 0 {
-				needOutline[0] = true
-				if fd.creased() {
-					needCrease[0] = true
-				}
+			kind = 1
+			if geom.Material.layered() {
+				kind = 2
+			}
+		}
+		needMesh[kind] = true
+		if geom.hasOutline() && fd.indexCount() > 0 {
+			needOutline[kind] = true
+			if fd.creased() {
+				needCrease[kind] = true
 			}
 		}
 	}
-	if (needTex || needOutline[1] || needCrease[1]) && g.textureLayout == nil {
+	if needMesh[1] && g.textureLayout == nil {
 		if err := g.ensureTexturePipelines(dev); err != nil {
 			return err
 		}
 	}
-	if (needArrayTex || needOutline[2] || needCrease[2]) && (g.arrayTextureLayout == nil || g.arrayShader == nil) {
+	if needMesh[2] && (g.arrayTextureLayout == nil || g.arrayShader == nil) {
 		if err := g.ensureArrayTexturePipelines(dev); err != nil {
 			return err
 		}
 	}
 
+	compGroup, err := g.ensureOITPipelines(dev, needMesh, needOutline, needCrease)
+	if err != nil {
+		return err
+	}
+	return g.ensureOITTarget(dev, g.target.w, g.target.h, g.target.samples, compGroup)
+}
+
+// ensureOITPipelines makes the pipelines wanted, and what composites their
+// targets, whose bind group layout it returns.
+func (g *gpuRenderer) ensureOITPipelines(dev *wgpu.Device, needMesh, needOutline, needCrease oitKinds) (compGroup *wgpu.BindGroupLayout, err error) {
 	g.shared.mu.Lock()
-	os := &g.shared.oit
+	defer g.shared.mu.Unlock()
+	os, idx, ms := &g.shared.oit, g.sampleIdx, g.multisample()
 	if os.compositeShader == nil {
-		var err error
 		if os.compositeShader, err = dev.CreateShaderModule(&wgpu.ShaderModuleDescriptor{Label: "nt3d oit composite", WGSL: oitCompositeShader}); err != nil {
-			g.shared.mu.Unlock()
-			return err
+			return nil, err
 		}
 		if os.compositeGroup, err = dev.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{
 			Label: "nt3d oit composite group",
@@ -203,107 +198,47 @@ func (g *gpuRenderer) prepareOIT(dev *wgpu.Device, f Frame, drawn []bool) error 
 				{Binding: 1, Visibility: wgpu.ShaderStageFragment, Texture: &gputypes.TextureBindingLayout{SampleType: gputypes.TextureSampleTypeUnfilterableFloat, ViewDimension: gputypes.TextureViewDimension2D}},
 			},
 		}); err != nil {
-			g.shared.mu.Unlock()
-			return err
+			return nil, err
 		}
 		if os.compositeLayout, err = dev.CreatePipelineLayout(&wgpu.PipelineLayoutDescriptor{BindGroupLayouts: []*wgpu.BindGroupLayout{os.compositeGroup}}); err != nil {
-			g.shared.mu.Unlock()
-			return err
+			return nil, err
 		}
 	}
-	if os.compositePipelines[idx] == nil {
-		blend := gputypes.BlendStateAlpha()
-		p, err := dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-			Label:        "nt3d oit composite",
-			Layout:       os.compositeLayout,
-			Vertex:       wgpu.VertexState{Module: os.compositeShader, EntryPoint: "vs_oit_composite"},
-			Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
-			DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: false, DepthCompare: gputypes.CompareFunctionAlways},
-			Multisample:  ms,
-			Fragment:     &wgpu.FragmentState{Module: os.compositeShader, EntryPoint: "fs_oit_composite", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, Blend: &blend, WriteMask: gputypes.ColorWriteMaskAll}}},
-		})
-		if err != nil {
-			g.shared.mu.Unlock()
-			return err
-		}
-		os.compositePipelines[idx] = p
+	composite := pipelineSpec{label: "nt3d oit composite", layout: os.compositeLayout, shader: os.compositeShader, vertex: "vs_oit_composite", fragment: "fs_oit_composite", depth: depthIgnored, ms: ms, blend: blendOver()}
+	if err := composite.ensure(dev, &os.compositePipelines[idx]); err != nil {
+		return nil, err
 	}
-	if needMesh && os.meshPipelines[idx] == nil {
-		p, err := createOITPipeline(dev, g.layout, g.shader, "vs_mesh", "fs_oit_main", gputypes.CullModeNone, ms)
-		if err != nil {
-			g.shared.mu.Unlock()
-			return err
+	for kind, p := range [3]pipelineSpec{
+		{layout: g.layout, shader: g.shader, ms: ms},
+		{layout: g.textureLayout, shader: g.shader, ms: ms},
+		{layout: g.arrayTextureLayout, shader: g.arrayShader, ms: ms},
+	} {
+		mesh, outline, crease := p, p, p
+		mesh.vertex, mesh.fragment = "vs_texture", "fs_oit_texture"
+		outline.vertex, outline.fragment, outline.cull = "vs_outline_map", "fs_oit_outline_blend", gputypes.CullModeFront
+		crease.vertex, crease.fragment = "vs_crease", "fs_oit_outline_blend"
+		if kind == 0 {
+			mesh.vertex, outline.vertex = "vs_mesh", "vs_outline"
+			mesh.fragment, outline.fragment, crease.fragment = "fs_oit_main", "fs_oit_main", "fs_oit_main"
 		}
-		os.meshPipelines[idx] = p
-	}
-	if needTex && os.texPipelines[idx] == nil {
-		p, err := createOITPipeline(dev, g.textureLayout, g.shader, "vs_texture", "fs_oit_texture", gputypes.CullModeNone, ms)
-		if err != nil {
-			g.shared.mu.Unlock()
-			return err
+		for _, w := range [3]struct {
+			need bool
+			spec pipelineSpec
+			to   **wgpu.RenderPipeline
+		}{
+			{needMesh[kind], mesh, [3]**wgpu.RenderPipeline{&os.meshPipelines[idx], &os.texPipelines[idx], &os.arrayTexPipelines[idx]}[kind]},
+			{needOutline[kind], outline, &os.outlinePipelines[idx][kind]},
+			{needCrease[kind], crease, &os.creasePipelines[idx][kind]},
+		} {
+			if !w.need {
+				continue
+			}
+			if err := w.spec.weighted().ensure(dev, w.to); err != nil {
+				return nil, err
+			}
 		}
-		os.texPipelines[idx] = p
 	}
-	if needArrayTex && os.arrayTexPipelines[idx] == nil {
-		p, err := createOITPipeline(dev, g.arrayTextureLayout, g.arrayShader, "vs_texture", "fs_oit_texture", gputypes.CullModeNone, ms)
-		if err != nil {
-			g.shared.mu.Unlock()
-			return err
-		}
-		os.arrayTexPipelines[idx] = p
-	}
-	if needOutline[0] && os.outlinePipelines[idx][0] == nil {
-		p, err := createOITPipeline(dev, g.layout, g.shader, "vs_outline", "fs_oit_main", gputypes.CullModeFront, ms)
-		if err != nil {
-			g.shared.mu.Unlock()
-			return err
-		}
-		os.outlinePipelines[idx][0] = p
-	}
-	if needOutline[1] && os.outlinePipelines[idx][1] == nil {
-		p, err := createOITPipeline(dev, g.textureLayout, g.shader, "vs_outline_map", "fs_oit_outline_blend", gputypes.CullModeFront, ms)
-		if err != nil {
-			g.shared.mu.Unlock()
-			return err
-		}
-		os.outlinePipelines[idx][1] = p
-	}
-	if needOutline[2] && os.outlinePipelines[idx][2] == nil {
-		p, err := createOITPipeline(dev, g.arrayTextureLayout, g.arrayShader, "vs_outline_map", "fs_oit_outline_blend", gputypes.CullModeFront, ms)
-		if err != nil {
-			g.shared.mu.Unlock()
-			return err
-		}
-		os.outlinePipelines[idx][2] = p
-	}
-	if needCrease[0] && os.creasePipelines[idx][0] == nil {
-		p, err := createOITPipeline(dev, g.layout, g.shader, "vs_crease", "fs_oit_main", gputypes.CullModeNone, ms)
-		if err != nil {
-			g.shared.mu.Unlock()
-			return err
-		}
-		os.creasePipelines[idx][0] = p
-	}
-	if needCrease[1] && os.creasePipelines[idx][1] == nil {
-		p, err := createOITPipeline(dev, g.textureLayout, g.shader, "vs_crease", "fs_oit_outline_blend", gputypes.CullModeNone, ms)
-		if err != nil {
-			g.shared.mu.Unlock()
-			return err
-		}
-		os.creasePipelines[idx][1] = p
-	}
-	if needCrease[2] && os.creasePipelines[idx][2] == nil {
-		p, err := createOITPipeline(dev, g.arrayTextureLayout, g.arrayShader, "vs_crease", "fs_oit_outline_blend", gputypes.CullModeNone, ms)
-		if err != nil {
-			g.shared.mu.Unlock()
-			return err
-		}
-		os.creasePipelines[idx][2] = p
-	}
-	compGroup := os.compositeGroup
-	g.shared.mu.Unlock()
-
-	return g.ensureOITTarget(dev, g.target.w, g.target.h, samples, compGroup)
+	return os.compositeGroup, nil
 }
 
 func (g *gpuRenderer) ensureOITTarget(dev *wgpu.Device, w, h, samples int, compGroup *wgpu.BindGroupLayout) (err error) {

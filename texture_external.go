@@ -443,18 +443,7 @@ func (g *gpuRenderer) ensureExternalDecode(dev *wgpu.Device) (err error) {
 			return err
 		}
 	}
-	g.externalPipeline, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-		Label:       "nt3d external decode",
-		Layout:      g.externalLayout,
-		Vertex:      wgpu.VertexState{Module: g.externalShader, EntryPoint: "vs_main"},
-		Primitive:   gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
-		Multisample: gputypes.DefaultMultisampleState(),
-		Fragment: &wgpu.FragmentState{
-			Module:     g.externalShader,
-			EntryPoint: "fs_main",
-			Targets:    []gputypes.ColorTargetState{{Format: gputypes.TextureFormatRGBA8UnormSrgb, WriteMask: gputypes.ColorWriteMaskAll}},
-		},
-	})
+	g.externalPipeline, err = pipelineSpec{label: "nt3d external decode", layout: g.externalLayout, shader: g.externalShader, vertex: "vs_main", fragment: "fs_main", depth: depthAbsent, format: gputypes.TextureFormatRGBA8UnormSrgb}.create(dev)
 	return err
 }
 

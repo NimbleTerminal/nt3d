@@ -307,19 +307,11 @@ func (t *sceneTarget) resolvePipeline(dev *wgpu.Device, shared *gpuShared, forma
 	if p := t.pipelines[key]; p != nil {
 		return p, nil
 	}
-	target := gputypes.ColorTargetState{Format: format, WriteMask: gputypes.ColorWriteMaskAll}
+	spec := pipelineSpec{label: "nt3d resolve", layout: t.layout, shader: t.shader, vertex: "vs_resolve", fragment: "fs_resolve", depth: depthAbsent, format: format}
 	if load {
-		blend := gputypes.BlendStateAlpha()
-		target.Blend = &blend
+		spec.blend = blendOver()
 	}
-	p, err := dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-		Label:       "nt3d resolve",
-		Layout:      t.layout,
-		Vertex:      wgpu.VertexState{Module: t.shader, EntryPoint: "vs_resolve"},
-		Primitive:   gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
-		Multisample: gputypes.DefaultMultisampleState(),
-		Fragment:    &wgpu.FragmentState{Module: t.shader, EntryPoint: "fs_resolve", Targets: []gputypes.ColorTargetState{target}},
-	})
+	p, err := spec.create(dev)
 	if err != nil {
 		return nil, err
 	}

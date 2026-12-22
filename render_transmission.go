@@ -197,7 +197,7 @@ func (s *sceneSnapshot) setupCapture(dev *wgpu.Device, color, depth *wgpu.Textur
 		return err
 	}
 
-	s.capturePipeline, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{Label: "scene capture", Layout: s.capturePipelineLayout, Vertex: wgpu.VertexState{Module: s.captureShader, EntryPoint: "vs"}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionAlways}, Multisample: gputypes.DefaultMultisampleState(), Fragment: &wgpu.FragmentState{Module: s.captureShader, EntryPoint: "both", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}}})
+	s.capturePipeline, err = pipelineSpec{label: "scene capture", layout: s.capturePipelineLayout, shader: s.captureShader, vertex: "vs", fragment: "both", depth: depthReplaced}.create(dev)
 	if err != nil {
 		return err
 	}

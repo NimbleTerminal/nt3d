@@ -1960,48 +1960,6 @@ func (g *gpuRenderer) activateSampleCount(msaa bool) {
 	g.sampleIdx = idx
 }
 
-// holdoutPipelineMS draws a depth-only occluder: the scene pass has a color
-// target, which its write mask leaves untouched.
-func holdoutPipelineMS(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, cull gputypes.CullMode, ms gputypes.MultisampleState) (*wgpu.RenderPipeline, error) {
-	label := "holdout mesh"
-	if cull == gputypes.CullModeNone {
-		label = "double-sided holdout mesh"
-	}
-	return dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-		Label: label, Layout: layout,
-		Vertex:       wgpu.VertexState{Module: shader, EntryPoint: "vs_holdout"},
-		Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull},
-		DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
-		Multisample:  ms,
-		Fragment:     &wgpu.FragmentState{Module: shader, EntryPoint: "fs_holdout", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskNone}}},
-	})
-}
-
-// blendPipelineMS draws a transparent mesh's back faces (side 0) or front faces
-// (side 1), blending by alpha, depth tested without writing depth.
-func blendPipelineMS(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, vertex, fragment string, side int, ms gputypes.MultisampleState) (*wgpu.RenderPipeline, error) {
-	cull := gputypes.CullModeFront
-	switch side {
-	case 1:
-		cull = gputypes.CullModeBack
-	case 2:
-		cull = gputypes.CullModeNone
-	}
-	blend := gputypes.BlendStateAlpha()
-	return dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{Label: "transparent " + vertex, Layout: layout, Vertex: wgpu.VertexState{Module: shader, EntryPoint: vertex}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: false, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: ms, Fragment: &wgpu.FragmentState{Module: shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: sceneFormat, Blend: &blend, WriteMask: gputypes.ColorWriteMaskAll}}}})
-}
-
-// pointPipelineMS draws blended points, depth tested without writing depth:
-// over what is behind by alpha, or added to it.
-func pointPipelineMS(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, vertex, fragment string, additive bool, ms gputypes.MultisampleState) (*wgpu.RenderPipeline, error) {
-	blend := gputypes.BlendStateAlpha()
-	if additive {
-		blend.Color = gputypes.BlendComponent{SrcFactor: gputypes.BlendFactorSrcAlpha, DstFactor: gputypes.BlendFactorOne, Operation: gputypes.BlendOperationAdd}
-		blend.Alpha = gputypes.BlendComponent{SrcFactor: gputypes.BlendFactorZero, DstFactor: gputypes.BlendFactorOne, Operation: gputypes.BlendOperationAdd}
-	}
-	return dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{Label: fragment, Layout: layout, Vertex: wgpu.VertexState{Module: shader, EntryPoint: vertex}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: false, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: ms, Fragment: &wgpu.FragmentState{Module: shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: sceneFormat, Blend: &blend, WriteMask: gputypes.ColorWriteMaskAll}}}})
-}
-
 func (g *gpuRenderer) beginRenderPass(enc *wgpu.CommandEncoder, desc *wgpu.RenderPassDescriptor, stage gpuTimingStage) (*wgpu.RenderPassEncoder, error) {
 	return g.gpuTimer.beginRenderPass(enc, desc, stage)
 }

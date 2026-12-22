@@ -668,20 +668,8 @@ func (s *GPUSession) ensurePicks() (err error) {
 			}
 		}
 	}
-	pipeline := func(dst **wgpu.RenderPipeline, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, vertex, fragment string, cull gputypes.CullMode) error {
-		if *dst != nil {
-			return nil
-		}
-		var err error
-		*dst, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-			Label: "nt3d pick " + vertex + " " + fragment, Layout: layout,
-			Vertex:       wgpu.VertexState{Module: shader, EntryPoint: vertex},
-			Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull},
-			DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
-			Multisample:  gputypes.DefaultMultisampleState(),
-			Fragment:     &wgpu.FragmentState{Module: shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: gputypes.TextureFormatRGBA32Uint, WriteMask: gputypes.ColorWriteMaskAll}}},
-		})
-		return err
+	pipeline := func(to **wgpu.RenderPipeline, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, vertex, fragment string, cull gputypes.CullMode) error {
+		return pipelineSpec{label: "nt3d pick " + vertex + " " + fragment, layout: layout, shader: shader, vertex: vertex, fragment: fragment, cull: cull, format: gputypes.TextureFormatRGBA32Uint}.ensure(dev, to)
 	}
 	if err = pipeline(&p.mesh, g.layout, g.shader, "vs_pick_mesh", "fs_pick", gputypes.CullModeBack); err != nil {
 		return err
@@ -712,20 +700,8 @@ func (s *GPUSession) ensurePicks() (err error) {
 }
 
 func (p *gpuPicker) ensureDoublePipelines(dev *wgpu.Device, g *gpuRenderer, needMesh, needTex, needCutout, needArrayTex, needArrayCutout, needPointIndexed bool) error {
-	makePipe := func(dst **wgpu.RenderPipeline, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, vertex, fragment string) error {
-		if *dst != nil {
-			return nil
-		}
-		var err error
-		*dst, err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-			Label: "nt3d pick double " + vertex + " " + fragment, Layout: layout,
-			Vertex:       wgpu.VertexState{Module: shader, EntryPoint: vertex},
-			Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
-			DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
-			Multisample:  gputypes.DefaultMultisampleState(),
-			Fragment:     &wgpu.FragmentState{Module: shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: gputypes.TextureFormatRGBA32Uint, WriteMask: gputypes.ColorWriteMaskAll}}},
-		})
-		return err
+	makePipe := func(to **wgpu.RenderPipeline, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, vertex, fragment string) error {
+		return pipelineSpec{label: "nt3d pick double " + vertex + " " + fragment, layout: layout, shader: shader, vertex: vertex, fragment: fragment, format: gputypes.TextureFormatRGBA32Uint}.ensure(dev, to)
 	}
 	if needMesh {
 		if err := makePipe(&p.meshDouble, g.layout, g.shader, "vs_pick_mesh", "fs_pick"); err != nil {

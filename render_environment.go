@@ -212,7 +212,7 @@ func (g *gpuRenderer) prepareEnvironment(dev *wgpu.Device, f Frame, activeDraws 
 			g.shared.mu.Unlock()
 			return err
 		}
-		pipeline, err := dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{Label: "environment", Layout: layout, Vertex: wgpu.VertexState{Module: g.shader, EntryPoint: "vs_environment"}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: false, DepthCompare: gputypes.CompareFunctionAlways}, Multisample: ms, Fragment: &wgpu.FragmentState{Module: g.shader, EntryPoint: "fs_environment", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}}})
+		pipeline, err := pipelineSpec{label: "environment", layout: layout, shader: g.shader, vertex: "vs_environment", fragment: "fs_environment", depth: depthIgnored, ms: ms}.create(dev)
 		layout.Release()
 		if err != nil {
 			g.shared.mu.Unlock()

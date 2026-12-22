@@ -163,27 +163,16 @@ func (g *gpuRenderer) prepareOutline(dev *wgpu.Device, geom *Geometry, baseKind 
 		layout, vertex, fragment = texLayout, "vs_texture_back", "fs_cap"
 	}
 	isBlended := baseKind == 1 || baseKind == 4 || baseKind == creaseBlendPipeline || baseKind == creaseBlendMapPipeline
-	ms := g.multisample()
-	var err error
-	if isBlended {
-		g.set().outlinePipelines[kind], err = blendPipelineMS(dev, layout, shader, vertex, fragment, blendSide, ms)
-	} else {
-		label := "outline hull"
-		if baseKind >= creasePipeline {
-			label = "crease lines"
-		}
-		if baseKind >= capPipeline {
-			label = "clip cap"
-		}
-		g.set().outlinePipelines[kind], err = dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-			Label: label, Layout: layout, Vertex: wgpu.VertexState{Module: shader, EntryPoint: vertex},
-			Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull},
-			DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual},
-			Multisample:  ms,
-			Fragment:     &wgpu.FragmentState{Module: shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: sceneFormat, WriteMask: gputypes.ColorWriteMaskAll}}},
-		})
+	p := pipelineSpec{label: "outline hull", layout: layout, shader: shader, vertex: vertex, fragment: fragment, cull: cull, ms: g.multisample()}
+	switch {
+	case isBlended:
+		p = p.blended(blendSide)
+	case baseKind >= capPipeline:
+		p.label = "clip cap"
+	case baseKind >= creasePipeline:
+		p.label = "crease lines"
 	}
-	if err != nil {
+	if err := p.ensure(dev, &g.set().outlinePipelines[kind]); err != nil {
 		return err
 	}
 	g.shared.msaaSets[idx].outlinePipelines[kind] = g.set().outlinePipelines[kind]

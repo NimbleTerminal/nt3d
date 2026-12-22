@@ -1233,23 +1233,12 @@ func (g *gpuRenderer) bindVolumes(dev *wgpu.Device) error {
 		if err := s.ensureVariant(dev, d.variant); err != nil {
 			return err
 		}
-		if s.pipelines[d.variant][g.sampleIdx] == nil {
-			// One triangle over the target, never depth tested (each ray
-			// reads the depth snapshot instead) and blended premultiplied.
-			blend := gputypes.BlendStatePremultiplied()
-			p, err := dev.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
-				Label:        "nt3d volume",
-				Layout:       s.layouts[d.variant],
-				Vertex:       wgpu.VertexState{Module: s.shaders[d.variant], EntryPoint: "vs_volume"},
-				Primitive:    gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: gputypes.CullModeNone},
-				DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: false, DepthCompare: gputypes.CompareFunctionAlways},
-				Multisample:  g.multisample(),
-				Fragment:     &wgpu.FragmentState{Module: s.shaders[d.variant], EntryPoint: "fs_volume", Targets: []gputypes.ColorTargetState{{Format: sceneFormat, Blend: &blend, WriteMask: gputypes.ColorWriteMaskAll}}},
-			})
-			if err != nil {
-				return err
-			}
-			s.pipelines[d.variant][g.sampleIdx] = p
+		// One triangle over the target, never depth tested (each ray reads
+		// the depth snapshot instead) and blended premultiplied.
+		blend := gputypes.BlendStatePremultiplied()
+		spec := pipelineSpec{label: "nt3d volume", layout: s.layouts[d.variant], shader: s.shaders[d.variant], vertex: "vs_volume", fragment: "fs_volume", depth: depthIgnored, ms: g.multisample(), blend: &blend}
+		if err := spec.ensure(dev, &s.pipelines[d.variant][g.sampleIdx]); err != nil {
+			return err
 		}
 		for _, l := range []*gpuVolumeLight{&d.light, &d.nextLight} {
 			if l.bind != nil {

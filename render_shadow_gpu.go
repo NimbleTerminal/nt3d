@@ -61,17 +61,6 @@ func shadowPass(encoder *wgpu.CommandEncoder, view *wgpu.TextureView) (*wgpu.Ren
 	return encoder.BeginRenderPass(&wgpu.RenderPassDescriptor{DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: view, DepthLoadOp: gputypes.LoadOpClear, DepthStoreOp: gputypes.StoreOpStore, DepthClearValue: 1, StencilReadOnly: true}})
 }
 
-func (g *gpuRenderer) shadowPipelineWithShader(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, vertex, fragment string, cull gputypes.CullMode) (*wgpu.RenderPipeline, error) {
-	label := vertex + fragment
-	if cull == gputypes.CullModeNone {
-		label += " double"
-	}
-	d := &wgpu.RenderPipelineDescriptor{Label: label, Layout: layout, Vertex: wgpu.VertexState{Module: shader, EntryPoint: vertex}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: gputypes.DefaultMultisampleState()}
-	if fragment != "" {
-		d.Fragment = &wgpu.FragmentState{Module: shader, EntryPoint: fragment} // To cut by: a shadow pass has no color target.
-	}
-	return dev.CreateRenderPipeline(d)
-}
 func (g *gpuRenderer) setupShadowPipelines(dev *wgpu.Device) (err error) {
 	// The mesh and box shadow pipelines are made when a shadow pass first
 	// draws with them (shadowScenePipeline).
