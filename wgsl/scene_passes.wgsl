@@ -29,11 +29,8 @@ struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>,
  }
  return o;
 }
-// A cutout's shadow is depth alone, but the pass carries a scratch color
-// target, and a browser refuses a target the fragment stage does not write
-// unless its write mask is zero, which the browser binding cannot say (it
-// omits a zero mask, and the default is every channel). So it is written.
-@fragment fn fs_shadow_cutout(@builtin(front_facing) front:bool,o:ShadowOut)->@location(0) vec4<f32> {
+// A shadow is depth alone: these only cut away what casts none.
+@fragment fn fs_shadow_cutout(@builtin(front_facing) front:bool,o:ShadowOut) {
  let t=sampleMap(o.layer,o.uv,vec2<f32>(0.0),vec2<f32>(0.0),o.repeat);
  var a=t.a;
  if nt3dHasMaterial {
@@ -42,13 +39,10 @@ struct ShadowOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>,
  }
  if a<o.cut {discard;}
  if clipCuts(u32(o.cutSet),o.world) {discard;}
- return vec4<f32>(0.0);
 }
-// What a node's clip planes cut away casts no shadow. A caster that is
-// cut is drawn in the cutouts' pass, by this, which writes the same scratch.
-@fragment fn fs_shadow_clip(o:ShadowOut)->@location(0) vec4<f32> {
+// What a node's clip planes cut away casts no shadow.
+@fragment fn fs_shadow_clip(o:ShadowOut) {
  if clipCuts(u32(o.cutSet),o.world) {discard;}
- return vec4<f32>(0.0);
 }
 
 // Drop bounds are local; transform every corner before fitting the world disc.

@@ -37,11 +37,11 @@ func TestWGSLShiftsAreParenthesized(t *testing.T) {
 	}
 }
 
-// What only occludes is drawn for its depth alone: its fragment stage cuts
-// away what clip planes or a texture leave out, and gives no color for a
+// What only occludes or casts a shadow is drawn for its depth alone: its
+// fragment stage cuts away what clip planes or a texture leave out, and gives no color for a
 // blend or a scratch target to throw away.
 func TestDepthOnlyFragmentStagesGiveNoColor(t *testing.T) {
-	for _, entry := range []string{"fs_holdout"} {
+	for _, entry := range []string{"fs_holdout", "fs_shadow_cutout", "fs_shadow_clip"} {
 		_, rest, found := strings.Cut(sceneShader, "@fragment fn "+entry+"(")
 		signature, _, _ := strings.Cut(rest, "{")
 		if !found {

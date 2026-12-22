@@ -634,11 +634,7 @@ func (g *gpuRenderer) ensureHookShadowPipeline(dev *wgpu.Device, prog *gpuHookPr
 		Multisample:  gputypes.DefaultMultisampleState(),
 	}
 	if fragment != "" {
-		d.Fragment = &wgpu.FragmentState{
-			Module:     prog.shader,
-			EntryPoint: fragment,
-			Targets:    []gputypes.ColorTargetState{{Format: gputypes.TextureFormatR8Unorm, WriteMask: gputypes.ColorWriteMaskAll}},
-		}
+		d.Fragment = &wgpu.FragmentState{Module: prog.shader, EntryPoint: fragment} // To cut by: a shadow pass has no color target.
 	}
 	var err error
 	prog.shadows[slot], err = dev.CreateRenderPipeline(d)

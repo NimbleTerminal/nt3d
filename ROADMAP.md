@@ -200,10 +200,6 @@ move to Done with their commit; git history has the details.
   differs from the convention.
 - [ ] **Re-record the cloud poster** with `task tapes -- cloud`; `web/assets/cloud.png`
   is a `--snapshot` of the demo for now.
-- [ ] **Report the dropped write mask upstream**: `gogpu/wgpu`'s browser
-  layer sets a color target's `writeMask` only when it is above zero, so a
-  mask of none becomes the browser's default of all. nt3d's cutout shadow
-  shader writes its scratch target to avoid needing one.
 - [ ] **Report the Metal wait that never ends upstream**: two goroutines
   that wait for one Metal device at once, as two views' `RenderToImage` do,
   can deadlock in `gogpu/wgpu`. `Device.WaitIdle` takes the frame semaphore's
@@ -218,6 +214,11 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **The write mask workarounds** (Unreleased): `gogpu/wgpu`'s browser layer
+  now passes on a color target's `writeMask` of none, and depth-only pipelines
+  may have a fragment stage, so holdouts and cutout shadows are drawn by
+  shaders that give no color, without a scratch texture or a second shadow
+  pass, on Metal, Vulkan, and in Chrome.
 - **Conservative sub-node occlusion culling** (v0.16.2)
   (`FrameOptions.Occlude`, `FrameOptions.OcclusionScratch`, `Occluder`,
   `Geometry.Occluders`, `Frame.Occluded()`, `FrameStats.DrawSpans` and

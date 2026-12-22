@@ -11,6 +11,10 @@
 - Occlusion: a mesh with morph targets no longer has its clusters cut again, or its `Occluders` compiled again, for every frame with `FrameOptions.Occlude` on (11 ms a frame for two meshes of 80,000 triangles). Like a skinned mesh, it now hides others only through its `Boxes` or `Occluders`, and is hidden whole rather than in part.
 - Software: huge finite repeating texture coordinates (such as `1e30`) and non-finite coordinates or LODs no longer overflow `int64` texel indices or produce `NaN` samples, and `encode8` / `softwareTarget` guard non-finite color and alpha values instead of panicking on `amd64` table lookup (found by `FuzzLayeredMaterial`).
 
+### Changed
+
+- WebGPU: a light's shadow map no longer comes with a color texture of its size (4 MiB for a directional or spot light's 2048×2048 map), and cutout and clipped meshes cast their shadows in the same pass as the rest, where they added a second pass to every face of the map. Holdouts and cutout shadows are drawn by depth-only shaders. The pictures are the same.
+
 ## v0.16.2 (2026-12-22)
 
 A merged mesh can now draw several repeating surfaces in one batch through

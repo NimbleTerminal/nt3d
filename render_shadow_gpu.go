@@ -8,24 +8,16 @@ import (
 )
 
 type shadowTarget struct {
-	size        int
-	faces       []*wgpu.TextureView
-	texture     *wgpu.Texture
-	view        *wgpu.TextureView
-	bind        *wgpu.BindGroup
-	scratch     *wgpu.Texture
-	scratchView *wgpu.TextureView
+	size    int
+	faces   []*wgpu.TextureView
+	texture *wgpu.Texture
+	view    *wgpu.TextureView
+	bind    *wgpu.BindGroup
 }
 
 func (t *shadowTarget) release() {
 	for _, v := range t.faces {
 		v.Release()
-	}
-	if t.scratchView != nil {
-		t.scratchView.Release()
-	}
-	if t.scratch != nil {
-		t.scratch.Release()
 	}
 	if t.bind != nil {
 		t.bind.Release()
@@ -53,16 +45,6 @@ func (g *gpuRenderer) makeShadowTarget(dev *wgpu.Device, size, layers int) (t sh
 	if err != nil {
 		return
 	}
-	if size > 1 {
-		t.scratch, err = dev.CreateTexture(&wgpu.TextureDescriptor{Label: "shadow cutout scratch", Size: wgpu.Extent3D{Width: uint32(size), Height: uint32(size), DepthOrArrayLayers: 1}, MipLevelCount: 1, SampleCount: 1, Dimension: wgpu.TextureDimension2D, Format: gputypes.TextureFormatR8Unorm, Usage: gputypes.TextureUsageRenderAttachment})
-		if err != nil {
-			return
-		}
-		t.scratchView, err = dev.CreateTextureView(t.scratch, nil)
-		if err != nil {
-			return
-		}
-	}
 	for i := 0; i < layers; i++ {
 		v, e := dev.CreateTextureView(t.texture, &wgpu.TextureViewDescriptor{Dimension: gputypes.TextureViewDimension2D, BaseArrayLayer: uint32(i), ArrayLayerCount: 1, MipLevelCount: 1})
 		if e != nil {
@@ -86,7 +68,7 @@ func (g *gpuRenderer) shadowPipelineWithShader(dev *wgpu.Device, layout *wgpu.Pi
 	}
 	d := &wgpu.RenderPipelineDescriptor{Label: label, Layout: layout, Vertex: wgpu.VertexState{Module: shader, EntryPoint: vertex}, Primitive: gputypes.PrimitiveState{Topology: gputypes.PrimitiveTopologyTriangleList, CullMode: cull}, DepthStencil: &wgpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: true, DepthCompare: gputypes.CompareFunctionLessEqual}, Multisample: gputypes.DefaultMultisampleState()}
 	if fragment != "" {
-		d.Fragment = &wgpu.FragmentState{Module: shader, EntryPoint: fragment, Targets: []gputypes.ColorTargetState{{Format: gputypes.TextureFormatR8Unorm, WriteMask: gputypes.ColorWriteMaskAll}}}
+		d.Fragment = &wgpu.FragmentState{Module: shader, EntryPoint: fragment} // To cut by: a shadow pass has no color target.
 	}
 	return dev.CreateRenderPipeline(d)
 }
@@ -125,9 +107,9 @@ func (g *gpuRenderer) clearNoShadow(dev *wgpu.Device) error {
 	return nil
 }
 
-// drawShadow records opaque front faces and alpha-tested cutouts from the light.
-// Opaque pipelines have no color targets. Cutouts need a separate pass with
-// R8 scratch to satisfy wgpu fragment validation and Vulkan pass compatibility.
+// drawShadow records every caster's depth from the light, a pass for each of
+// the map's faces. Opaque pipelines have no fragment stage; cutouts, and what
+// clip planes cut, have one that only discards.
 // Partly camera-occluded draws (hasVisSpans) still draw all indices here so
 // camera-hidden clusters cast shadows onto visible receivers, matching software.
 func (g *gpuRenderer) drawShadow(f Frame, encoder *wgpu.CommandEncoder) error {
@@ -138,82 +120,50 @@ func (g *gpuRenderer) drawShadow(f Frame, encoder *wgpu.CommandEncoder) error {
 	}
 	return nil
 }
+
 func (g *gpuRenderer) drawShadowFace(f Frame, encoder *wgpu.CommandEncoder, face int) error {
 	pass, err := g.beginRenderPass(encoder, &wgpu.RenderPassDescriptor{DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: g.shadowTarget.faces[face], DepthLoadOp: gputypes.LoadOpClear, DepthStoreOp: gputypes.StoreOpStore, DepthClearValue: 1, StencilReadOnly: true}}, gpuStageShadow)
 	if err != nil {
 		return err
 	}
-	// Never bind the map being written; this group is required by the layouts.
-	hasCutout := false
+	first := uint32(face) << 28
 	for _, d := range g.draws {
 		fd := &f.Draws[d.index]
 		geom := &fd.Geometry
-		if g.shadowClipped(d, geom) {
-			// Cut by clip planes: drawn in the second pass, which has the
-			// fragment stage that cuts it.
-			hasCutout = true
-			continue
-		}
+		clipped := g.shadowClipped(d, geom)
 		if !fd.transparent() && !fd.transmitting() {
-			double := geom.Material.doubleSided()
 			if mapped(*geom) {
 				if d.geom.batches[slotTextured].count > 0 {
-					if geom.Material != nil && geom.Material.cutout() {
-						hasCutout = true
-					} else {
-						fallback, hookSlot := 2, 0
-						if double {
-							fallback, hookSlot = 5, 2
-						}
-						pass.SetPipeline(g.hookOrShadowPipeline(geom, fallback, hookSlot))
-						pass.SetBindGroup(1, g.noShadow.bind, nil)
-						g.drawTexturedOffset(pass, f, d, uint32(face)<<28)
-					}
+					pass.SetPipeline(g.texturedShadowPipeline(geom, clipped))
+					// Never bind the map being written; this group is required by the layouts.
+					pass.SetBindGroup(1, g.noShadow.bind, nil)
+					g.drawTexturedOffset(pass, f, d, first)
 				}
 			} else if b := d.geom.batches[slotMesh]; b.count > 0 {
 				slot := 0
-				if double {
+				switch double := geom.Material.doubleSided(); {
+				case clipped && double:
+					slot = 10
+				case clipped:
+					slot = 7
+				case double:
 					slot = 4
 				}
 				pass.SetPipeline(g.shadowScenePipeline(slot))
 				pass.SetBindGroup(1, g.noShadow.bind, nil)
 				pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
-				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: uint32(face) << 28})
+				pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: first})
 			}
 		}
 		if b := d.geom.batches[slotBox]; b.count > 0 {
-			pass.SetPipeline(g.shadowScenePipeline(1))
+			slot := 1
+			if clipped {
+				slot = 8
+			}
+			pass.SetPipeline(g.shadowScenePipeline(slot))
 			pass.SetBindGroup(1, g.noShadow.bind, nil)
 			pass.SetBindGroup(0, d.set.binds[slotBox], nil)
-			pass.Draw(gputypes.DrawArgs{VertexCount: 36, InstanceCount: b.count, FirstVertex: uint32(face) << 28})
-		}
-	}
-	if err := pass.End(); err != nil {
-		return err
-	}
-	if !hasCutout {
-		return nil
-	}
-	// Preserve opaque depth and only use the pipeline with one color target.
-	pass, err = g.beginRenderPass(encoder, &wgpu.RenderPassDescriptor{ColorAttachments: []wgpu.RenderPassColorAttachment{{View: g.shadowTarget.scratchView, LoadOp: gputypes.LoadOpClear, StoreOp: gputypes.StoreOpDiscard}}, DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: g.shadowTarget.faces[face], DepthLoadOp: gputypes.LoadOpLoad, DepthStoreOp: gputypes.StoreOpStore, StencilReadOnly: true}}, gpuStageShadow)
-	if err != nil {
-		return err
-	}
-	for _, d := range g.draws {
-		fd := &f.Draws[d.index]
-		geom := &fd.Geometry
-		if g.shadowClipped(d, geom) {
-			g.drawClippedShadow(pass, f, d, fd, face)
-			continue
-		}
-		if !fd.transparent() && !fd.transmitting() && mapped(*geom) && d.geom.batches[slotTextured].count > 0 && geom.Material != nil && geom.Material.cutout() {
-			fallback, hookSlot := 3, 1
-			if geom.Material.doubleSided() {
-				fallback, hookSlot = 6, 3
-			}
-			pass.SetPipeline(g.hookOrShadowPipeline(geom, fallback, hookSlot))
-			pass.SetBindGroup(1, g.noShadow.bind, nil)
-			g.drawTexturedOffset(pass, f, d, uint32(face)<<28)
+			pass.Draw(gputypes.DrawArgs{VertexCount: 36, InstanceCount: b.count, FirstVertex: first})
 		}
 	}
 	return pass.End()
@@ -230,43 +180,23 @@ func (g *gpuRenderer) shadowClipped(d gpuDraw, geom *Geometry) bool {
 	return !hooked
 }
 
-// drawClippedShadow draws the shadow of a draw that clip planes cut: as
-// drawShadowFace's first pass draws the others, with a fragment stage that
-// leaves out what is cut away.
-func (g *gpuRenderer) drawClippedShadow(pass *wgpu.RenderPassEncoder, f Frame, d gpuDraw, fd *Draw, face int) {
-	geom := &fd.Geometry
-	if !fd.transparent() && !fd.transmitting() {
-		double := geom.Material.doubleSided()
-		if mapped(*geom) {
-			if d.geom.batches[slotTextured].count > 0 {
-				slot := 9
-				switch cutout := geom.Material != nil && geom.Material.cutout(); {
-				case cutout && double:
-					slot = 6
-				case cutout:
-					slot = 3
-				case double:
-					slot = 11
-				}
-				pass.SetPipeline(g.shadowScenePipeline(texturedShadowSlot(slot, geom.Material)))
-				pass.SetBindGroup(1, g.noShadow.bind, nil)
-				g.drawTexturedOffset(pass, f, d, uint32(face)<<28)
-			}
-		} else if b := d.geom.batches[slotMesh]; b.count > 0 {
-			slot := 7
-			if double {
-				slot = 10
-			}
-			pass.SetPipeline(g.shadowScenePipeline(slot))
-			pass.SetBindGroup(1, g.noShadow.bind, nil)
-			pass.SetBindGroup(0, d.set.binds[slotMesh], nil)
-			pass.Draw(gputypes.DrawArgs{VertexCount: b.count, InstanceCount: d.count, FirstVertex: uint32(face) << 28})
-		}
+// texturedShadowPipeline draws a textured mesh into a shadow map: whole, cut
+// out by its texture (which cuts by clip planes too), or cut by clip planes
+// alone.
+func (g *gpuRenderer) texturedShadowPipeline(geom *Geometry, clipped bool) *wgpu.RenderPipeline {
+	cutout, double := geom.Material != nil && geom.Material.cutout(), geom.Material.doubleSided()
+	slot, hookSlot := 2, 0
+	switch {
+	case cutout && double:
+		slot, hookSlot = 6, 3
+	case cutout:
+		slot, hookSlot = 3, 1
+	case clipped && double:
+		slot = 11
+	case clipped:
+		slot = 9
+	case double:
+		slot, hookSlot = 5, 2
 	}
-	if b := d.geom.batches[slotBox]; b.count > 0 {
-		pass.SetPipeline(g.shadowScenePipeline(8))
-		pass.SetBindGroup(1, g.noShadow.bind, nil)
-		pass.SetBindGroup(0, d.set.binds[slotBox], nil)
-		pass.Draw(gputypes.DrawArgs{VertexCount: 36, InstanceCount: b.count, FirstVertex: uint32(face) << 28})
-	}
+	return g.hookOrShadowPipeline(geom, slot, hookSlot)
 }
