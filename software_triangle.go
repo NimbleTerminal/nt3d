@@ -229,7 +229,7 @@ func (pass *softwareMeshPass) raster(a, b, c *clipCorner, layer int, material *M
 		}
 		if screen.area > 0 {
 			ca, cb, cc := *a, *b, *c
-			ca.normal, cb.normal, cc.normal = ca.normal.Scale(-1), cb.normal.Scale(-1), ca.normal.Scale(-1)
+			ca.normal, cb.normal, cc.normal = ca.normal.Scale(-1), cb.normal.Scale(-1), cc.normal.Scale(-1)
 			ca.tangentW, cb.tangentW, cc.tangentW = -ca.tangentW, -cb.tangentW, -cc.tangentW
 			a, b, c = &ca, &cb, &cc
 		}

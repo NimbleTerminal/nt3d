@@ -632,3 +632,38 @@ func TestPickAndWireframeHonorDoubleSided(t *testing.T) {
 		t.Fatalf("wireframe omitted double-sided back face:\n%s", outDouble)
 	}
 }
+
+// A double-sided surface seen from behind is lit by each corner's own normal,
+// negated: a sheet whose four corners lean four different ways draws as its
+// explicitly reversed twin does, whose normals are already turned around.
+func TestSoftwareDoubleSidedBackFaceKeepsEachCornersNormal(t *testing.T) {
+	lean := []nt3dmath.Vec3{
+		nt3dmath.Vec3{X: -.7, Y: -1}.Normalize(),
+		nt3dmath.Vec3{X: .7, Y: -1}.Normalize(),
+		nt3dmath.Vec3{Y: -1, Z: .7}.Normalize(),
+		nt3dmath.Vec3{Y: -1, Z: -.7}.Normalize(),
+	}
+	render := func(flipped bool) image.Image {
+		g := doubleSidedSheet(.85, 0, color.RGBA{190, 215, 245, 255}, &Material{DoubleSided: true}, false, flipped)
+		for i := range g.Vertices {
+			g.Vertices[i].Normal = lean[i]
+			if flipped {
+				g.Vertices[i].Normal = lean[i].Scale(-1)
+			}
+		}
+		s := NewScene()
+		s.SetLook(Look{Background: color.RGBA{18, 22, 30, 255}, Lighting: Lighting{
+			Ambient: Ambient{Sky: color.RGBA{40, 40, 40, 255}, Ground: color.RGBA{40, 40, 40, 255}},
+			Lights:  []Light{{Kind: DirectionalLight, Direction: nt3dmath.Vec3{X: -.45, Y: .75, Z: -.48}, Color: color.RGBA{255, 255, 255, 255}, Intensity: 1}},
+		}})
+		_, err := s.SetGeometry("sheet", g)
+		check(t, err)
+		f, err := s.Frame(backViewCamera(2.6), 72, 72)
+		check(t, err)
+		f.Complete = true
+		img, err := NewSoftwareRenderer().Render(f)
+		check(t, err)
+		return img
+	}
+	assertImagesMatch(t, "back face against its reversed twin", render(false), render(true), 2)
+}
