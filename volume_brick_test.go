@@ -229,6 +229,29 @@ func TestVolumeSourceFailureIsTheRenderersError(t *testing.T) {
 	}
 }
 
+// A snapshot drawn in software is such a picture too: it returns the read's
+// error, not a picture with the volume missing, and tries the read again.
+func TestVolumeSourceFailureIsSnapshotsError(t *testing.T) {
+	held := testPhantom(t, VolumeFloat32, [3]int{40, 40, 40}, nt3dmath.Vec3{X: 1, Y: 1, Z: 1})
+	v, src := sourced(t, held, 0)
+	broken := errors.New("disk on fire")
+	failing := true
+	src.fail = func([3]int) error {
+		if failing {
+			return broken
+		}
+		return nil
+	}
+	_, _, f := volumeFrame(t, v, VolumeStyle{}, DefaultCamera().Fit(held.Bounds(), 1), 48, 48)
+	if _, _, err := Snapshot(f, Software, nil); !errors.Is(err, broken) {
+		t.Fatalf("Snapshot with a failing source: %v, want its error", err)
+	}
+	failing = false
+	if _, _, err := Snapshot(f, Software, nil); err != nil {
+		t.Fatalf("Snapshot once the source works again: %v", err)
+	}
+}
+
 type sourceFunc func(ctx context.Context, start, size [3]int, dst VolumeSamples) error
 
 func (f sourceFunc) ReadVolume(ctx context.Context, start, size [3]int, dst VolumeSamples) error {

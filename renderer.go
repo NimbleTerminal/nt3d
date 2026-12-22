@@ -168,7 +168,12 @@ func Snapshot(f Frame, mode RenderMode, gpu Renderer) (image.Image, RenderMode, 
 	if err := checkSoftwareFrameCPU(f); err != nil {
 		return nil, Software, err
 	}
-	return softwareRender(f), Software, nil
+	retryVolumeSources(&f)
+	img := softwareRender(f)
+	if err := volumeSourceError(&f); err != nil {
+		return nil, Software, err
+	}
+	return img, Software, nil
 }
 
 // RenderWireframe renders f as an ANSI terminal wireframe of cols by rows character cells.

@@ -13,6 +13,7 @@
 - glTF: a read with `Options.AssetOnly`, as `nt3d/tiles3d/scene` makes of a tile's content, decodes an image once however many primitives' textures use it, and charges `Options.MaxBytes` for it once. Each primitive decoded and charged it again, so a tile whose primitives shared one large image could fail with `ErrTooLarge`.
 - `GPUSession.Pick` picks among the same draws as `Scene.Pick` when it has a depth read back from the GPU to go by: it no longer hits a draw the camera's occlusion test hid.
 - `GPUSession.UploadRemaining` counts an item whose outline's crease edges, or whose layered material's bindings, `Upload` has still to make. It reported nothing remaining while `Upload` had work to do. The edges' bytes are not in its estimate: they are known once the edges are found.
+- `Snapshot` drawn in software returns the error of a `VolumeSource` read that failed, and has the read tried again, as `RenderSoftware` and a software `Renderer` do. It returned a picture with the volume missing.
 
 ## v0.16.2 (2026-12-20)
 
