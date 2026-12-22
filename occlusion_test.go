@@ -1700,3 +1700,42 @@ func TestOcclusionPartlyOccludedMergedDrawCastsHiddenClusterShadow(t *testing.T)
 		t.Fatalf("expected hidden cluster of partly occluded merged draw to cast visible street shadow, got only %d shadowed pixels", shadowPx)
 	}
 }
+
+// A deformed mesh has no clusters: they would be cut again each time its
+// shape changed. Frames with occlusion on do not cut them per frame instead,
+// and they do not compile its occluders per frame either.
+func TestOcclusionPreparesNothingPerFrameForDeformedMeshes(t *testing.T) {
+	ball, err := BuildSphere(Sphere{Radius: 1, Segments: 48, Rings: 24, Color: white})
+	check(t, err)
+	withOccluder := ball
+	withOccluder.Occluders = []Occluder{{Footprint: [][2]float32{{-.4, -.4}, {.4, -.4}, {.4, .4}, {-.4, .4}}, MinZ: -.4, MaxZ: .4}}
+	for name, g := range map[string]Geometry{"automatic": ball, "with occluders": withOccluder} {
+		allocs := map[bool]float64{}
+		for _, deformed := range []bool{false, true} {
+			s := NewScene()
+			for _, node := range []string{"front", "back"} {
+				id, err := s.SetGeometry(node, g)
+				check(t, err)
+				if deformed {
+					shift := make([]nt3dmath.Vec3, len(g.Vertices))
+					check(t, s.SetDeformation(id, Deformation{Morphs: []MorphTarget{{Positions: shift}}, Weights: []float32{.5}}))
+				}
+			}
+			opts := FrameOptions{Occlude: true, OcclusionScratch: &OcclusionScratch{}}
+			var f Frame
+			frame := func() {
+				if f, err = s.FrameInto(f.Draws[:0], DefaultCamera(), 128, 128, opts); err != nil {
+					t.Fatal(err)
+				}
+			}
+			frame()
+			allocs[deformed] = testing.AllocsPerRun(20, frame)
+			if len(g.Occluders) > 0 && len(f.Draws[0].state.occluders) == 0 {
+				t.Errorf("%s: deformed=%v: the mesh lost its occluders", name, deformed)
+			}
+		}
+		if allocs[true] > allocs[false] {
+			t.Errorf("%s: a frame of deformed meshes allocates %v times, and of still ones %v", name, allocs[true], allocs[false])
+		}
+	}
+}

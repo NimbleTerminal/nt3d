@@ -8,6 +8,7 @@
 - `RenderSoftware` returns a `*CPUReleasedError` for a frame whose geometry or textures were released, as `NewSoftwareRenderer` does and the guide says. It returned a picture without them and no error.
 - glTF: `Options.MaxBytes` stops a file of Gaussian splats, compressed with SPZ or not, when the limit is reached. The first of the decoder's two passes had no limit for splats, so a 14 KB file naming one cloud 24 times unpacked over 1 GiB under a 64 MiB limit before it was refused.
 - SPZ: versions 2 and 3 are unpacked to the end of their arrays and no further. Extension data after them counted against `MaxBytes`, and was unpacked to be thrown away.
+- Occlusion: a mesh with morph targets no longer has its clusters cut again, or its `Occluders` compiled again, for every frame with `FrameOptions.Occlude` on (11 ms a frame for two meshes of 80,000 triangles). Like a skinned mesh, it now hides others only through its `Boxes` or `Occluders`, and is hidden whole rather than in part.
 - Software: huge finite repeating texture coordinates (such as `1e30`) and non-finite coordinates or LODs no longer overflow `int64` texel indices or produce `NaN` samples, and `encode8` / `softwareTarget` guard non-finite color and alpha values instead of panicking on `amd64` table lookup (found by `FuzzLayeredMaterial`).
 
 ## v0.16.2 (2026-12-22)

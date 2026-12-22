@@ -37,7 +37,7 @@ type deformationState struct {
 	morphed         []Vertex
 	morphedTangents []Tangent
 	sourceRevision  uint64
-	base            sceneGeometry // The undeformed mesh; of its state only restBounds is ever set.
+	base            sceneGeometry // The undeformed mesh; of its state only restBounds and occluders are ever set.
 	definition      Deformation
 	palette         []nt3dmath.Mat4
 	weights         []float32
@@ -141,6 +141,7 @@ func (s *Scene) SetDeformation(id NodeID, d Deformation) error {
 		matSnapEpoch: s.snapshotEpoch,
 	}
 	base.matPrivate = base.Material != nil
+	base.occluders = compileOccluders(base.Occluders)
 	old := n.deformation
 	if old == nil {
 		s.deformationCount++

@@ -203,6 +203,9 @@ func drawCanOcclude(d *Draw) bool {
 	return !materialForbidsOccluders(g.Material)
 }
 
+// drawCanAutoClusterOcclude reports whether a draw's own clusters may hide
+// what is behind them. The scene cuts them when a mesh is set. A deformed mesh
+// has none: they would be cut again each time its shape changed.
 func drawCanAutoClusterOcclude(d *Draw) bool {
 	if !drawCanOcclude(d) {
 		return false
@@ -210,10 +213,6 @@ func drawCanAutoClusterOcclude(d *Draw) bool {
 	g := &d.Geometry
 	if g.Displacement != nil || d.state.posed != nil || d.indexCount() < 3 {
 		return false
-	}
-	if d.state.meshClusters == nil && len(g.Vertices) > 0 && len(g.Indices) >= 3 {
-		// Manual Draw constructed without Scene.SetGeometry / NewSharedGeometry.
-		d.state.meshClusters = buildMeshClusters(g)
 	}
 	cset := d.state.meshClusters
 	return cset != nil && len(cset.positions) > 0 && len(cset.triVerts) >= 3
@@ -286,25 +285,6 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 			hasExplicitOccluderDraws = true
 			for oi := range occs {
 				nearZ, score, straddles, ok := occluderScreenScore(&clip, occs[oi].bounds)
-				if ok {
-					sc.coarseCands = append(sc.coarseCands, occluderCand{
-						drawIdx:   i,
-						occIdx:    oi,
-						kind:      occKindStored,
-						nearZ:     nearZ,
-						score:     score,
-						straddles: straddles,
-					})
-				}
-			}
-			continue
-		}
-		if len(g.Occluders) > 0 {
-			hasExplicitOccluderDraws = true
-			// Manual Draw without prepared geometryState.occluders.
-			d.state.occluders = compileOccluders(g.Occluders)
-			for oi := range d.state.occluders {
-				nearZ, score, straddles, ok := occluderScreenScore(&clip, d.state.occluders[oi].bounds)
 				if ok {
 					sc.coarseCands = append(sc.coarseCands, occluderCand{
 						drawIdx:   i,
