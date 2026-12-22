@@ -218,6 +218,24 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **Conservative sub-node occlusion culling** (v0.16.2)
+  (`FrameOptions.Occlude`, `FrameOptions.OcclusionScratch`, `Occluder`,
+  `Geometry.Occluders`, `Frame.Occluded()`, `FrameStats.DrawSpans` and
+  `Occluded*`): current-frame `128×72` hierarchical depth pyramid on the
+  CPU, culling whole draws and contiguous mesh triangle clusters across
+  WebGPU, software, wireframe, and picking with optional convex occluders
+  or automatic opaque fallback, preserved across `SetReleaseCPU` and with
+  shadow casters kept in the shadow pass.
+- **Layered 2D array textures and per-layer outlines** (v0.16.2)
+  (`NewTextureArray`, `NewNormalMapArray`, `NewORMMapArray`,
+  `Geometry.Layer`, `Material.Layers`, `Outline.Crease` layer seams):
+  merged meshes sample multiple repeating surfaces in one batch with
+  per-layer surface multipliers, per-layer outline width/color overrides,
+  and coplanar layer-boundary crease lines on WebGPU and software alike.
+- **3D Tiles on-screen credits** (v0.16.2) (`Tileset.Credits()`,
+  `nt3dtiles3d.SplitCredits`, `nt3dmesh.Model.Copyright`): credits come
+  from shown glTF tiles, split on `;` and ranked by tile count before
+  falling back to the tileset's own copyright.
 - **Volumes that scatter light and change** (v0.16.1), experimental
   (`VolumeStyle.Scattering`, `Geometry.VolumeNext`, `task sky`): a composited
   volume lit from within by a sun, the sky and the ground, on a grid of light

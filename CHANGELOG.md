@@ -1,35 +1,28 @@
 # Changelog
 
-## Unreleased
-
-### Added
-
-- Conservative sub-node occlusion culling (`FrameOptions.Occlude`, `FrameOptions.OcclusionScratch`, `Occluder`, `Geometry.Occluders`, `Frame.Occluded()`, and `FrameStats.{DrawSpans, OcclusionTested, OccludedDraws, OccludedClusters, OccludedTriangles}`): when `FrameOptions.Occlude` is enabled on `Scene.FrameInto` or `Scene.StillFrameInto`, `nt3d` rasterizes near opaque occluders into a reusable `128×72` hierarchical depth pyramid on the current frame's view-projection matrix (zero latency across fast camera motion, sharp turns, camera cuts, and stateless `StillFrameInto`, with zero steady-state allocations when `OcclusionScratch` is supplied) and skips both whole occluded draws and hidden sub-mesh triangle clusters across WebGPU (native, browser, TinyGo, and iOS), software, wireframe, and picking alike. Indexed meshes are partitioned in place into contiguous ~128-triangle clusters (retaining original `Indices` order and `Hit` primitive indices, and surviving `GPUSession.SetReleaseCPU`), with adjacent visible clusters coalesced into merged `FirstVertex` spans so merged multi-building tiles shed hidden geometry without multiplying draw batches. Opaque geometries may optionally supply coarse solid convex `Geometry.Occluders` (`Occluder.Box` or an extruded convex XY `Occluder.Footprint` prism `[MinZ, MaxZ]`, preserved across `Clone`, `TransformGeometry` yaw/scale/translation, and `MergeGeometry`, and rejected by `Validate` and `Scene.ApplyMaterial` on cutout, edge-on, transparent, transmissive, and holdout materials); when `Occluders` is empty, `nt3d` falls back automatically to opaque `Boxes` and silhouette-free opaque mesh clusters, and exits immediately at high wide views where no occluder spans a few grid cells. Camera-occluded shadow casters whose bounds can shadow visible receivers remain in the shadow map pass while skipping camera, SSAO, outline, crease, blend, and pick passes, and omitted camera-occluded draws preserve their light-space `fitShadow` bounds so directional, spot, and point shadow maps never shift or swim.
-
-### Fixed
-
-- Software: the back of a smooth-shaded `Material.DoubleSided` mesh is lit by each corner's own normal. The third corner of a back-facing triangle took the first corner's.
-- Software: points of an alpha point geometry past the frame's slot limit, which are drawn unsorted, are cut by their own draw's clip planes and honor its `OnTop`, not those of the draw before them.
-- glTF: a read with `Options.AssetOnly`, as `nt3d/tiles3d/scene` makes of a tile's content, decodes an image once however many primitives' textures use it, and charges `Options.MaxBytes` for it once. Each primitive decoded and charged it again, so a tile whose primitives shared one large image could fail with `ErrTooLarge`.
-- `GPUSession.Pick` picks among the same draws as `Scene.Pick` when it has a depth read back from the GPU to go by: it no longer hits a draw the camera's occlusion test hid.
-- `GPUSession.UploadRemaining` counts an item whose outline's crease edges, or whose layered material's bindings, `Upload` has still to make. It reported nothing remaining while `Upload` had work to do. The edges' bytes are not in its estimate: they are known once the edges are found.
-- With `Frame.OIT`, a transparent mesh whose geometry also carries additive points is drawn once, in software and on WebGPU. It was drawn by the order-independent pass and then blended over itself again with the points.
-- `Snapshot` drawn in software returns the error of a `VolumeSource` read that failed, and has the read tried again, as `RenderSoftware` and a software `Renderer` do. It returned a picture with the volume missing.
-
-## v0.16.2 (2026-12-20)
+## v0.16.2 (2026-12-22)
 
 A merged mesh can now draw several repeating surfaces in one batch through
 layered 2D array textures (`NewTextureArray`, `NewNormalMapArray`,
 `NewORMMapArray`), with each vertex naming its layer in `Geometry.Layer`,
 `Material.Layers` scaling surface multipliers and overriding outline width
 and color per layer without atlas mipmap bleed or UV-wrap seams, and
-`Outline.Crease` drawing seam lines wherever the layer changes. A streamed
-3D Tiles tileset now takes its credits from the tiles on screen, splitting
-`asset.copyright` on semicolons and ranking each glTF's credits by how many
-shown tiles carry them, as CesiumJS does, before falling back to a tileset's
-own copyright. Nothing that compiled against v0.16.1 stops compiling;
-`Asset.Credits()`, `Tile.Credits`, and `Tileset.Credits()` now return
-semicolon-separated copyrights split into parts rather than as one line.
+`Outline.Crease` drawing seam lines wherever the layer changes. Frames with
+`FrameOptions.Occlude` now cull hidden draws and sub-mesh triangle clusters
+conservatively on the CPU using a `128×72` hierarchical depth pyramid,
+working with optional convex `Geometry.Occluders` or automatically from
+opaque geometry across WebGPU, software, wireframe, and picking alike. A
+streamed 3D Tiles tileset now takes its credits from the tiles on screen,
+splitting `asset.copyright` on semicolons and ranking each glTF's credits
+by how many shown tiles carry them, as CesiumJS does, before falling back
+to a tileset's own copyright. Nothing that compiled against v0.16.1 stops
+compiling; `Asset.Credits()`, `Tile.Credits`, and `Tileset.Credits()` now
+return semicolon-separated copyrights split into parts rather than as one
+line.
+
+### Occlusion culling
+
+- Conservative sub-node occlusion culling (`FrameOptions.Occlude`, `FrameOptions.OcclusionScratch`, `Occluder`, `Geometry.Occluders`, `Frame.Occluded()`, and `FrameStats.{DrawSpans, OcclusionTested, OccludedDraws, OccludedClusters, OccludedTriangles}`): when `FrameOptions.Occlude` is enabled on `Scene.FrameInto` or `Scene.StillFrameInto`, `nt3d` rasterizes near opaque occluders into a reusable `128×72` hierarchical depth pyramid on the current frame's view-projection matrix (zero latency across fast camera motion, sharp turns, camera cuts, and stateless `StillFrameInto`, with zero steady-state allocations when `OcclusionScratch` is supplied) and skips both whole occluded draws and hidden sub-mesh triangle clusters across WebGPU (native, browser, TinyGo, and iOS), software, wireframe, and picking alike. Indexed meshes are partitioned in place into contiguous ~128-triangle clusters (retaining original `Indices` order and `Hit` primitive indices, and surviving `GPUSession.SetReleaseCPU`), with adjacent visible clusters coalesced into merged `FirstVertex` spans so merged multi-building tiles shed hidden geometry without multiplying draw batches. Opaque geometries may optionally supply coarse solid convex `Geometry.Occluders` (`Occluder.Box` or an extruded convex XY `Occluder.Footprint` prism `[MinZ, MaxZ]`, preserved across `Clone`, `TransformGeometry` yaw/scale/translation, and `MergeGeometry`, and rejected by `Validate` and `Scene.ApplyMaterial` on cutout, edge-on, transparent, transmissive, and holdout materials); when `Occluders` is empty, `nt3d` falls back automatically to opaque `Boxes` and silhouette-free opaque mesh clusters, and exits immediately at high wide views where no occluder spans a few grid cells. Camera-occluded shadow casters whose bounds can shadow visible receivers remain in the shadow map pass while skipping camera, SSAO, outline, crease, blend, and pick passes, and omitted camera-occluded draws preserve their light-space `fitShadow` bounds so directional, spot, and point shadow maps never shift or swim.
 
 ### Materials and textures
 
@@ -52,6 +45,16 @@ semicolon-separated copyrights split into parts rather than as one line.
 - `nt3dtiles3d.Asset.Copyright` now holds up to 16 KiB (it was 512 bytes), so a copyright of several credits is kept whole until `SplitCredits` cuts each credit at 512 bytes.
 
 - `nt3dmesh.Model.Copyright` keeps the glTF `asset.copyright` as written, and the glTF decoder sets it.
+
+### Fixed
+
+- Software: the back of a smooth-shaded `Material.DoubleSided` mesh is lit by each corner's own normal. The third corner of a back-facing triangle took the first corner's.
+- Software: points of an alpha point geometry past the frame's slot limit, which are drawn unsorted, are cut by their own draw's clip planes and honor its `OnTop`, not those of the draw before them.
+- glTF: a read with `Options.AssetOnly`, as `nt3d/tiles3d/scene` makes of a tile's content, decodes an image once however many primitives' textures use it, and charges `Options.MaxBytes` for it once. Each primitive decoded and charged it again, so a tile whose primitives shared one large image could fail with `ErrTooLarge`.
+- `GPUSession.Pick` picks among the same draws as `Scene.Pick` when it has a depth read back from the GPU to go by: it no longer hits a draw the camera's occlusion test hid.
+- `GPUSession.UploadRemaining` counts an item whose outline's crease edges, or whose layered material's bindings, `Upload` has still to make. It reported nothing remaining while `Upload` had work to do. The edges' bytes are not in its estimate: they are known once the edges are found.
+- With `Frame.OIT`, a transparent mesh whose geometry also carries additive points is drawn once, in software and on WebGPU. It was drawn by the order-independent pass and then blended over itself again with the points.
+- `Snapshot` drawn in software returns the error of a `VolumeSource` read that failed, and has the read tried again, as `RenderSoftware` and a software `Renderer` do. It returned a picture with the volume missing.
 
 ## v0.16.1 (2026-12-18)
 
