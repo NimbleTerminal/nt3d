@@ -71,3 +71,13 @@ func TestTexturesOfOneImageDecodeItOnce(t *testing.T) {
 		t.Fatalf("Decode = %v, want eight textures of one image to fit a budget that holds it once", err)
 	}
 }
+
+// The same holds when only the asset is read, as a tileset's content is:
+// each primitive is decoded on its own, and they still share what any of
+// them has decoded.
+func TestTexturesOfOneImageDecodeItOnceInAnAssetOnlyRead(t *testing.T) {
+	data := glb(t, texturedTriangles(t, 8, flatPNG(t, 512)))
+	if _, err := Decode(data, &nt3dmesh.Options{MaxBytes: 2 << 20, AssetOnly: true}); err != nil {
+		t.Fatalf("Decode = %v, want eight textures of one image to fit a budget that holds it once", err)
+	}
+}

@@ -98,7 +98,13 @@ func Decode(data []byte, o *nt3dmesh.Options) (*nt3dmesh.Model, error) {
 	if int64(len(data)) > o.ByteLimit() {
 		return nil, fmt.Errorf("%w: glTF file", nt3dmesh.ErrTooLarge)
 	}
-	d := &gltfDecoder{o: o, m: &nt3dmesh.Model{Format: GLTF}, budget: o.TriangleBudget(), assetBudget: o.TriangleBudget(), textures: map[int]*nt3d.Texture{}, warned: map[string]bool{}}
+	d := &gltfDecoder{o: o, m: &nt3dmesh.Model{Format: GLTF}, budget: o.TriangleBudget(), assetBudget: o.TriangleBudget(), warned: map[string]bool{}}
+	// The caches are made here, before anything copies the decoder: the
+	// asset is read one primitive at a time through a copy (sceneAsset), and
+	// the copies share what any of them has decoded only through one map.
+	d.images, d.imageSources, d.twoChannelTex = map[int]image.Image{}, map[int]decodedSource{}, map[int]bool{}
+	d.textures, d.normalTextures, d.ormTextures = map[int]*nt3d.Texture{}, map[int]*nt3d.Texture{}, map[[2]int]*nt3d.Texture{}
+	d.nodeInst = map[int]nodeInstances{}
 	d.files = sideFiles{bytes: o.ByteBudget()}
 	if o != nil {
 		d.files.open = o.Open
@@ -498,9 +504,6 @@ func (d *gltfDecoder) texture(index int) (*nt3d.Texture, bool) { return d.textur
 func (d *gltfDecoder) textureKind(index int, normal bool) (*nt3d.Texture, bool) {
 	cache := d.textures
 	if normal {
-		if d.normalTextures == nil {
-			d.normalTextures = map[int]*nt3d.Texture{}
-		}
 		cache = d.normalTextures
 	}
 	repeat := d.samplerRepeat(index)
@@ -556,9 +559,6 @@ func (d *gltfDecoder) ormTexture(mrIdx, occIdx int) (*nt3d.Texture, bool) {
 		primary = occIdx
 	}
 	repeat := d.samplerRepeat(primary)
-	if d.ormTextures == nil {
-		d.ormTextures = map[[2]int]*nt3d.Texture{}
-	}
 	key := [2]int{mrIdx, occIdx}
 	if t, ok := d.ormTextures[key]; ok {
 		return t, repeat
@@ -707,14 +707,8 @@ func (d *gltfDecoder) loadImage(index int) (image.Image, error) {
 	if firstErr != nil {
 		return nil, firstErr
 	}
-	if d.images == nil {
-		d.images = map[int]image.Image{}
-	}
 	d.images[index] = img
 	if twoCh {
-		if d.twoChannelTex == nil {
-			d.twoChannelTex = map[int]bool{}
-		}
 		d.twoChannelTex[index] = true
 	}
 	return img, nil
@@ -735,9 +729,6 @@ func (d *gltfDecoder) loadImageSource(src int) (image.Image, bool, error) {
 		return s.img, s.twoChannel, s.err
 	}
 	img, twoChannel, err := d.decodeImageSource(src)
-	if d.imageSources == nil {
-		d.imageSources = map[int]decodedSource{}
-	}
 	d.imageSources[src] = decodedSource{img, twoChannel, err}
 	return img, twoChannel, err
 }

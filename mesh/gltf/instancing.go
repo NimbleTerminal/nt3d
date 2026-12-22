@@ -45,9 +45,6 @@ func (d *gltfDecoder) nodeInstances(nodeIndex int) ([]mat4, bool, error) {
 		return nil, false, errors.New("nt3dmesh: EXT_mesh_gpu_instancing does not support skinned meshes")
 	}
 	cache := func(transforms []mat4) ([]mat4, bool, error) {
-		if d.nodeInst == nil {
-			d.nodeInst = map[int]nodeInstances{}
-		}
 		d.nodeInst[nodeIndex] = nodeInstances{transforms: transforms, active: true}
 		return transforms, true, nil
 	}
