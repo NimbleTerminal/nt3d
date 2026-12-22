@@ -963,31 +963,33 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 			b.look.texture = nil
 		}
 	}
-	if l.orm != nil {
-		ormUV, err := readUV(l.ormMapping)
+	// shareUV reads the texture coordinates a map is drawn with. A map that
+	// has none is dropped, which sets *kept to nil; the first map's are the
+	// primitive's; and a map whose own differ from those is drawn with the
+	// primitive's, with a warning that says what the map is.
+	shareUV := func(has *nt3d.Texture, kept **nt3d.Texture, mapping textureMapping, what string) error {
+		if has == nil {
+			return nil
+		}
+		uv, err := readUV(mapping)
 		if err != nil {
 			return err
 		}
-		if ormUV == nil {
-			b.look.orm = nil
-		} else if b.uv == nil {
-			b.uv = ormUV
-		} else if !slices.Equal(b.uv, ormUV) {
-			d.warn("%s: ORM texture uses distinct UVs; sharing base UVs", name)
+		switch {
+		case uv == nil:
+			*kept = nil
+		case b.uv == nil:
+			b.uv = uv
+		case !slices.Equal(b.uv, uv):
+			d.warn("%s: %s uses distinct UVs; sharing base UVs", name, what)
 		}
+		return nil
 	}
-	if l.emissiveMap != nil {
-		emUV, err := readUV(l.emissiveMapping)
-		if err != nil {
-			return err
-		}
-		if emUV == nil {
-			b.look.emissiveMap = nil
-		} else if b.uv == nil {
-			b.uv = emUV
-		} else if !slices.Equal(b.uv, emUV) {
-			d.warn("%s: emissive texture uses distinct UVs; sharing base UVs", name)
-		}
+	if err := shareUV(l.orm, &b.look.orm, l.ormMapping, "ORM texture"); err != nil {
+		return err
+	}
+	if err := shareUV(l.emissiveMap, &b.look.emissiveMap, l.emissiveMapping, "emissive texture"); err != nil {
+		return err
 	}
 	if l.normal != nil {
 		normalUV, err := readUV(l.normalMapping)
@@ -1004,44 +1006,14 @@ func (d *gltfDecoder) primitive(name string, p *gltf.Primitive, world mat4) erro
 	}
 	for k := range varLooks {
 		vl := &varLooks[k]
-		if vl.texture != nil {
-			uv, err := readUV(vl.mapping)
-			if err != nil {
-				return err
-			}
-			if uv == nil {
-				vl.texture = nil
-			} else if b.uv == nil {
-				b.uv = uv
-			} else if !slices.Equal(b.uv, uv) {
-				d.warn("%s: variant texture uses distinct UVs; sharing base UVs", name)
-			}
+		if err := shareUV(vl.texture, &vl.texture, vl.mapping, "variant texture"); err != nil {
+			return err
 		}
-		if vl.orm != nil {
-			ormUV, err := readUV(vl.ormMapping)
-			if err != nil {
-				return err
-			}
-			if ormUV == nil {
-				vl.orm = nil
-			} else if b.uv == nil {
-				b.uv = ormUV
-			} else if !slices.Equal(b.uv, ormUV) {
-				d.warn("%s: variant ORM texture uses distinct UVs; sharing base UVs", name)
-			}
+		if err := shareUV(vl.orm, &vl.orm, vl.ormMapping, "variant ORM texture"); err != nil {
+			return err
 		}
-		if vl.emissiveMap != nil {
-			emUV, err := readUV(vl.emissiveMapping)
-			if err != nil {
-				return err
-			}
-			if emUV == nil {
-				vl.emissiveMap = nil
-			} else if b.uv == nil {
-				b.uv = emUV
-			} else if !slices.Equal(b.uv, emUV) {
-				d.warn("%s: variant emissive texture uses distinct UVs; sharing base UVs", name)
-			}
+		if err := shareUV(vl.emissiveMap, &vl.emissiveMap, vl.emissiveMapping, "variant emissive texture"); err != nil {
+			return err
 		}
 		if vl.normal != nil {
 			normalUV, err := readUV(vl.normalMapping)
