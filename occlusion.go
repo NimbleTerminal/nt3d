@@ -2975,8 +2975,7 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 		}
 		if len(sc.autoCands) > 0 {
 			ensureHiZ()
-			u2, c2 := rasterList(sc.autoCands, maxAutoOccluders-usefulWritten, true)
-			usefulWritten += u2
+			_, c2 := rasterList(sc.autoCands, maxAutoOccluders-usefulWritten, true)
 			totalCommitted += c2
 		}
 	}

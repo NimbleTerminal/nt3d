@@ -234,12 +234,11 @@ func assertClosedManifoldGlobe(t *testing.T, enu nt3dgeo.ENU, leaves []quadLeaf)
 		}
 	}
 
-	origin := [3]float64{}
 	for _, leaf := range leaves {
-		addMesh(buildMercatorPatchGeometry(enu, origin, leaf.Coord, leaf.CoarseMask, true))
+		addMesh(buildMercatorPatchGeometry(enu, leaf.Coord, leaf.CoarseMask, true))
 	}
-	addMesh(buildPolarCapGeometry(enu, origin, true, leaves))
-	addMesh(buildPolarCapGeometry(enu, origin, false, leaves))
+	addMesh(buildPolarCapGeometry(enu, true, leaves))
+	addMesh(buildPolarCapGeometry(enu, false, leaves))
 
 	if len(edges) != 0 {
 		t.Fatalf("globe surface mesh is not watertight: %d unmatched directed float32 boundary edges remain", len(edges))

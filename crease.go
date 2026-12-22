@@ -50,10 +50,6 @@ func creaseEdges(vertices []Vertex, indices []uint32, degrees float32) []nt3dmat
 	return out
 }
 
-func creaseSegments(vertices []Vertex, indices []uint32, uvs []UV, degrees float32) []creaseVertex {
-	return creaseSegmentsWithLayers(vertices, indices, uvs, nil, degrees)
-}
-
 func creaseSegmentsWithLayers(vertices []Vertex, indices []uint32, uvs []UV, layers []uint16, degrees float32) []creaseVertex {
 	if !(degrees > 0) || len(indices) < 3 {
 		return nil
@@ -201,10 +197,10 @@ var creaseCache = struct {
 	sweepAt int
 }{entries: map[creaseKey]*creaseEntry{}, sweepAt: 256}
 
-// creaseExtractions counts creaseSegments runs made for the cache.
+// creaseExtractions counts creaseSegmentsWithLayers runs made for the cache.
 var creaseExtractions atomic.Int64
 
-// cachedCreaseSegments is creaseSegments for a creased geometry, kept between
+// cachedCreaseSegments is creaseSegmentsWithLayers for a creased geometry, kept between
 // frames when its vertex slice is stable. Dynamically displaced vertex slices
 // bypass the cache so per-frame allocations do not accumulate.
 func cachedCreaseSegments(g *Geometry, verts []Vertex) []creaseVertex {

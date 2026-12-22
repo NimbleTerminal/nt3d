@@ -196,13 +196,10 @@ func (t *Texture) levelsLayer(layer int) []*image.NRGBA {
 	return t.layerMips[layer]
 }
 
-// uploadLevels returns the mip chain needed to upload layer 0 of t to a GPU
-// without caching transient mip chains on t when software rendering has not
-// requested them, so kept textures hold only their level-0 pixels in CPU memory.
-func (t *Texture) uploadLevels(cutout, fullSize bool) ([]*image.NRGBA, error) {
-	return t.uploadLayerLevels(0, cutout, fullSize)
-}
-
+// uploadLayerLevels returns the mip chain needed to upload a layer of t to a
+// GPU without caching transient mip chains on t when software rendering has
+// not requested them, so kept textures hold only their level-0 pixels in CPU
+// memory.
 func (t *Texture) uploadLayerLevels(layer int, cutout, fullSize bool) ([]*image.NRGBA, error) {
 	t.cpuMu.RLock()
 	defer t.cpuMu.RUnlock()

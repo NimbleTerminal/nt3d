@@ -48,10 +48,6 @@ type waterEffects struct {
 	live                    int
 }
 
-func (e *waterEffects) modeName() string {
-	return [...]string{"foam+spray", "foam", "spray", "foam/spray off"}[e.mode]
-}
-
 func (e *waterEffects) addStation(s wakeStation) {
 	if e.count == len(e.stations) {
 		e.first = (e.first + 1) % len(e.stations)

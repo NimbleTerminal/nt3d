@@ -305,6 +305,3 @@ func cumulusOpacity() []nt3d.VolumeOpacityStop {
 	}
 	return stops
 }
-
-// buildCumulus is a seed's cloud at the beginning.
-func buildCumulus(seed uint64) (*nt3d.Volume, error) { return newCumulus(seed).at(0, false) }

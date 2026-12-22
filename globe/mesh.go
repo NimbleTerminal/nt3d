@@ -187,7 +187,7 @@ func canonicalGeodetic(gx, gy int) nt3dgeo.Geodetic {
 	return nt3dgeo.Geodetic{Lat: lat, Lon: lon, Height: 0}
 }
 
-func geodeticVertex(enu nt3dgeo.ENU, origin [3]float64, fromECEF nt3dmath.Mat4d, g nt3dgeo.Geodetic, radialBiasM float64) nt3d.Vertex {
+func geodeticVertex(fromECEF nt3dmath.Mat4d, g nt3dgeo.Geodetic, radialBiasM float64) nt3d.Vertex {
 	g.Height = radialBiasM
 	ecef := g.ECEF()
 	p := fromECEF.Point(ecef)
@@ -204,9 +204,9 @@ func geodeticVertex(enu nt3dgeo.ENU, origin [3]float64, fromECEF nt3dmath.Mat4d,
 
 	return nt3d.Vertex{
 		Position: nt3dmath.Vec3{
-			X: float32(p.X - origin[0]),
-			Y: float32(p.Y - origin[1]),
-			Z: float32(p.Z - origin[2]),
+			X: float32(p.X),
+			Y: float32(p.Y),
+			Z: float32(p.Z),
 		},
 		Normal: nt3dmath.Vec3{
 			X: float32(nENU.X),
@@ -217,7 +217,7 @@ func geodeticVertex(enu nt3dgeo.ENU, origin [3]float64, fromECEF nt3dmath.Mat4d,
 	}
 }
 
-func buildMercatorPatchVertices(enu nt3dgeo.ENU, origin [3]float64, c Coord, radialBiasM float64) ([]nt3d.Vertex, nt3dmath.AABB) {
+func buildMercatorPatchVertices(enu nt3dgeo.ENU, c Coord, radialBiasM float64) ([]nt3d.Vertex, nt3dmath.AABB) {
 	fromECEF := enu.FromECEF()
 	shift := canonicalMaxZoom - c.Z
 	verts := make([]nt3d.Vertex, patchVerts)
@@ -226,7 +226,7 @@ func buildMercatorPatchVertices(enu nt3dgeo.ENU, origin [3]float64, c Coord, rad
 		gy := (c.Y*patchGrid + j) << shift
 		for i := range patchSide {
 			gx := (c.X*patchGrid + i) << shift
-			v := geodeticVertex(enu, origin, fromECEF, canonicalGeodetic(gx, gy), radialBiasM)
+			v := geodeticVertex(fromECEF, canonicalGeodetic(gx, gy), radialBiasM)
 			verts[j*patchSide+i] = v
 			bounds.Include(v.Position)
 		}
@@ -263,8 +263,8 @@ func buildMercatorOverviewUV(c Coord, ovMap overviewMapping) []nt3d.UV {
 
 // buildMercatorPatchGeometry builds a single Mercator patch Geometry (used
 // directly by manifold topology tests and patch cache initialization).
-func buildMercatorPatchGeometry(enu nt3dgeo.ENU, origin [3]float64, c Coord, coarseMask uint8, overviewUV bool) nt3d.Geometry {
-	verts, bounds := buildMercatorPatchVertices(enu, origin, c, 0)
+func buildMercatorPatchGeometry(enu nt3dgeo.ENU, c Coord, coarseMask uint8, overviewUV bool) nt3d.Geometry {
+	verts, bounds := buildMercatorPatchVertices(enu, c, 0)
 	uv := canonicalMercatorUV
 	if overviewUV {
 		uv = buildMercatorOverviewUV(c, overviewMapping{uOffset: 0, uScale: 1})
@@ -281,11 +281,11 @@ func buildMercatorPatchGeometry(enu nt3dgeo.ENU, origin [3]float64, c Coord, coa
 // polar cap mesh covering [+-MaxMercatorLat, +-90 deg], matching the exact
 // canonical boundary subdivisions of the active top/bottom row of Mercator
 // leaves so the seam along +-MaxMercatorLat is bit-for-bit watertight.
-func buildPolarCapGeometry(enu nt3dgeo.ENU, origin [3]float64, north bool, leaves []quadLeaf) nt3d.Geometry {
-	return buildPolarCapGeometryMapped(enu, origin, north, leaves, overviewMapping{uOffset: 0, uScale: 1}, 0)
+func buildPolarCapGeometry(enu nt3dgeo.ENU, north bool, leaves []quadLeaf) nt3d.Geometry {
+	return buildPolarCapGeometryMapped(enu, north, leaves, overviewMapping{uOffset: 0, uScale: 1}, 0)
 }
 
-func buildPolarCapGeometryMapped(enu nt3dgeo.ENU, origin [3]float64, north bool, leaves []quadLeaf, ovMap overviewMapping, radialBiasM float64) nt3d.Geometry {
+func buildPolarCapGeometryMapped(enu nt3dgeo.ENU, north bool, leaves []quadLeaf, ovMap overviewMapping, radialBiasM float64) nt3d.Geometry {
 	// Collect canonical gx steps along the +-MaxMercatorLat ring from leaves touching it.
 	var borderLeaves []Coord
 	for _, lf := range leaves {
@@ -379,7 +379,7 @@ func buildPolarCapGeometryMapped(enu nt3dgeo.ENU, origin [3]float64, north bool,
 				g = canonicalGeodetic(gx, canonicalDomain/2)
 				g.Lat = lat
 			}
-			v := geodeticVertex(enu, origin, fromECEF, g, radialBiasM)
+			v := geodeticVertex(fromECEF, g, radialBiasM)
 			verts = append(verts, v)
 			bounds.Include(v.Position)
 			uvs = append(uvs, nt3d.UV{U: ovMap.mapU(float64(gx) * invDomain), V: vEq})
@@ -387,7 +387,7 @@ func buildPolarCapGeometryMapped(enu nt3dgeo.ENU, origin [3]float64, north bool,
 	}
 
 	// Single shared pole vertex position & normal for bit-identical convergence.
-	poleBase := geodeticVertex(enu, origin, fromECEF, nt3dgeo.Geodetic{Lat: poleLat, Lon: 0}, radialBiasM)
+	poleBase := geodeticVertex(fromECEF, nt3dgeo.Geodetic{Lat: poleLat, Lon: 0}, radialBiasM)
 	bounds.Include(poleBase.Position)
 	poleVEq := float32(0.0)
 	if !north {
@@ -763,7 +763,7 @@ func cameraWorldEye(cam nt3d.Camera) nt3dmath.Vec3d {
 // Depth32Float testing clips cleanly against the true WGS84 silhouette without
 // gaps, while its outer ring extends to R + atmoHeightM, shading only ~2-4% of
 // screen pixels at full retina resolution.
-func buildAtmosphereAnnulus(enu nt3dgeo.ENU, origin [3]float64, eyeECEF nt3dmath.Vec3d, atmoHeightM float64) (nt3d.Geometry, bool) {
+func buildAtmosphereAnnulus(enu nt3dgeo.ENU, eyeECEF nt3dmath.Vec3d, atmoHeightM float64) (nt3d.Geometry, bool) {
 	const a = nt3dgeo.SemiMajorAxis
 	const b = nt3dgeo.SemiMinorAxis
 	es := nt3dmath.Vec3d{X: eyeECEF.X / a, Y: eyeECEF.Y / a, Z: eyeECEF.Z / b}
@@ -816,18 +816,18 @@ func buildAtmosphereAnnulus(enu nt3dgeo.ENU, origin [3]float64, eyeECEF nt3dmath
 
 		vIn := nt3d.Vertex{
 			Position: nt3dmath.Vec3{
-				X: float32(pInENU.X - origin[0]),
-				Y: float32(pInENU.Y - origin[1]),
-				Z: float32(pInENU.Z - origin[2]),
+				X: float32(pInENU.X),
+				Y: float32(pInENU.Y),
+				Z: float32(pInENU.Z),
 			},
 			Normal: nt3dmath.Vec3{X: float32(nENU.X), Y: float32(nENU.Y), Z: float32(nENU.Z)},
 			Color:  color.RGBA{R: 255, G: 255, B: 255, A: 255},
 		}
 		vOut := nt3d.Vertex{
 			Position: nt3dmath.Vec3{
-				X: float32(pOutENU.X - origin[0]),
-				Y: float32(pOutENU.Y - origin[1]),
-				Z: float32(pOutENU.Z - origin[2]),
+				X: float32(pOutENU.X),
+				Y: float32(pOutENU.Y),
+				Z: float32(pOutENU.Z),
 			},
 			Normal: nt3dmath.Vec3{X: float32(nENU.X), Y: float32(nENU.Y), Z: float32(nENU.Z)},
 			Color:  color.RGBA{R: 255, G: 255, B: 255, A: 255},

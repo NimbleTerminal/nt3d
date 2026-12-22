@@ -145,8 +145,8 @@ type cpuGeometryStore struct {
 	maxLayer      uint16
 }
 
-func newCPUGeometryStore(sg *sceneGeometry) *cpuGeometryStore {
-	return initCPUGeometryStore(sg, false)
+func newCPUGeometryStore(sg *sceneGeometry) {
+	initCPUGeometryStore(sg, false)
 }
 
 func newSharedCPUGeometryStore(sg *sceneGeometry) *cpuGeometryStore {

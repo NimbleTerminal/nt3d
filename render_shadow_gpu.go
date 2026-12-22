@@ -79,10 +79,6 @@ func shadowPass(encoder *wgpu.CommandEncoder, view *wgpu.TextureView) (*wgpu.Ren
 	return encoder.BeginRenderPass(&wgpu.RenderPassDescriptor{DepthStencilAttachment: &wgpu.RenderPassDepthStencilAttachment{View: view, DepthLoadOp: gputypes.LoadOpClear, DepthStoreOp: gputypes.StoreOpStore, DepthClearValue: 1, StencilReadOnly: true}})
 }
 
-func (g *gpuRenderer) shadowPipeline(dev *wgpu.Device, layout *wgpu.PipelineLayout, vertex, fragment string, cull gputypes.CullMode) (*wgpu.RenderPipeline, error) {
-	return g.shadowPipelineWithShader(dev, layout, g.shader, vertex, fragment, cull)
-}
-
 func (g *gpuRenderer) shadowPipelineWithShader(dev *wgpu.Device, layout *wgpu.PipelineLayout, shader *wgpu.ShaderModule, vertex, fragment string, cull gputypes.CullMode) (*wgpu.RenderPipeline, error) {
 	label := vertex + fragment
 	if cull == gputypes.CullModeNone {

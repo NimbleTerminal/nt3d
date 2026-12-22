@@ -159,7 +159,6 @@ type Globe struct {
 	frame  nt3dgeo.ENU
 	rootID nt3d.NodeID
 	name   string
-	origin [3]float64
 
 	ovTex       *nt3d.Texture
 	ovMap       overviewMapping
@@ -185,9 +184,8 @@ type Globe struct {
 	southNode nt3d.NodeID
 	atmoNode  nt3d.NodeID
 
-	lastLeaves []quadLeaf
-	stats      Stats
-	closed     bool
+	stats  Stats
+	closed bool
 }
 
 // PipelineCount is the total number of GPU hook render pipelines used by a
@@ -520,7 +518,6 @@ func (g *Globe) Update(camera nt3d.Camera, viewportWidth, viewportHeight int) er
 	_ = g.scene.SetVisible(g.rootID, true)
 
 	leaves, borderLeaves := selectQuadtreeWithBorder(g.frame, camera, viewportWidth, viewportHeight, g.maxZoom, g.maxSSE)
-	g.lastLeaves = leaves
 
 	var decodes, pending int
 	if g.cache.src != nil {
@@ -578,7 +575,7 @@ func (g *Globe) Update(camera nt3d.Camera, viewportWidth, viewportHeight int) er
 			lightsRes = g.cache.resolve(LightsLayer, lf.Coord)
 		}
 
-		mat, useOverviewUV, err := g.buildPatchMaterial(lf.Coord, surfRes, lightsRes, sunENU, shadingFlag, float32(opacity), rimStrength, alphaMode)
+		mat, useOverviewUV, err := g.buildPatchMaterial(surfRes, lightsRes, sunENU, shadingFlag, float32(opacity), rimStrength, alphaMode)
 		if err != nil {
 			return err
 		}
@@ -589,7 +586,7 @@ func (g *Globe) Update(camera nt3d.Camera, viewportWidth, viewportHeight int) er
 			math.Abs(pn.radialBiasM-radialBiasM) > 1e-4
 
 		if math.Abs(pn.radialBiasM-radialBiasM) > 1e-4 {
-			pn.verts, pn.bounds = buildMercatorPatchVertices(g.frame, g.origin, lf.Coord, radialBiasM)
+			pn.verts, pn.bounds = buildMercatorPatchVertices(g.frame, lf.Coord, radialBiasM)
 			pn.radialBiasM = radialBiasM
 			needGeomSet = true
 		}
@@ -653,9 +650,9 @@ func (g *Globe) Update(camera nt3d.Camera, viewportWidth, viewportHeight int) er
 	}
 	clip := relCam.Matrix(aspect)
 	camOff := nt3dmath.Vec3{
-		X: float32(g.origin[0] - camera.Origin[0]),
-		Y: float32(g.origin[1] - camera.Origin[1]),
-		Z: float32(g.origin[2] - camera.Origin[2]),
+		X: float32(-camera.Origin[0]),
+		Y: float32(-camera.Origin[1]),
+		Z: float32(-camera.Origin[2]),
 	}
 	capMat, err := g.buildOverviewMaterial(sunENU, shadingFlag, float32(opacity), rimStrength, alphaMode)
 	if err != nil {
@@ -668,7 +665,7 @@ func (g *Globe) Update(camera nt3d.Camera, viewportWidth, viewportHeight int) er
 		{g.northNode, true},
 		{g.southNode, false},
 	} {
-		capGeom := buildPolarCapGeometryMapped(g.frame, g.origin, capSpec.north, borderLeaves, g.ovMap, radialBiasM)
+		capGeom := buildPolarCapGeometryMapped(g.frame, capSpec.north, borderLeaves, g.ovMap, radialBiasM)
 		if clip.Outside(capGeom.Bounds.Min.Add(camOff), capGeom.Bounds.Max.Add(camOff), 0.04, 0.04) {
 			_ = g.scene.SetVisible(capSpec.id, false)
 			continue
@@ -684,7 +681,7 @@ func (g *Globe) Update(camera nt3d.Camera, viewportWidth, viewportHeight int) er
 
 	// Update outer 3D horizon atmosphere limb annulus.
 	if !g.atmo.Off && atmoAlpha > 0.002 {
-		if atmoGeom, ok := buildAtmosphereAnnulus(g.frame, g.origin, eyeECEF, g.atmo.Height); ok {
+		if atmoGeom, ok := buildAtmosphereAnnulus(g.frame, eyeECEF, g.atmo.Height); ok {
 			atmoShader, err := g.baseShader.WithParameters(0, [][4]float32{
 				{float32(sunENU.X), float32(sunENU.Y), float32(sunENU.Z), shadingFlag},
 				{defaultNightShade, defaultTwilight, 0, 1},
@@ -738,7 +735,7 @@ func (g *Globe) ensurePatchNode(c Coord, radialBiasM float64) (*patchNode, error
 	if err != nil {
 		return nil, err
 	}
-	verts, bounds := buildMercatorPatchVertices(g.frame, g.origin, c, radialBiasM)
+	verts, bounds := buildMercatorPatchVertices(g.frame, c, radialBiasM)
 	ovUV := buildMercatorOverviewUV(c, g.ovMap)
 	pn := &patchNode{
 		nodeID:      id,
@@ -791,7 +788,6 @@ func (g *Globe) buildOverviewMaterial(sunENU nt3dmath.Vec3d, shadingFlag, opacit
 }
 
 func (g *Globe) buildPatchMaterial(
-	patch Coord,
 	surfRes, lightsRes resolvedLayer,
 	sunENU nt3dmath.Vec3d,
 	shadingFlag, opacity, rimStrength float32,

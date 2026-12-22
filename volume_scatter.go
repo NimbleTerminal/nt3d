@@ -557,7 +557,7 @@ type casterScatter struct {
 }
 
 // setScatter prepares the draw's scattering for the frame.
-func (c *volumeCaster) setScatter(d *Draw, opacityLength float32, rest bool) {
+func (c *volumeCaster) setScatter(opacityLength float32, rest bool) {
 	s := &c.style.Scattering
 	if !s.on() || c.mode != VolumeComposite || c.vol.source != nil {
 		return

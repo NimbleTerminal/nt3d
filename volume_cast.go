@@ -227,7 +227,7 @@ func makeVolumeCaster(f *Frame, d *Draw, width, height, pixels int, rest bool) (
 			c.lut[i][3] = stepOpacity(c.lut[i][3], c.stepLengths)
 		}
 	}
-	c.setScatter(d, opacityLength, rest)
+	c.setScatter(opacityLength, rest)
 	if !validFloat(c.inverse[:]...) || !validFloat(c.toLocal[:]...) || !validFloat(c.step, c.scale, c.lo, c.stepLengths) || !(c.step > 0) {
 		return c, false
 	}

@@ -107,7 +107,6 @@ fn layerOutlineColor(inst:Instance,layer:u32)->vec3<f32> {
  return vec3<f32>(f32((c>>16u)&255u),f32((c>>8u)&255u),f32(c&255u))/255.0;
 }
 fn finish(o:Out,rgb:vec3<f32>)->vec3<f32> {return shadeSurface(o,rgb,o.normal,vec3<f32>(1.0),vec3<f32>(1.0),vec4<f32>(0.0));}
-fn finishNormal(o:Out,rgb:vec3<f32>,shadeNormal:vec3<f32>)->vec3<f32> {return shadeSurface(o,rgb,shadeNormal,vec3<f32>(1.0),vec3<f32>(1.0),vec4<f32>(0.0));}
 fn shadeSurface(o:Out,rgb:vec3<f32>,shadeNormal:vec3<f32>,orm:vec3<f32>,emSample:vec3<f32>,baked:vec4<f32>)->vec3<f32> {
  var c=rgb;
  let nx=dpdx(shadeNormal);let ny=dpdy(shadeNormal);

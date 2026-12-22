@@ -58,9 +58,6 @@ func makeWaterFlow(extent float64) (*nt3d.FlowMap, error) {
 	return nt3d.NewFlowMap(img)
 }
 
-func (w *waterScene) shoreName() string {
-	return [...]string{"shore+flow", "shore", "flow", "plain"}[w.shoreMode]
-}
 func (w *waterScene) shoreOn() bool { return w.shoreMode < 2 }
 func (w *waterScene) flowOn() bool  { return w.shoreMode == 0 || w.shoreMode == 2 }
 

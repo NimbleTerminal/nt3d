@@ -176,9 +176,6 @@ func TestFallbackChoosesFinestResidentTileThenOverview(t *testing.T) {
 
 func assertBalancedQuadtree(t *testing.T, leaves []quadLeaf) {
 	t.Helper()
-	type cell struct {
-		z int
-	}
 	// Verify that for every leaf, no adjacent leaf across N/S/E/W differs in
 	// zoom by more than 1 level, and the leaves partition their covered area
 	// without overlap.

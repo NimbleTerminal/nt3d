@@ -274,9 +274,8 @@ func newBricks(dev *wgpu.Device, v *Volume, grid [3]int, factor int) (*gpuBricks
 // that the bricks it leaves invisible are not loaded: a count of the table
 // entries with any opacity, below each entry.
 type brickLUT struct {
-	solid   [volumeLUTSize + 1]uint16
-	c       *volumeCaster
-	section bool
+	solid [volumeLUTSize + 1]uint16
+	c     *volumeCaster
 }
 
 func newBrickLUT(c *volumeCaster) (l brickLUT) {

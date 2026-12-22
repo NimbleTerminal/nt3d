@@ -1568,7 +1568,7 @@ func estimatedGeometryBaseBytes(geom *Geometry, st *geometryState) int64 {
 	if (compactGaussians(geom.PointStyle) || geom.GaussianSHPalette != nil) && len(geom.GaussianSH) > 0 {
 		compact, p := compactGaussians(geom.PointStyle), geom.GaussianSHPalette
 		labelsAt, paletteAt := shLayout(geom)
-		size := labelsAt
+		var size int
 		if p == nil {
 			size = (3*len(geom.GaussianSH) + 3) &^ 3
 		} else {

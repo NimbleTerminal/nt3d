@@ -406,10 +406,6 @@ func writeTextureLayerMipChain(dev *wgpu.Device, tex *wgpu.Texture, layer int, l
 	return totalBytes, nil
 }
 
-func writeTextureMipChain(dev *wgpu.Device, tex *wgpu.Texture, levels []*image.NRGBA) (int64, error) {
-	return writeTextureLayerMipChain(dev, tex, 0, levels)
-}
-
 func writeTextureLayerFromCPU(dev *wgpu.Device, tex *wgpu.Texture, src *Texture, layer int, cutout, fullSize bool) (int64, error) {
 	if fullSize || src.noMipmaps {
 		src.cpuMu.RLock()
@@ -435,10 +431,6 @@ func writeTextureLayerFromCPU(dev *wgpu.Device, tex *wgpu.Texture, src *Texture,
 		return 0, err
 	}
 	return writeTextureLayerMipChain(dev, tex, layer, chain)
-}
-
-func writeTextureFromCPU(dev *wgpu.Device, tex *wgpu.Texture, src *Texture, cutout, fullSize bool) (int64, error) {
-	return writeTextureLayerFromCPU(dev, tex, src, 0, cutout, fullSize)
 }
 
 func allocProceduralMips(dev *wgpu.Device, downGroup *wgpu.BindGroupLayout, dims [][2]int, format gputypes.TextureFormat) ([]proceduralMip, error) {
@@ -666,50 +658,6 @@ func (g *gpuRenderer) writeTextureGPUMipsLayer(dev *wgpu.Device, enc *wgpu.Comma
 	dev.Poll(wgpu.PollWait)
 	dev.FreeCommandBuffer(cmd)
 	return int64(w * h * 4), nil
-}
-
-func uploadTextureLevels(dev *wgpu.Device, levels []*image.NRGBA, srgb bool, addrU, addrV gputypes.AddressMode, aniso int) (*gpuTexture, error) {
-	w, h := levels[0].Rect.Dx(), levels[0].Rect.Dy()
-	format := gputypes.TextureFormatRGBA8Unorm
-	if srgb {
-		format = gputypes.TextureFormatRGBA8UnormSrgb
-	}
-	tex, err := dev.CreateTexture(&wgpu.TextureDescriptor{
-		Label:         "nt3d texture",
-		Size:          wgpu.Extent3D{Width: uint32(w), Height: uint32(h), DepthOrArrayLayers: 1},
-		MipLevelCount: uint32(len(levels)),
-		SampleCount:   1,
-		Dimension:     wgpu.TextureDimension2D,
-		Format:        format,
-		Usage:         gputypes.TextureUsageTextureBinding | gputypes.TextureUsageCopyDst,
-	})
-	if err != nil {
-		return nil, err
-	}
-	totalBytes, err := writeTextureMipChain(dev, tex, levels)
-	if err != nil {
-		tex.Release()
-		return nil, err
-	}
-	view, err := dev.CreateTextureView(tex, nil)
-	if err != nil {
-		tex.Release()
-		return nil, err
-	}
-	sampler, err := dev.CreateSampler(&wgpu.SamplerDescriptor{
-		AddressModeU: addrU,
-		AddressModeV: addrV,
-		MagFilter:    gputypes.FilterModeLinear,
-		MinFilter:    gputypes.FilterModeLinear,
-		MipmapFilter: gputypes.FilterModeLinear,
-		Anisotropy:   uint16(max(1, min(aniso, MaxAnisotropy))),
-	})
-	if err != nil {
-		view.Release()
-		tex.Release()
-		return nil, err
-	}
-	return &gpuTexture{tex: tex, view: view, sampler: sampler, byteSize: totalBytes}, nil
 }
 
 func releaseBatch(b gpuBatch) {
@@ -1208,19 +1156,18 @@ func (g *gpuRenderer) ensureUploadedTexture(dev *wgpu.Device, enc *wgpu.CommandE
 	return uploadedBytes, nil
 }
 
-func (g *gpuRenderer) recordSceneLive(live *sceneLiveSet) *sceneLiveSet {
+// recordSceneLive remembers the newest set of what a scene shows that this
+// renderer has been given.
+func (g *gpuRenderer) recordSceneLive(live *sceneLiveSet) {
 	if live == nil {
-		return nil
+		return
 	}
 	if g.sceneLiveSeen == nil {
 		g.sceneLiveSeen = make(map[uint64]*sceneLiveSet, 2)
 	}
-	cur := g.sceneLiveSeen[live.sceneID]
-	if cur == nil || live.seq > cur.seq {
+	if cur := g.sceneLiveSeen[live.sceneID]; cur == nil || live.seq > cur.seq {
 		g.sceneLiveSeen[live.sceneID] = live
-		return live
 	}
-	return cur
 }
 
 func (g *gpuRenderer) evictRetiredTextures(live *sceneLiveSet, manualUsed map[textureKey]bool) {

@@ -134,7 +134,7 @@ func vertexTangents(g Geometry) ([]Tangent, error) {
 		nrm := g.Vertices[vi].Normal
 		tuv := uv[vi]
 		slot := hashCornerAttrs(p, nrm, tuv) & mask
-		var id int32 = -1
+		var id int32
 		for {
 			cur := buckets[slot]
 			if cur < 0 {
@@ -222,7 +222,7 @@ func cornerTangents(corners []tangentCorner) []Tangent {
 	}
 	for i, c := range corners {
 		slot := hashCornerAttrs(c.position, c.normal, c.uv) & mask
-		var id int32 = -1
+		var id int32
 		for {
 			cur := buckets[slot]
 			if cur < 0 {

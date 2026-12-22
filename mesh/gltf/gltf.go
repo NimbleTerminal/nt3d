@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"io/fs"
 	"math"
 	"net/url"
 	"slices"
@@ -212,17 +211,12 @@ func (d *gltfDecoder) warn(format string, a ...any) {
 	}
 }
 
-// sideFiles is the file system the glTF decoder reads external buffers
+// sideFiles is where the glTF decoder reads external buffers and images
 // from: Options.Open, within the byte budget, which decompressed buffers and
 // decoded images share.
 type sideFiles struct {
 	open  func(string) ([]byte, error)
 	bytes *nt3dmesh.ByteBudget
-}
-
-// Open rejects streaming reads; qmuntal/gltf calls ReadFile for side buffers.
-func (s sideFiles) Open(name string) (fs.File, error) {
-	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
 }
 
 // ReadFile loads a named external glTF buffer or asset within the byte budget.

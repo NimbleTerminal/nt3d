@@ -1284,9 +1284,7 @@ func (g *gpuRenderer) encodeWithDrawn(dev *wgpu.Device, encoder *wgpu.CommandEnc
 		return err
 	}
 
-	if err = g.activateSampleCount(dev, f.MSAA); err != nil {
-		return err
-	}
+	g.activateSampleCount(f.MSAA)
 	if err = g.prepareProcedural(dev, f, g.activeDraws); err != nil {
 		return err
 	}
@@ -2021,7 +2019,7 @@ func (g *gpuRenderer) applyPipelineSet(ps scenePipelineSet) {
 	g.environmentPipeline = ps.environmentPipeline
 }
 
-func (g *gpuRenderer) activateSampleCount(dev *wgpu.Device, msaa bool) error {
+func (g *gpuRenderer) activateSampleCount(msaa bool) {
 	g.msaaSets[g.sampleIdx] = g.currentPipelineSet()
 	idx := 0
 	if msaa {
@@ -2032,7 +2030,6 @@ func (g *gpuRenderer) activateSampleCount(dev *wgpu.Device, msaa bool) error {
 	g.shared.mu.Unlock()
 	g.sampleIdx = idx
 	g.applyPipelineSet(g.msaaSets[idx])
-	return nil
 }
 
 // holdoutPipelineMS draws a depth-only occluder with zero-alpha blending so

@@ -431,36 +431,6 @@ func (t *sceneTarget) releaseView() {
 	*t = sceneTarget{}
 }
 
-// release frees the scene target and resolve pass.
-func (t *sceneTarget) release() {
-	t.releaseTextures()
-	for key, p := range t.pipelines {
-		if p != nil {
-			p.Release()
-		}
-		delete(t.pipelines, key)
-	}
-	t.pipeline = nil
-	if t.layout != nil {
-		t.layout.Release()
-	}
-	if t.bind != nil {
-		t.bind.Release()
-	}
-	if t.uniform != nil {
-		t.uniform.Release()
-	}
-	for _, l := range []*wgpu.BindGroupLayout{t.group, t.sampledGroup} {
-		if l != nil {
-			l.Release()
-		}
-	}
-	if t.shader != nil {
-		t.shader.Release()
-	}
-	*t = sceneTarget{}
-}
-
 // shrink averages each s × s block of a software rendering into one pixel,
 // in linear light if linear.
 func shrink(big *image.RGBA, s int, linear bool) *image.RGBA {

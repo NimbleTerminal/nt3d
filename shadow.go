@@ -206,7 +206,7 @@ func (m *shadowMap) visibility(p, n, l nt3dmath.Vec3) float32 {
 		p = p.Add(n.Scale(1.5 * texel))
 		return m.faces[pointShadowFace(p.Sub(m.position))].visibilityFace(p, n, l, true)
 	}
-	pos := p
+	var pos nt3dmath.Vec3
 	if m.perspective {
 		_, _, _, w0 := m.matrix.Transform(p)
 		if w0 <= 0 {
@@ -261,7 +261,7 @@ func (m *shadowMap) visibilityToon(p, n, l nt3dmath.Vec3, shadowSoftness float32
 		p = p.Add(n.Scale(radius * texel))
 		return m.faces[pointShadowFace(p.Sub(m.position))].visibilityFaceToon(p, n, l, true, radius)
 	}
-	pos := p
+	var pos nt3dmath.Vec3
 	if m.perspective {
 		_, _, _, w0 := m.matrix.Transform(p)
 		if w0 <= 0 {
