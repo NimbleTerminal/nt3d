@@ -45,5 +45,11 @@ func encodeSRGB(v float64) float64 {
 
 // encode8 is linear light, clamped to 0..1, as an 8-bit sRGB value.
 func encode8(v float32) uint8 {
-	return srgbEncode[int(max(0, min(1, v))*encodeSteps+.5)]
+	if !(v > 0) {
+		return 0
+	}
+	if v >= 1 {
+		return 255
+	}
+	return srgbEncode[int(v*encodeSteps+.5)]
 }

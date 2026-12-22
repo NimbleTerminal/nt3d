@@ -465,6 +465,43 @@ func (t *Texture) sampleLinear(uv UV, repeat bool, lod float32, cutout bool) [4]
 	return t.sampleLinearLayer(0, uv, repeat, lod, cutout)
 }
 
+func clampLOD(lod float32, count int) float32 {
+	if !(lod > 0) || count <= 1 {
+		return 0
+	}
+	hi := float32(count - 1)
+	if lod > hi {
+		return hi
+	}
+	return lod
+}
+
+// sanitizeTexCoord keeps a texture coordinate safe for texel indexing:
+// non-finite values map to 0, clamped coordinates lie in [0, 1], and repeating
+// coordinates large enough to risk int64 floor overflow wrap modulo 1 while
+// preserving bit-exact addressing for ordinary coordinates.
+func sanitizeTexCoord(u float64, repeat bool) float64 {
+	if math.IsNaN(u) || math.IsInf(u, 0) {
+		return 0
+	}
+	if repeat {
+		if u < -1e9 || u > 1e9 {
+			u -= math.Floor(u)
+			if !(u >= 0 && u < 1) {
+				return 0
+			}
+		}
+		return u
+	}
+	if u <= 0 {
+		return 0
+	}
+	if u >= 1 {
+		return 1
+	}
+	return u
+}
+
 func (t *Texture) sampleLinearLayer(layer int, uv UV, repeat bool, lod float32, cutout bool) [4]float32 {
 	if len(t.hdr) > 0 {
 		return sampleLightMapLevels(t.hdr, uv, lod)
@@ -476,7 +513,7 @@ func (t *Texture) sampleLinearLayer(layer int, uv UV, repeat bool, lod float32, 
 	if len(levels) == 0 {
 		return [4]float32{}
 	}
-	lod = max(0, min(lod, float32(len(levels)-1)))
+	lod = clampLOD(lod, len(levels))
 	l0 := int(lod)
 	c := sampleLevelData(levels[l0], uv, repeat, t.data)
 	if f := lod - float32(l0); f > 0 && l0+1 < len(levels) {
@@ -508,10 +545,12 @@ func (t *Texture) sampleFootprintLayer(layer int, uv, dx, dy UV, repeat bool, an
 		major, minor, mu, mv = ly, lx, bx, by
 	}
 	n := 1
-	if aniso > 1 && major > 1 {
+	if aniso > 1 && major > 1 && !math.IsInf(major, 0) {
 		n = aniso
 		if minor > 0 {
-			n = min(aniso, int(math.Ceil(major/minor)))
+			if ratio := major / minor; ratio < float64(aniso) {
+				n = max(1, int(math.Ceil(ratio)))
+			}
 		}
 	}
 	lod := float32(0)
@@ -541,10 +580,8 @@ func sampleLevel(img *image.NRGBA, uv UV, repeat bool) [4]float32 {
 }
 func sampleLevelData(img *image.NRGBA, uv UV, repeat, data bool) [4]float32 {
 	w, h := img.Rect.Dx(), img.Rect.Dy()
-	u, v := float64(uv.U), float64(uv.V)
-	if !repeat {
-		u, v = max(0, min(1, u)), max(0, min(1, v))
-	}
+	u := sanitizeTexCoord(float64(uv.U), repeat)
+	v := sanitizeTexCoord(float64(uv.V), repeat)
 	x := u*float64(w) - .5
 	y := v*float64(h) - .5
 	x0, y0 := int(math.Floor(x)), int(math.Floor(y))
@@ -973,10 +1010,8 @@ func (t *Texture) sampleWrap(uv UV, repeat bool) color.NRGBA {
 }
 
 func sampleWrapPixels(pixels []byte, width, height int, uv UV, repeat bool) color.NRGBA {
-	u, v := float64(uv.U), float64(uv.V)
-	if !repeat {
-		u, v = max(0, min(1, u)), max(0, min(1, v))
-	}
+	u := sanitizeTexCoord(float64(uv.U), repeat)
+	v := sanitizeTexCoord(float64(uv.V), repeat)
 	x := u*float64(width) - .5
 	y := v*float64(height) - .5
 	x0, y0 := int(math.Floor(x)), int(math.Floor(y))

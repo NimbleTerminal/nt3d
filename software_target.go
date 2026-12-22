@@ -23,7 +23,13 @@ func (dst *softwareTarget) toPixel(v float32) uint8 {
 	if dst.linear {
 		return encode8(v / 255)
 	}
-	return uint8(max(0, min(255, v+.5)))
+	if !(v > 0) {
+		return 0
+	}
+	if v >= 255 {
+		return 255
+	}
+	return uint8(v + .5)
 }
 
 func (dst *softwareTarget) fromPixel(p uint8) float32 {
@@ -82,7 +88,12 @@ func (dst *softwareTarget) putWork(x, y int, z float32, rgb [3]float32) {
 		off := i * 4
 		dst.img.Pix[off], dst.img.Pix[off+1], dst.img.Pix[off+2] = dst.toPixel(rgb[0]), dst.toPixel(rgb[1]), dst.toPixel(rgb[2])
 		if dst.acc != nil {
-			dst.acc[i*3], dst.acc[i*3+1], dst.acc[i*3+2] = max(0, rgb[0]), max(0, rgb[1]), max(0, rgb[2])
+			for k, v := range rgb {
+				if !(v > 0) {
+					v = 0
+				}
+				dst.acc[i*3+k] = v
+			}
 		}
 	}
 }
@@ -94,7 +105,16 @@ func (dst *softwareTarget) blend(x, y int, z float32, rgb [3]float32, alpha floa
 	}
 	i := y*dst.width + x
 	if z <= dst.depth[i]+.00001 {
-		alpha = max(0, min(1, alpha))
+		if !(alpha > 0) {
+			alpha = 0
+		} else if alpha > 1 {
+			alpha = 1
+		}
+		for k, v := range rgb {
+			if v != v {
+				rgb[k] = 0
+			}
+		}
 		if dst.oitMode {
 			aw := alpha * oitWeight(z, alpha)
 			ao := i * 4
@@ -118,11 +138,17 @@ func (dst *softwareTarget) add(x, y int, z float32, rgb [3]float32, alpha float3
 	if x < 0 || y < 0 || x >= dst.width || y >= dst.height || z < 0 || z > 1 {
 		return
 	}
+	if !(alpha > 0) {
+		return
+	}
 	i := y*dst.width + x
 	if z <= dst.depth[i]+.00001 {
 		dst.accumulate()
 		off, a := i*4, dst.acc[i*3:i*3+3]
 		for k, v := range rgb {
+			if v != v {
+				continue
+			}
 			a[k] += v * alpha
 			dst.img.Pix[off+k] = dst.toPixel(a[k])
 		}

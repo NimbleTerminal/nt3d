@@ -69,3 +69,50 @@ func TestShrinkLinear(t *testing.T) {
 		t.Fatalf("encoded average %d, want 128", got)
 	}
 }
+
+// encode8 and softwareTarget never panic or poison their accumulator on
+// non-finite or out-of-range linear light values (on amd64, int(NaN) is
+// MinInt64 and indexing srgbEncode without guarding NaN panics).
+func TestEncode8AndSoftwareTargetGuardNonFinite(t *testing.T) {
+	nan := float32(math.NaN())
+	posInf := float32(math.Inf(1))
+	negInf := float32(math.Inf(-1))
+
+	for _, tc := range []struct {
+		name string
+		in   float32
+		want uint8
+	}{
+		{"NaN", nan, 0},
+		{"-Inf", negInf, 0},
+		{"+Inf", posInf, 255},
+		{"negative", -1, 0},
+		{"above one", 2, 255},
+	} {
+		if got := encode8(tc.in); got != tc.want {
+			t.Errorf("encode8(%s) = %d, want %d", tc.name, got, tc.want)
+		}
+		if got := encodeOpaque8(tc.in); got != tc.want {
+			t.Errorf("encodeOpaque8(%s) = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+
+	for _, linear := range []bool{false, true} {
+		dst := softwareTarget{
+			img:    image.NewRGBA(image.Rect(0, 0, 2, 2)),
+			depth:  []float32{1, 1, 1, 1},
+			width:  2,
+			height: 2,
+			scale:  1,
+			linear: linear,
+		}
+		dst.putWork(0, 0, 0.5, [3]float32{nan, posInf, negInf})
+		dst.blend(0, 0, 0.4, [3]float32{nan, nan, nan}, nan)
+		dst.add(0, 0, 0.4, [3]float32{nan, nan, nan}, nan)
+		for i, v := range dst.acc {
+			if math.IsNaN(float64(v)) {
+				t.Fatalf("linear=%v: acc[%d] poisoned with NaN", linear, i)
+			}
+		}
+	}
+}

@@ -275,9 +275,15 @@ func clampHalfFloat32(v float64) float32 {
 
 func sampleHDRImg(img hdrImage, u, v float32) [4]float32 {
 	w, h := img.width, img.height
-	half := .5 / float32(h)
-	vc := float64(max(half, min(1-half, v)))
-	px := float64(u)*float64(w) - .5
+	half := .5 / float64(h)
+	uc := sanitizeTexCoord(float64(u), true)
+	vc := float64(v)
+	if !(vc > half) {
+		vc = half
+	} else if vc > 1-half {
+		vc = 1 - half
+	}
+	px := uc*float64(w) - .5
 	py := vc*float64(h) - .5
 	ix := int(math.Floor(px))
 	iy := int(math.Floor(py))
@@ -304,8 +310,14 @@ func sampleHDRImg(img hdrImage, u, v float32) [4]float32 {
 
 func sampleHDRChain(chain []hdrImage, d nt3dmath.Vec3, lod float32) [4]float32 {
 	u := float32(math.Atan2(float64(d.Y), float64(d.X))/(2*math.Pi) + .5)
-	v := float32(math.Acos(float64(max(-1, min(1, d.Z)))) / math.Pi)
-	lod = max(0, min(lod, float32(len(chain)-1)))
+	dz := float64(d.Z)
+	if !(dz > -1) {
+		dz = -1
+	} else if dz > 1 {
+		dz = 1
+	}
+	v := float32(math.Acos(dz) / math.Pi)
+	lod = clampLOD(lod, len(chain))
 	l0 := int(lod)
 	c := sampleHDRImg(chain[l0], u, v)
 	if f := lod - float32(l0); f > 0 && l0+1 < len(chain) {

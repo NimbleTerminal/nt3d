@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Software: huge finite repeating texture coordinates (such as `1e30`) and non-finite coordinates or LODs no longer overflow `int64` texel indices or produce `NaN` samples, and `encode8` / `softwareTarget` guard non-finite color and alpha values instead of panicking on `amd64` table lookup (found by `FuzzLayeredMaterial`).
+
 ## v0.16.2 (2026-12-22)
 
 A merged mesh can now draw several repeating surfaces in one batch through

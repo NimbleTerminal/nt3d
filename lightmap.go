@@ -56,10 +56,22 @@ func validateLightMap(g Geometry) error {
 }
 
 func sampleLightMapLevels(levels []hdrImage, uv UV, lod float32) [4]float32 {
-	lod = max(0, min(lod, float32(len(levels)-1)))
+	lod = clampLOD(lod, len(levels))
 	sample := func(level hdrImage) [4]float32 {
 		hu, hv := .5/float32(level.width), .5/float32(level.height)
-		return sampleHDRImg(level, max(hu, min(1-hu, uv.U)), max(hv, min(1-hv, uv.V)))
+		u := uv.U
+		if !(u > hu) {
+			u = hu
+		} else if u > 1-hu {
+			u = 1 - hu
+		}
+		v := uv.V
+		if !(v > hv) {
+			v = hv
+		} else if v > 1-hv {
+			v = 1 - hv
+		}
+		return sampleHDRImg(level, u, v)
 	}
 	i := int(lod)
 	c := sample(levels[i])
