@@ -51,6 +51,7 @@ type LUT struct {
 	cumLen      []float64
 	spanIdx     []int32
 	uSample     []float64
+	chordDirs   []Vec3
 	totalLength float64
 	closed      bool
 }
@@ -92,6 +93,7 @@ func NewLUT(spans []CubicSpan, samplesPerSpan int, closed bool) *LUT {
 		cumLen:      cumLen,
 		spanIdx:     spanIdx,
 		uSample:     uSample,
+		chordDirs:   chordDirections(spans),
 		totalLength: total,
 		closed:      closed,
 	}
@@ -218,21 +220,36 @@ func (l *LUT) unitTangent(si int, u float64) Vec3 {
 			return d2.Normalize()
 		}
 	}
-	if chord := sp.Eval(1).Sub(sp.Eval(0)); chord.LenSq() > 1e-22 {
-		return chord.Normalize()
-	}
-	// Search neighboring spans if an entire span collapsed to a single point.
-	for off := 1; off < len(l.spans); off++ {
-		if si+off < len(l.spans) {
-			if c := l.spans[si+off].Eval(1).Sub(l.spans[si+off].Eval(0)); c.LenSq() > 1e-22 {
-				return c.Normalize()
+	return l.chordDirs[si]
+}
+
+// chordDirections returns the unit direction from the start of each span to
+// its end. A span that ends where it starts takes the direction of the nearest
+// span that does not, the later of two as near, and +Y if there is none.
+func chordDirections(spans []CubicSpan) []Vec3 {
+	dirs := make([]Vec3, len(spans))
+	prev := -1 // The last span with a direction of its own.
+	for i, sp := range spans {
+		chord := sp.Eval(1).Sub(sp.Eval(0))
+		if !(chord.LenSq() > 1e-22) {
+			continue
+		}
+		dirs[i] = chord.Normalize()
+		for j := prev + 1; j < i; j++ {
+			if prev >= 0 && j-prev < i-j {
+				dirs[j] = dirs[prev]
+			} else {
+				dirs[j] = dirs[i]
 			}
 		}
-		if si-off >= 0 {
-			if c := l.spans[si-off].Eval(1).Sub(l.spans[si-off].Eval(0)); c.LenSq() > 1e-22 {
-				return c.Normalize()
-			}
+		prev = i
+	}
+	for j := prev + 1; j < len(dirs); j++ {
+		if prev >= 0 {
+			dirs[j] = dirs[prev]
+		} else {
+			dirs[j] = Vec3{Y: 1}
 		}
 	}
-	return Vec3{Y: 1}
+	return dirs
 }
