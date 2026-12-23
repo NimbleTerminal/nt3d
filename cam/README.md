@@ -7,7 +7,7 @@
 | Package | Description |
 | :--- | :--- |
 | `nimbleterminal.dev/nt3d/cam` (`nt3dcam`) | Precompiled `Path`, `CameraState`, `Eval` / `EvalWith` / `EvalOverrides`, `Blend`, `Switch`, and `FitRect` |
-| `nimbleterminal.dev/nt3d/cam/spec` (`nt3dcamspec`) | Zero-dependency YAML 1.2 & JSON `camera_path` v1 parser, validator, JSON Schema (`ntcamera.schema.json`), and round-trip marshaler |
+| `nimbleterminal.dev/nt3d/cam/spec` (`nt3dcamspec`) | JSON `camera_path` v1 parser, validator, JSON Schema (`ntcamera.schema.json`), and round-trip marshaler |
 | `nimbleterminal.dev/nt3d/cam/curve` (`nt3dcurve`) | Centripetal Catmull-Rom ($\alpha = 0.5$), cubic Bézier/Hermite, clamped/periodic B-splines, and Gauss-Legendre arc-length LUT |
 | `nimbleterminal.dev/nt3d/cam/frames` (`nt3dframes`) | Unit XYZW quaternions (`Slerp`, $C^1$ `Squad`), `LookRotation`, and twist-free Hanson & Ma parallel-transport (Bishop) frames |
 | `nimbleterminal.dev/nt3d/cam/ease` (`nt3dease`) | CSS `cubic-bezier` presets & custom curves, `smoothstep`, `smootherstep`, `hold`, and $O(\log n)$ scalar keyframe tracks |
@@ -17,21 +17,22 @@ All five packages depend **only on the Go standard library and `nt3d/math`**.
 ## Quickstart
 
 ```go
-raw := []byte(`
-camera_path:
-  version: 1
-  duration: 12s
-  position:
-    interp: catmull-rom-centripetal
-    points: [[0, -10, 4], [6, -6, 3.5], [8, 2, 2.5]]
-  timing:
-    - {to: 1.0, over: 12s, ease: ease-in-out}
-  look:
-    - {mode: target, target: "node:island", from: 0s}
-    - {mode: tangent, from: 8s, blend: 1.5s}
-  lens:
-    fov: [{t: 0s, v: 55}, {t: 12s, v: 35, ease: ease-in-out}]
-`)
+raw := []byte(`{
+  "camera_path": {
+    "version": 1,
+    "duration": "12s",
+    "position": {
+      "interp": "catmull-rom-centripetal",
+      "points": [[0, -10, 4], [6, -6, 3.5], [8, 2, 2.5]]
+    },
+    "timing": [{"to": 1.0, "over": "12s", "ease": "ease-in-out"}],
+    "look": [
+      {"mode": "target", "target": "node:island", "from": "0s"},
+      {"mode": "tangent", "from": "8s", "blend": "1.5s"}
+    ],
+    "lens": {"fov": [{"t": "0s", "v": 55}, {"t": "12s", "v": 35, "ease": "ease-in-out"}]}
+  }
+}`)
 
 path, err := nt3dcamspec.Compile(raw, nt3dcam.WithResolver(nt3dcamscene.SceneResolver(scene, nil)))
 if err != nil {

@@ -16,97 +16,104 @@ import (
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
 
-// CamPathMain showcases declarative YAML camera paths (flythrough, closed orbit
+// CamPathMain showcases declarative JSON camera paths (flythrough, closed orbit
 // with focal-length pull, and Nebula-style camera switching) with 3D frustum
 // and spline debug overlays.
 func CamPathMain() { mainDemo(false, sceneCamPath) }
 
-const flythroughSpecYAML = `
-camera_path:
-  version: 1
-  name: canyon-flythrough
-  frame: scene
-  duration: 14s
-  loop: loop
-  position:
-    interp: catmull-rom-centripetal
-    points:
-      - [-13.8, -8.8, 3.8]
-      - [-9.0, -5.5, 3.0]
-      - [-3.5, -2.2, 2.3]
-      - [2.5, 2.4, 2.4]
-      - [8.0, 5.2, 3.1]
-      - [11.5, -1.5, 4.4]
-      - [4.5, -8.5, 4.8]
-      - [-6.5, -11.2, 4.8]
-  timing:
-    - {to: 0.28, over: 4s, ease: ease-in-out}
-    - {to: 0.76, over: 6s, ease: linear}
-    - {to: 1.00, over: 4s, ease: ease-in-out}
-  look:
-    - {mode: target, target: "node:beacon", from: 0s}
-    - {mode: tangent, from: 3.2s, blend: 1.8s, blend_ease: ease-in-out}
-    - {mode: target, target: "node:sculpture", from: 9.2s, blend: 1.8s, blend_ease: smoothstep}
-    - {mode: target, target: "node:beacon", from: 12.2s, blend: 1.5s}
-  roll:
-    - {t: 0s, v: 0}
-    - {t: 4.8s, v: -12, ease: ease-in-out}
-    - {t: 7.6s, v: 14, ease: ease-in-out}
-    - {t: 10.5s, v: 0, ease: ease-out}
-    - {t: 14s, v: 0}
-  lens:
-    fov:
-      - {t: 0s, v: 56}
-      - {t: 6s, v: 48, ease: ease-in-out}
-      - {t: 10.5s, v: 36, ease: smoothstep}
-      - {t: 14s, v: 56, ease: ease-in-out}
-    focus_dist: [{t: 0s, v: 9.0}, {t: 10.5s, v: 7.5, ease: smoothstep}, {t: 14s, v: 9.0}]
-    aperture: [{t: 0s, v: 2.8}]
-    near: 0.1
-    far: 400
-  markers:
-    - {name: launch, t: 0s}
-    - {name: west-arch, t: 3.8s}
-    - {name: east-arch, t: 7.2s}
-    - {name: sculpture-lock, t: 9.8s}
-`
+const flythroughSpec = `{
+  "camera_path": {
+    "version": 1,
+    "name": "canyon-flythrough",
+    "frame": "scene",
+    "duration": "14s",
+    "loop": "loop",
+    "position": {
+      "interp": "catmull-rom-centripetal",
+      "points": [
+        [-13.8, -8.8, 3.8],
+        [-9.0, -5.5, 3.0],
+        [-3.5, -2.2, 2.3],
+        [2.5, 2.4, 2.4],
+        [8.0, 5.2, 3.1],
+        [11.5, -1.5, 4.4],
+        [4.5, -8.5, 4.8],
+        [-6.5, -11.2, 4.8]
+      ]
+    },
+    "timing": [
+      {"to": 0.28, "over": "4s", "ease": "ease-in-out"},
+      {"to": 0.76, "over": "6s", "ease": "linear"},
+      {"to": 1.00, "over": "4s", "ease": "ease-in-out"}
+    ],
+    "look": [
+      {"mode": "target", "target": "node:beacon", "from": "0s"},
+      {"mode": "tangent", "from": "3.2s", "blend": "1.8s", "blend_ease": "ease-in-out"},
+      {"mode": "target", "target": "node:sculpture", "from": "9.2s", "blend": "1.8s", "blend_ease": "smoothstep"},
+      {"mode": "target", "target": "node:beacon", "from": "12.2s", "blend": "1.5s"}
+    ],
+    "roll": [
+      {"t": "0s", "v": 0},
+      {"t": "4.8s", "v": -12, "ease": "ease-in-out"},
+      {"t": "7.6s", "v": 14, "ease": "ease-in-out"},
+      {"t": "10.5s", "v": 0, "ease": "ease-out"},
+      {"t": "14s", "v": 0}
+    ],
+    "lens": {
+      "fov": [
+        {"t": "0s", "v": 56},
+        {"t": "6s", "v": 48, "ease": "ease-in-out"},
+        {"t": "10.5s", "v": 36, "ease": "smoothstep"},
+        {"t": "14s", "v": 56, "ease": "ease-in-out"}
+      ],
+      "focus_dist": [{"t": "0s", "v": 9.0}, {"t": "10.5s", "v": 7.5, "ease": "smoothstep"}, {"t": "14s", "v": 9.0}],
+      "aperture": [{"t": "0s", "v": 2.8}],
+      "near": 0.1,
+      "far": 400
+    },
+    "markers": [
+      {"name": "launch", "t": "0s"},
+      {"name": "west-arch", "t": "3.8s"},
+      {"name": "east-arch", "t": "7.2s"},
+      {"name": "sculpture-lock", "t": "9.8s"}
+    ]
+  }
+}`
 
-const orbitSpecYAML = `
-camera_path:
-  version: 1
-  name: beacon-orbit
-  frame: scene
-  duration: 10s
-  loop: loop
-  position:
-    interp: catmull-rom-centripetal
-    closed: true
-    points:
-      - [0.0, -7.2, 3.0]
-      - [7.2, 0.0, 4.4]
-      - [0.0, 7.2, 3.2]
-      - [-7.2, 0.0, 2.2]
-  look:
-    - {mode: target, target: "node:beacon", from: 0s}
-  roll:
-    - {t: 0s, v: 0}
-    - {t: 2.5s, v: 4, ease: smoothstep}
-    - {t: 7.5s, v: -4, ease: smoothstep}
-    - {t: 10s, v: 0, ease: smoothstep}
-  lens:
-    focal_length:
-      - {t: 0s, v: 24}
-      - {t: 5s, v: 50, ease: ease-in-out}
-      - {t: 10s, v: 24, ease: ease-in-out}
-    sensor_height: 24
-    focus_dist: [{t: 0s, v: 7.4}]
-    aperture: [{t: 0s, v: 2.0}]
-    near: 0.1
-    far: 400
-  markers:
-    - {name: wide-24mm, t: 0s}
-    - {name: tele-50mm, t: 5s}
-`
+const orbitSpec = `{
+  "camera_path": {
+    "version": 1,
+    "name": "beacon-orbit",
+    "frame": "scene",
+    "duration": "10s",
+    "loop": "loop",
+    "position": {
+      "interp": "catmull-rom-centripetal",
+      "closed": true,
+      "points": [[0.0, -7.2, 3.0], [7.2, 0.0, 4.4], [0.0, 7.2, 3.2], [-7.2, 0.0, 2.2]]
+    },
+    "look": [{"mode": "target", "target": "node:beacon", "from": "0s"}],
+    "roll": [
+      {"t": "0s", "v": 0},
+      {"t": "2.5s", "v": 4, "ease": "smoothstep"},
+      {"t": "7.5s", "v": -4, "ease": "smoothstep"},
+      {"t": "10s", "v": 0, "ease": "smoothstep"}
+    ],
+    "lens": {
+      "focal_length": [
+        {"t": "0s", "v": 24},
+        {"t": "5s", "v": 50, "ease": "ease-in-out"},
+        {"t": "10s", "v": 24, "ease": "ease-in-out"}
+      ],
+      "sensor_height": 24,
+      "focus_dist": [{"t": "0s", "v": 7.4}],
+      "aperture": [{"t": "0s", "v": 2.0}],
+      "near": 0.1,
+      "far": 400
+    },
+    "markers": [{"name": "wide-24mm", "t": "0s"}, {"name": "tele-50mm", "t": "5s"}]
+  }
+}`
 
 type camPathPreset int
 
@@ -370,11 +377,11 @@ func (d *demo) setupCamPath() error {
 	paths := make(map[string]*nt3dcam.Path, 2)
 	cp.resolver = nt3dcamscene.SceneResolver(d.scene, paths)
 
-	cp.flythrough, err = nt3dcamspec.Compile([]byte(flythroughSpecYAML), nt3dcam.WithResolver(cp.resolver))
+	cp.flythrough, err = nt3dcamspec.Compile([]byte(flythroughSpec), nt3dcam.WithResolver(cp.resolver))
 	if err != nil {
 		return err
 	}
-	cp.orbit, err = nt3dcamspec.Compile([]byte(orbitSpecYAML), nt3dcam.WithResolver(cp.resolver))
+	cp.orbit, err = nt3dcamspec.Compile([]byte(orbitSpec), nt3dcam.WithResolver(cp.resolver))
 	if err != nil {
 		return err
 	}

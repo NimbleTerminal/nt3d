@@ -12,6 +12,17 @@
 - Software: huge finite repeating texture coordinates (such as `1e30`) and non-finite coordinates or LODs no longer overflow `int64` texel indices or produce `NaN` samples, and `encode8` / `softwareTarget` guard non-finite color and alpha values instead of panicking on `amd64` table lookup (found by `FuzzLayeredMaterial`).
 - `nt3dclod.GPU`: the GPU selection of clustered points works in browsers. Its shader named a variable `common`, a word WGSL reserves, which Chrome refuses and the native translator accepts, so no pipeline was made and nothing was selected.
 
+### Breaking changes
+
+`nt3d/cam/spec` reads and writes JSON only. Its YAML parser and writer are gone. A document in braces that is not JSON, with a trailing comma, a comment or bare keys, was read as YAML and is now an error.
+
+| Before | After |
+| --- | --- |
+| `nt3dcamspec.ParseYAML(data)` | write the document as JSON, and `nt3dcamspec.Parse(data)` |
+| `nt3dcamspec.ParseJSON(data)` | `nt3dcamspec.Parse(data)` |
+| `nt3dcamspec.MarshalYAML(doc)` | `nt3dcamspec.MarshalJSON(doc)` |
+| `nt3dcamspec.Compile(yaml, opts...)` | `nt3dcamspec.Compile(json, opts...)` |
+
 ### Changed
 
 - WebGPU: a light's shadow map no longer comes with a color texture of its size (4 MiB for a directional or spot light's 2048×2048 map), and cutout and clipped meshes cast their shadows in the same pass as the rest, where they added a second pass to every face of the map. Holdouts and cutout shadows are drawn by depth-only shaders. The pictures are the same.

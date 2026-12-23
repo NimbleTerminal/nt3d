@@ -37,50 +37,62 @@ A `camera_path` document is **pure data** — never a scripting language. Dynami
 
 ## 3. Document Structure
 
-A spec may be encoded as **YAML** or **JSON**, either wrapped in a top-level `camera_path` object (canonical) or at the root object when embedded inside a larger scene/Nebula node config.
+A spec is a **JSON** document, either wrapped in a top-level `camera_path` object (canonical) or at the root object when embedded inside a larger scene/Nebula node config. A field that this page does not name is an error.
 
-```yaml
-camera_path:
-  version: 1
-  name: island-flyover        # optional identifier
-  frame: scene                # "scene" (default) | "enu"
-  # origin: {lat: 40.7411, lon: -73.9897, alt: 10.0}  # required when frame == "enu"
-  up: [0, 0, 1]               # optional world up; default [0, 0, 1]
-  duration: 12s               # total nominal duration (> 0; 0 allowed for static 1-point cameras)
-  loop: none                  # "none" (default) | "loop" | "pingpong"
-
-  position:
-    interp: catmull-rom-centripetal  # default | "bezier" | "bspline" | "linear"
-    closed: false                    # optional closed loop
-    points:
-      - [0, -10, 4]
-      - [6, -6, 3.5]
-      - [8, 2, 2.5]
-
-  timing:
-    start: 0.0                # optional initial arc-length s ∈ [0, 1], default 0.0
-    segments:                 # may also be written directly as a YAML/JSON array under `timing:`
-      - {to: 1.0, over: 12s, ease: ease-in-out}
-
-  look:
-    - {mode: target, target: "node:island", from: 0s}
-    - {mode: tangent, from: 8s, blend: 1.5s, blend_ease: ease-in-out}
-
-  roll:
-    - {t: 0s, v: 0}
-    - {t: 8s, v: -6, ease: ease-in-out}
-    - {t: 12s, v: 0, ease: ease-in-out}
-
-  lens:
-    fov: [{t: 0s, v: 55}, {t: 12s, v: 35, ease: ease-in-out}]
-    focus_dist: [{t: 0s, v: 10.0}]
-    aperture: [{t: 0s, v: 2.8}]
-    near: 0.05
-    far: 500.0
-
-  markers:
-    - {name: reveal, t: 6s}
+```json
+{
+  "camera_path": {
+    "version": 1,
+    "name": "island-flyover",
+    "frame": "scene",
+    "up": [0, 0, 1],
+    "duration": "12s",
+    "loop": "none",
+    "position": {
+      "interp": "catmull-rom-centripetal",
+      "closed": false,
+      "points": [[0, -10, 4], [6, -6, 3.5], [8, 2, 2.5]]
+    },
+    "timing": {
+      "start": 0.0,
+      "segments": [{"to": 1.0, "over": "12s", "ease": "ease-in-out"}]
+    },
+    "look": [
+      {"mode": "target", "target": "node:island", "from": "0s"},
+      {"mode": "tangent", "from": "8s", "blend": "1.5s", "blend_ease": "ease-in-out"}
+    ],
+    "roll": [
+      {"t": "0s", "v": 0},
+      {"t": "8s", "v": -6, "ease": "ease-in-out"},
+      {"t": "12s", "v": 0, "ease": "ease-in-out"}
+    ],
+    "lens": {
+      "fov": [{"t": "0s", "v": 55}, {"t": "12s", "v": 35, "ease": "ease-in-out"}],
+      "focus_dist": [{"t": "0s", "v": 10.0}],
+      "aperture": [{"t": "0s", "v": 2.8}],
+      "near": 0.05,
+      "far": 500.0
+    },
+    "markers": [{"name": "reveal", "t": "6s"}]
+  }
+}
 ```
+
+`version`, `duration`, and `position` are required. The rest may be left out:
+
+| Field | Values | Default |
+| :--- | :--- | :--- |
+| `name` | an identifier | none |
+| `frame` | `"scene"`, `"enu"` | `"scene"` |
+| `origin` | `{"lat": 40.7411, "lon": -73.9897, "alt": 10.0}`; required when `frame` is `"enu"` | none |
+| `up` | the world's up, a unit vector | `[0, 0, 1]` |
+| `duration` | the total nominal duration, above zero; `0` is allowed for a static one-point camera | required |
+| `loop` | `"none"`, `"loop"`, `"pingpong"` | `"none"` |
+| `position.interp` | `"catmull-rom-centripetal"`, `"bezier"`, `"bspline"`, `"linear"` | `"catmull-rom-centripetal"` |
+| `position.closed` | `true` for a closed loop | `false` |
+| `timing` | `{"start", "segments"}`, or the list of segments alone; `start` is the initial arc-length $s \in [0, 1]$ | constant speed; `start` is `0` |
+
+The fragments below leave out JSON's quotes where a field's name or value is only being named.
 
 ---
 
@@ -176,5 +188,5 @@ If a reference is unresolved at `Eval(t)` (or `Resolver` is `nil`), `look` falls
 
 ## 6. Validation & Round-Trip Guarantees
 
-1. `nt3dcamspec.Parse` accepts both YAML and JSON, validates all invariants (version `== 1`, finite coordinates, strictly increasing keyframe times, valid quaternions, positive FOV in `(0, 180)`, valid CSS `cubic-bezier` $x \in [0, 1]$), and returns descriptive errors.
+1. `nt3dcamspec.Parse` accepts JSON alone, validates all invariants (version `== 1`, finite coordinates, strictly increasing keyframe times, valid quaternions, positive FOV in `(0, 180)`, valid CSS `cubic-bezier` $x \in [0, 1]$), and returns descriptive errors.
 2. `Spec → Path → Spec` preserves track structure, interpolation modes, control points, timing segments, look segments, keyframes, lens settings, and markers within floating-point formatting precision.

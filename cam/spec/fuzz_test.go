@@ -3,17 +3,23 @@
 package nt3dcamspec
 
 import (
+	"bytes"
+	"encoding/json"
 	"math"
 	"testing"
 	"time"
 )
 
 func FuzzParse(f *testing.F) {
-	f.Add([]byte(promptSketchYAML))
-	f.Add([]byte(fullSpecYAML))
-	f.Add([]byte(bezierAndQuatJSON))
+	for _, spec := range []string{promptSketchJSON, fullSpecJSON, bezierAndQuatJSON} {
+		var seed bytes.Buffer // Without its layout, to be small.
+		if err := json.Compact(&seed, []byte(spec)); err != nil {
+			f.Fatal(err)
+		}
+		f.Add(seed.Bytes())
+	}
 	f.Add([]byte(`{"version":1,"duration":"1s","position":{"points":[[0,0,0]]}}`))
-	f.Add([]byte("camera_path:\n  version: 1\n  duration: 0s\n  position:\n    points: [[1, 2, 3]]\n"))
+	f.Add([]byte(`{"camera_path":{"version":1,"duration":"0s","position":{"points":[[1,2,3]]}}}`))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		p, err := Compile(data)
@@ -33,17 +39,12 @@ func FuzzParse(f *testing.F) {
 			}
 		}
 
-		// Every valid parsed Path must round-trip cleanly through YAML and JSON.
+		// Every valid parsed Path must round-trip cleanly.
 		doc := FromPath(p)
-		if yamlOut, err := MarshalYAML(doc); err != nil {
-			t.Fatalf("MarshalYAML failed on valid Path: %v", err)
-		} else if _, err := Compile(yamlOut); err != nil {
-			t.Fatalf("round-trip YAML Compile failed: %v\n%s", err, string(yamlOut))
-		}
 		if jsonOut, err := MarshalJSON(doc); err != nil {
 			t.Fatalf("MarshalJSON failed on valid Path: %v", err)
 		} else if _, err := Compile(jsonOut); err != nil {
-			t.Fatalf("round-trip JSON Compile failed: %v\n%s", err, string(jsonOut))
+			t.Fatalf("round-trip Compile failed: %v\n%s", err, string(jsonOut))
 		}
 	})
 }

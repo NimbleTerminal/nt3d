@@ -238,7 +238,7 @@ To show a field of your own, add a `volumeField` to `volumeFields` in `examples/
 
 <img class="poster" src="../../posters/campath.png" alt="Terracotta portals framing a golden beacon, cobalt sculpture, and cyan 3D camera spline with an orange frustum">
 
-`task campath`. Three declarative YAML camera rigs (`nt3d/cam` and `nt3d/cam/spec`) fly around three terracotta portals, a spinning golden beacon, and a clearcoated cobalt sculpture:
+`task campath`. Three declarative JSON camera rigs (`nt3d/cam` and `nt3d/cam/spec`) fly around three terracotta portals, a spinning golden beacon, and a clearcoated cobalt sculpture:
 
 - **Canyon flythrough**: an S-curve centripetal Catmull-Rom trajectory with Gauss-Legendre constant-speed arc-length timing, banking roll (`-12°` to `+14°`), causal `look` crossfades (`"node:beacon"` → Bishop parallel-transport `tangent` → `"node:sculpture"` → `"node:beacon"`), FOV narrowing (`56°` → `36°`), and timeline cue markers.
 - **Closed orbit**: a periodic closed spline locked onto `"node:beacon"` while pulling focal length from `28mm` wide to `70mm` portrait telephoto (`nt3dcam.FocalLengthToFovY` on a 24 mm vertical full-frame gate).

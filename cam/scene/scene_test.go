@@ -183,14 +183,12 @@ func TestSceneResolverPathTargetAndOverlay(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	leadPath, err := nt3dcamspec.Compile([]byte(`
-camera_path:
-  version: 1
-  name: lead-drone
-  duration: 6s
-  position:
-    points: [[0, 0, 2], [4, 5, 3], [8, 10, 2]]
-`))
+	leadPath, err := nt3dcamspec.Compile([]byte(`{"camera_path": {
+	"version": 1,
+	"name": "lead-drone",
+	"duration": "6s",
+	"position": {"points": [[0, 0, 2], [4, 5, 3], [8, 10, 2]]}
+}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,41 +196,37 @@ camera_path:
 	paths := map[string]*nt3dcam.Path{"lead": leadPath}
 	res := SceneResolver(s, paths)
 
-	chasePath, err := nt3dcamspec.Compile([]byte(`
-camera_path:
-  version: 1
-  name: chase-cam
-  duration: 6s
-  position:
-    points: [[-4, -4, 4], [0, 1, 5], [4, 6, 4]]
-  look:
-    - {mode: target, target: "path:lead", from: 0s}
-    - {mode: target, target: "node:beacon", from: 4s, blend: 1s}
-  markers:
-    - {name: lock-beacon, t: 4s}
-`), nt3dcam.WithResolver(res))
+	chasePath, err := nt3dcamspec.Compile([]byte(`{"camera_path": {
+	"version": 1,
+	"name": "chase-cam",
+	"duration": "6s",
+	"position": {"points": [[-4, -4, 4], [0, 1, 5], [4, 6, 4]]},
+	"look": [
+		{"mode": "target", "target": "path:lead", "from": "0s"},
+		{"mode": "target", "target": "node:beacon", "from": "4s", "blend": "1s"}
+	],
+	"markers": [{"name": "lock-beacon", "t": "4s"}]
+}}`), nt3dcam.WithResolver(res))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Verify cyclic path references terminate cleanly and fall back without stack overflow.
-	cycA, err := nt3dcamspec.Compile([]byte(`
-camera_path:
-  version: 1
-  duration: 2s
-  position: {points: [[0, -5, 2], [0, -4, 2]]}
-  look: [{mode: target, target: "path:cycB", fallback: [0, 10, 2]}]
-`))
+	cycA, err := nt3dcamspec.Compile([]byte(`{"camera_path": {
+	"version": 1,
+	"duration": "2s",
+	"position": {"points": [[0, -5, 2], [0, -4, 2]]},
+	"look": [{"mode": "target", "target": "path:cycB", "fallback": [0, 10, 2]}]
+}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cycB, err := nt3dcamspec.Compile([]byte(`
-camera_path:
-  version: 1
-  duration: 2s
-  position: {points: [[2, -5, 2], [2, -4, 2]]}
-  look: [{mode: target, target: "path:cycA", fallback: [2, 10, 2]}]
-`))
+	cycB, err := nt3dcamspec.Compile([]byte(`{"camera_path": {
+	"version": 1,
+	"duration": "2s",
+	"position": {"points": [[2, -5, 2], [2, -4, 2]]},
+	"look": [{"mode": "target", "target": "path:cycA", "fallback": [2, 10, 2]}]
+}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
