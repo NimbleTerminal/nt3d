@@ -84,16 +84,17 @@ packages and files and explains what holds the three renderers together.
   what each demo draws with `examples/demos/internal/demo/testdata`. When a
   picture changes on purpose, look at the pictures the failure writes, then
   record again with `-update-reference`; never to make a failure go away.
-- **The page's and simulator's halves of the host are tested.**
-  Headless Chrome tests in `examples/canvas`, `examples/globe`,
-  `examples/splats`, `examples/shaders`, and `examples/video` (in `task ci`,
-  including TinyGo `-gc=boehm` wasm builds for `canvas` and `globe` when
-  `tinygo` is installed) hold that the browser host draws; they are skipped
-  where no Chrome offers WebGPU, so after touching `host`'s browser code run
-  with `NT3D_BROWSER_TEST=required` (and `task build-tinygo` when touching
-  wasm compatibility). On macOS with an iOS Simulator runtime installed, run
-  `host`'s simulator test with `NT3D_IOS_SIM_TEST=required` after touching
-  `host/ios` or `host`'s iOS code.
+- **The page's and simulator's halves of the host are tested.** Headless
+  Chrome tests in `examples/canvas`, `examples/globe`, `examples/splats`,
+  `examples/shaders`, and `examples/video` (in `task ci`, including TinyGo
+  `-gc=boehm` wasm builds for `canvas` and `globe` when `tinygo` is installed)
+  hold that the browser host draws. They build, serve and load their page
+  through `internal/browsertest`, and hold only what the page should report.
+  They are skipped where no Chrome offers WebGPU, so after touching `host`'s
+  browser code run with `NT3D_BROWSER_TEST=required` (and `task build-tinygo`
+  when touching wasm compatibility). On macOS with an iOS Simulator runtime
+  installed, run `host`'s simulator test with `NT3D_IOS_SIM_TEST=required`
+  after touching `host/ios` or `host`'s iOS code.
 - **What only a device can show is asked of a device.** `task
   build-canvas-web` (or `task build-canvas-ios -- device`) and `task serve-tls`
   put `examples/canvas`, `examples/globe`, or `examples/splats` on a phone or

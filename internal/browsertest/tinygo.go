@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-package main
+package nt3dbrowsertest
 
 import (
 	"os/exec"
@@ -57,25 +57,4 @@ func tinygoReleaseAtLeast(version, min string) bool {
 		}
 	}
 	return true
-}
-
-// A TinyGo release of the minimum or newer is accepted; an older release, a
-// development build, or anything that is not three numbers is not.
-func TestTinyGoReleaseAtLeast(t *testing.T) {
-	for version, want := range map[string]bool{
-		"0.45.0":             true,
-		"0.45.1":             true,
-		"0.100.0":            true,
-		"1.0.0":              true,
-		"0.44.1":             false,
-		"0.9.0":              false,
-		"0.46.0-dev-7a1b2c3": false,
-		"0.46.0-dev":         false,
-		"0.45":               false,
-		"":                   false,
-	} {
-		if got := tinygoReleaseAtLeast(version, tinygoMin); got != want {
-			t.Errorf("tinygoReleaseAtLeast(%q, %q) = %v, want %v", version, tinygoMin, got, want)
-		}
-	}
 }

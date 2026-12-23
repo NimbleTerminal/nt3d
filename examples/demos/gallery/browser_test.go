@@ -3,41 +3,13 @@
 package gallery_test
 
 import (
-	"encoding/json"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
-)
 
-// chrome finds a Chrome to drive: NT3D_CHROME, or where one is usually
-// installed.
-func chrome() string {
-	candidates := []string{
-		os.Getenv("NT3D_CHROME"),
-		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-		"/Applications/Chromium.app/Contents/MacOS/Chromium",
-	}
-	for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"} {
-		if path, err := exec.LookPath(name); err == nil {
-			candidates = append(candidates, path)
-		}
-	}
-	for _, c := range candidates {
-		if c != "" {
-			if _, err := os.Stat(c); err == nil {
-				return c
-			}
-		}
-	}
-	return ""
-}
+	nt3dbrowsertest "nimbleterminal.dev/nt3d/internal/browsertest"
+)
 
 // phone makes the page think it is on one, before the page's own scripts.
 const phone = `<script>
@@ -87,106 +59,27 @@ await fetch('/report', { method: 'POST', body: JSON.stringify({ steps, errors })
 // It needs a Chrome. Without one it is skipped, unless
 // NT3D_BROWSER_TEST=required, which makes that a failure.
 func TestBrowserOpensTheKeyboardOnlyWhenAsked(t *testing.T) {
-	unavailable := func(format string, args ...any) {
-		t.Helper()
-		if os.Getenv("NT3D_BROWSER_TEST") == "required" {
-			t.Fatalf(format, args...)
-		}
-		t.Skipf(format, args...)
-	}
-	browser := chrome()
-	if browser == "" {
-		unavailable("no Chrome found; set NT3D_CHROME to one")
-	}
+	page := nt3dbrowsertest.New(t)
+	page.NoGPU = true
+	page.Flags = []string{"--touch-events=enabled", "--window-size=390,844"}
 
 	// One demo, as task build-web makes it: they share demo.js.
-	site := t.TempDir()
-	demo := filepath.Join(site, "aabb")
-	run := func(env []string, name string, args ...string) string {
-		t.Helper()
-		cmd := exec.Command(name, args...)
-		cmd.Env = append(os.Environ(), env...)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	if err := os.Mkdir(demo, 0o700); err != nil {
+	page.BuildPackage("../cmd/aabb", "aabb")
+	page.Run(nil, "go", "tool", "booba-assets", page.Path("aabb"))
+	page.Copy("../../../web/demo.js", "../../../web/demo.css")
+	html, err := os.ReadFile("../../../web/aabb/index.html")
+	if err != nil {
 		t.Fatal(err)
 	}
-	run([]string{"GOOS=js", "GOARCH=wasm", "CGO_ENABLED=0"}, "go", "build", "-o", filepath.Join(demo, "app.wasm"), "../cmd/aabb")
-	run(nil, "go", "tool", "booba-assets", demo)
-	for from, to := range map[string]string{
-		"../../../web/demo.js":         "demo.js",
-		"../../../web/demo.css":        "demo.css",
-		"../../../web/aabb/index.html": "aabb/index.html",
-		filepath.Join(run(nil, "go", "env", "GOROOT"), "lib", "wasm", "wasm_exec.js"): "aabb/wasm_exec.js",
-	} {
-		data, err := os.ReadFile(from)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.HasSuffix(to, ".html") {
-			page := strings.Replace(string(data), "<head>", "<head>"+phone, 1)
-			data = []byte(strings.Replace(page, "</body>", fingers+"</body>", 1))
-		}
-		if err := os.WriteFile(filepath.Join(site, to), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	touched := strings.Replace(string(html), "<head>", "<head>"+phone, 1)
+	touched = strings.Replace(touched, "</body>", fingers+"</body>", 1)
+	page.Write("aabb/index.html", []byte(touched))
 
 	type report struct {
 		Steps  map[string]bool
 		Errors []string
 	}
-	reports := make(chan report, 1)
-	files := http.FileServer(http.Dir(site))
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/report" {
-			files.ServeHTTP(w, r)
-			return
-		}
-		var rep report
-		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-		if json.Unmarshal(body, &rep) == nil {
-			select {
-			case reports <- rep:
-			default:
-			}
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer server.Close()
-
-	profile, err := os.MkdirTemp("", "nt3d-chrome-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := []string{"--headless=new", "--no-first-run", "--user-data-dir=" + profile, "--touch-events=enabled", "--window-size=390,844"}
-	if runtime.GOOS == "linux" {
-		args = append(args, "--disable-dev-shm-usage")
-		if os.Getenv("GITHUB_ACTIONS") == "true" {
-			args = append(args, "--no-sandbox", "--disable-setuid-sandbox")
-		}
-	}
-	cmd := exec.Command(browser, append(args, server.URL+"/aabb/")...)
-	if err := cmd.Start(); err != nil {
-		unavailable("starting %s: %v", browser, err)
-	}
-	defer func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		for range 20 {
-			if os.RemoveAll(profile) == nil {
-				return
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-	}()
-
-	select {
-	case rep := <-reports:
+	for rep := range nt3dbrowsertest.Reports[report](page, "/aabb/", "every step", 2*time.Minute) {
 		if len(rep.Errors) > 0 {
 			t.Fatalf("the page reported errors: %v", rep.Errors)
 		}
@@ -198,7 +91,6 @@ func TestBrowserOpensTheKeyboardOnlyWhenAsked(t *testing.T) {
 		if !rep.Steps["handled"] {
 			t.Error("a drag did not reach the demo")
 		}
-	case <-time.After(2 * time.Minute):
-		t.Fatal("the page did not finish in two minutes")
+		return
 	}
 }
