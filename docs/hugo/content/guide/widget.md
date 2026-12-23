@@ -68,6 +68,8 @@ Keep forwarding messages to a disposed widget while it's still in the event loop
 
 Each widget opens its own terminal session. To show several on one terminal, create one session and pass it to each with `WithTerminalSession(session)`. Your program then owns the session, and closes it after disposing of the widgets.
 
+Kitty images on one terminal are told apart by number. Widgets and other ntpicture images in a program already draw theirs from one source. To share numbers with something else that places images, give each widget `WithImageIDAllocator(next)`, where every call of `next` returns a positive 24-bit number not yet in use.
+
 ## Terminals and browsers
 
 Kitty graphics are sent directly, or through shared memory where the terminal and program share a machine; ntpicture chooses, and paces the stream so the terminal keeps up. Kitty graphics work over SSH. Glyphs use one pixel column and two pixel rows per character cell, and work in any terminal with color.

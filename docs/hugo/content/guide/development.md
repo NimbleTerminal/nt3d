@@ -220,7 +220,7 @@ The guide is a [Hugo](https://gohugo.io/) site in `docs/hugo`, using the [hugo-b
 
 ## Where it came from
 
-nt3d was extracted from [ntcharts3d](https://github.com/NimbleMarkets/ntcharts3d), keeping the engine and leaving the charts behind. [MIGRATION.md](https://github.com/NimbleTerminal/nt3d/blob/main/MIGRATION.md) describes how ntcharts3d could later be rebuilt on it. Open work is in [ROADMAP.md](https://github.com/NimbleTerminal/nt3d/blob/main/ROADMAP.md).
+nt3d was extracted from [ntcharts3d](https://github.com/NimbleMarkets/ntcharts3d), keeping the engine and leaving the charts behind. Open work is in [ROADMAP.md](https://github.com/NimbleTerminal/nt3d/blob/main/ROADMAP.md).
 
 ## Indirect lighting internals
 
