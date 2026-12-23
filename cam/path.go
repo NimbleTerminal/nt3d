@@ -534,6 +534,22 @@ func (p *Path) ControlPoints() []Vec3d {
 	return slices.Clone(p.cfg.Position.Points)
 }
 
+// ControlPointFractions returns how far along the path each of ControlPoints
+// is, as the fraction of the path's length that TimingSegment.To takes: a
+// segment ending at the i-th fraction arrives at the i-th point. A closed path
+// comes back to its first point, at 0, at 1 as well. The result is nil for
+// InterpBSpline, whose curve does not pass through its points.
+func (p *Path) ControlPointFractions() []float64 {
+	if p.cfg.Position.Interp == InterpBSpline {
+		return nil
+	}
+	out := make([]float64, max(len(p.cfg.Position.Points), len(p.cfg.Position.Knots)))
+	for i := range out {
+		out[i] = p.lut.SpanStart(i) // Span i leaves point i.
+	}
+	return out
+}
+
 // SampleCurve returns count evenly spaced arc-length samples along s in [0, 1]
 // (useful for rendering path polylines in debug overlays and viewports).
 func (p *Path) SampleCurve(count int) []Vec3d {

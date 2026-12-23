@@ -108,6 +108,19 @@ func (l *LUT) Closed() bool { return l.closed }
 // Spans returns the number of cubic spans in l.
 func (l *LUT) Spans() int { return len(l.spans) }
 
+// SpanStart returns the normalized arc-length s in [0, 1] at which span i
+// begins, or for i == Spans() at which the last one ends. It is 0 on a curve
+// without length.
+func (l *LUT) SpanStart(i int) float64 {
+	if l.totalLength == 0 {
+		return 0
+	}
+	if i == len(l.spans) {
+		return 1
+	}
+	return l.cumLen[i*(len(l.cumLen)/len(l.spans))] / l.totalLength
+}
+
 // SampleCount returns the number of entries in the precomputed table.
 func (l *LUT) SampleCount() int { return len(l.cumLen) }
 

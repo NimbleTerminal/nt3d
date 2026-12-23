@@ -521,3 +521,58 @@ func TestPositionIsWhereEvalIs(t *testing.T) {
 		t.Errorf("a nil path is at %v, want the origin, as DefaultCameraState is", got)
 	}
 }
+
+// ControlPointFractions says how far along the path each control point is:
+// timing that ends there arrives at that point, whatever the curve, and a
+// point that is there twice is reached at one place.
+func TestControlPointFractionsArriveAtTheirPoints(t *testing.T) {
+	pts := []Vec3d{{X: 1, Y: 2, Z: 3}, {X: 40, Y: 5}, {X: 40, Y: 5}, {X: 60, Y: -80, Z: 20}, {X: -30, Y: 7, Z: 90}}
+	knots := make([]BezierKnot, len(pts))
+	for i, p := range pts {
+		knots[i] = BezierKnot{P: p, In: p.Add(Vec3d{X: -9, Z: 4}), Out: p.Add(Vec3d{X: 9, Z: -4})}
+	}
+	for name, track := range map[string]PositionTrack{
+		"Catmull-Rom":          {Points: pts},
+		"Catmull-Rom, closed":  {Points: pts, Closed: true},
+		"straight":             {Interp: InterpLinear, Points: pts},
+		"Bezier":               {Interp: InterpBezier, Knots: knots},
+		"Bezier, closed":       {Interp: InterpBezier, Knots: knots, Closed: true},
+		"one point":            {Points: pts[:1]},
+		"two points":           {Points: pts[:2]},
+		"a path that is still": {Points: pts[1:3]},
+	} {
+		cfg := PathConfig{Duration: time.Second, Position: track}
+		p, err := NewPath(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at, want := p.ControlPointFractions(), p.ControlPoints()
+		if len(at) != len(want) {
+			t.Fatalf("%s: %d fractions for %d points", name, len(at), len(want))
+		}
+		for i, s := range at {
+			if i > 0 && s < at[i-1] {
+				t.Errorf("%s: point %d at %g comes before the one it follows, at %g", name, i, s, at[i-1])
+			}
+			cfg.Timing.Segments = []TimingSegment{{To: s, Over: time.Second}}
+			there, err := NewPath(cfg)
+			if err != nil {
+				t.Fatalf("%s: timing to point %d, at %g: %v", name, i, s, err)
+			}
+			if d := there.Position(time.Second).Sub(want[i]).Len(); d > 1e-9 {
+				t.Errorf("%s: timing to %g arrives %g from point %d", name, s, d, i)
+			}
+		}
+		if last := at[len(at)-1]; !track.Closed && p.TotalLength() > 0 && last != 1 {
+			t.Errorf("%s: an open path ends at %g, want 1", name, last)
+		}
+	}
+
+	bspline, err := NewPath(PathConfig{Duration: time.Second, Position: PositionTrack{Interp: InterpBSpline, Points: pts}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at := bspline.ControlPointFractions(); at != nil {
+		t.Errorf("a B-spline does not pass its points, but says it does at %v", at)
+	}
+}

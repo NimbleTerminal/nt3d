@@ -6,7 +6,7 @@
 
 | Package | Description |
 | :--- | :--- |
-| `nimbleterminal.dev/nt3d/cam` (`nt3dcam`) | Precompiled `Path`, `CameraState`, `Eval` / `EvalWith` / `EvalOverrides`, `Blend`, `Switch`, and `FitRect` |
+| `nimbleterminal.dev/nt3d/cam` (`nt3dcam`) | Precompiled `Path`, `CameraState`, `Eval` / `EvalWith` / `EvalOverrides`, `Position`, `ControlPointFractions`, `Blend`, `Switch`, and `FitRect` |
 | `nimbleterminal.dev/nt3d/cam/spec` (`nt3dcamspec`) | JSON `camera_path` v1 parser, validator, JSON Schema (`ntcamera.schema.json`), and round-trip marshaler |
 | `nimbleterminal.dev/nt3d/cam/curve` (`nt3dcurve`) | Centripetal Catmull-Rom ($\alpha = 0.5$), cubic Bézier/Hermite, clamped/periodic B-splines, and Gauss-Legendre arc-length LUT |
 | `nimbleterminal.dev/nt3d/cam/frames` (`nt3dframes`) | Unit XYZW quaternions (`Slerp`, $C^1$ `Squad`), `LookRotation`, and twist-free Hanson & Ma parallel-transport (Bishop) frames |
