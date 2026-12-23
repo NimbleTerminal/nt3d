@@ -135,7 +135,7 @@ Used identically by `timing` segments, `look` blends, `roll`, and `lens` scalar/
 - `"smoothstep"`: $3u^2 - 2u^3$.
 - `"smootherstep"`: $6u^5 - 15u^4 + 10u^3$.
 - `"hold"`: step function ($f(u) = 0$ for $u < 1$, $f(1) = 1$).
-- `[x1, y1, x2, y2]`: custom CSS `cubic-bezier(x1, y1, x2, y2)` with $x_1, x_2 \in [0, 1]$ (overshoot $y_1, y_2 \notin [0, 1]$ permitted for scalar tracks; clamped to $[0, 1]$ for normalized arc-length $s$).
+- `[x1, y1, x2, y2]`: custom CSS `cubic-bezier(x1, y1, x2, y2)` with $x_1, x_2 \in [0, 1]$ (overshoot $y_1, y_2 \notin [0, 1]$ permitted for scalar tracks as long as the value stays one the track allows, so an aperture may not dip below `0`; clamped to $[0, 1]$ for normalized arc-length $s$).
 
 When interpolating a keyframe list `[{t, v, ease}, ...]`, the `ease` field on keyframe `i + 1` governs the transition over $[t_i, t_{i+1}]$ (how the value arrives at `(t_{i+1}, v_{i+1})` from `(t_i, v_i)`, matching timing segments `{to, over, ease}`). Any `ease` on the initial keyframe `0` is ignored; before `t_0` the track clamps to `v_0`, and after `t_{n-1}` it clamps to `v_{n-1}`.
 

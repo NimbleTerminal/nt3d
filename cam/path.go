@@ -237,7 +237,8 @@ type LookSegment struct {
 
 // LensTrack holds keyframed optical parameters and static or keyframed clip
 // planes. FovY stores vertical field of view in radians; empty FovY defaults to
-// DefaultFovY. Set either static Near (or NearKeys) and either static Far (or
+// DefaultFovY. An easing may overshoot its keyframes, but not leave the values
+// a track allows. Set either static Near (or NearKeys) and either static Far (or
 // FarKeys), never both at once.
 type LensTrack struct {
 	FovY      []Keyframe // Vertical FOV in radians.
@@ -730,6 +731,24 @@ func compileScalarKeys(name string, keys []Keyframe, checkVal func(float64) erro
 	for i, k := range out {
 		if err := checkVal(k.V); err != nil {
 			return nil, fmt.Errorf("nt3dcam: %s keyframe %d: %w", name, i, err)
+		}
+		if i == 0 {
+			continue
+		}
+		// An easing that overshoots goes past the two keyframes it joins.
+		lo, hi := k.Ease.Range()
+		for _, w := range [2]float64{lo, hi} {
+			if w >= 0 && w <= 1 {
+				continue
+			}
+			v := out[i-1].V + w*(k.V-out[i-1].V)
+			err := checkVal(v)
+			if err == nil && (math.IsNaN(v) || math.IsInf(v, 0)) {
+				err = fmt.Errorf("value is not finite")
+			}
+			if err != nil {
+				return nil, fmt.Errorf("nt3dcam: %s: the easing into keyframe %d overshoots: %w", name, i, err)
+			}
 		}
 	}
 	return out, nil

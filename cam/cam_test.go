@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -574,5 +575,46 @@ func TestControlPointFractionsArriveAtTheirPoints(t *testing.T) {
 	}
 	if at := bspline.ControlPointFractions(); at != nil {
 		t.Errorf("a B-spline does not pass its points, but says it does at %v", at)
+	}
+}
+
+// An easing curve may overshoot, but not take a lens where no lens can be: a
+// path whose keyframes are sound and whose easing leaves the range between
+// them is refused, and one that is accepted stays in range at every moment.
+func TestEasingKeepsTheLensInRange(t *testing.T) {
+	const end = 4 * time.Second
+	keys := func(from, to float64, y1, y2 float64) []Keyframe {
+		return []Keyframe{{V: from}, {T: end, V: to, Ease: EaseSpec{Kind: EaseCubicBezier, P: [4]float64{0.4, y1, 0.6, y2}}}}
+	}
+	for _, tc := range []struct {
+		name string
+		lens LensTrack
+		want string // In the error; empty where the path is sound.
+	}{
+		{"a field of view that dips and recovers", LensTrack{FovY: keys(0.35, 1.05, -1.5, 2.5)}, ""},
+		{"a field of view below zero", LensTrack{FovY: keys(0.35, 1.05, -4, 1)}, "lens.fov"},
+		{"a field of view past half a turn", LensTrack{FovY: keys(1.8, 3, 0, 4)}, "lens.fov"},
+		{"an aperture below zero", LensTrack{Aperture: keys(1, 8, -1.5, 2.5)}, "lens.aperture"},
+		{"a focus distance below zero", LensTrack{FocusDist: keys(9, 2, 0, 4)}, "lens.focus_dist"},
+		{"a near plane below zero", LensTrack{NearKeys: keys(0.1, 3, -1, 1)}, "lens.near"},
+		{"a far plane below zero", LensTrack{FarKeys: keys(10, 300, -1, 1)}, "lens.far"},
+		{"an aperture past all numbers", LensTrack{Aperture: keys(1, 1e10, 1, 1e300)}, "lens.aperture"},
+	} {
+		p, err := NewPath(PathConfig{Duration: end, Position: PositionTrack{Points: []Vec3d{{}}}, Lens: tc.lens})
+		if tc.want != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s: NewPath gave error %v, want one about %s", tc.name, err, tc.want)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		for ts := time.Duration(0); ts <= end; ts += end / 1000 {
+			if s := p.Eval(ts); !(s.FovY > 0 && s.FovY < math.Pi) {
+				t.Fatalf("%s: the field of view is %g at %v", tc.name, s.FovY, ts)
+			}
+		}
 	}
 }

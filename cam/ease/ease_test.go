@@ -4,6 +4,7 @@ package nt3dease
 
 import (
 	"math"
+	"math/rand/v2"
 	"testing"
 	"time"
 )
@@ -79,5 +80,33 @@ func TestSampleKeyframes(t *testing.T) {
 		if math.Abs(got-tc.want) > 1e-12 {
 			t.Errorf("Sample(%v) = %g, want %g", tc.t, got, tc.want)
 		}
+	}
+}
+
+// Range is the least and greatest value of the curve: nothing Eval gives lies
+// outside, and Eval comes to both ends.
+func TestRangeHoldsTheWholeCurve(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	specs := []Spec{{Kind: Linear}, {Kind: Ease}, {Kind: EaseInOut}, {Kind: Smootherstep}, {Kind: Hold}}
+	for range 500 {
+		specs = append(specs, Spec{Kind: CubicBezier, P: [4]float64{r.Float64(), r.Float64()*8 - 4, r.Float64(), r.Float64()*8 - 4}})
+	}
+	for _, s := range specs {
+		lo, hi := s.Range()
+		least, most := math.Inf(1), math.Inf(-1)
+		for i := range 4001 {
+			v := s.Eval(float64(i) / 4000)
+			least, most = min(least, v), max(most, v)
+		}
+		if least < lo-1e-12 || most > hi+1e-12 || least > lo+0.01 || most < hi-0.01 {
+			t.Errorf("%+v: Range is [%g, %g], Eval gives [%g, %g]", s, lo, hi, least, most)
+		}
+	}
+}
+
+// A curve too steep for its values to be numbers is not a valid one.
+func TestValidateRefusesACurveThatOverflows(t *testing.T) {
+	if err := (Spec{Kind: CubicBezier, P: [4]float64{0.3, 1e308, 0.6, -1e308}}).Validate(); err == nil {
+		t.Error("Validate took a curve whose values are not finite")
 	}
 }

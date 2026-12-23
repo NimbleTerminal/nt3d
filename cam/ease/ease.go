@@ -34,7 +34,8 @@ type Spec struct {
 }
 
 // Validate checks that s is well-formed (for CubicBezier, finite control points
-// with x1, x2 in [0, 1] so X(s) is monotonic on [0, 1]).
+// with x1, x2 in [0, 1] so X(s) is monotonic on [0, 1], and y1, y2 small enough
+// for the curve to be computed).
 func (s Spec) Validate() error {
 	switch s.Kind {
 	case Linear, Ease, EaseIn, EaseOut, EaseInOut, Smoothstep, Smootherstep, Hold:
@@ -47,6 +48,9 @@ func (s Spec) Validate() error {
 		}
 		if s.P[0] < 0 || s.P[0] > 1 || s.P[2] < 0 || s.P[2] > 1 {
 			return fmt.Errorf("nt3dease: cubic-bezier x control points [%g, %g] must be in [0, 1]", s.P[0], s.P[2])
+		}
+		if lo, _ := s.Range(); math.IsInf(lo, 0) {
+			return fmt.Errorf("nt3dease: cubic-bezier y control points [%g, %g] are too large", s.P[1], s.P[3])
 		}
 		return nil
 	default:
@@ -84,6 +88,35 @@ func (s Spec) Eval(u float64) float64 {
 	default:
 		return u
 	}
+}
+
+// Range returns the least and greatest value Eval gives. Both ends of the curve,
+// 0 and 1, are in it; only a CubicBezier can overshoot them. It is infinite for
+// one too steep to compute.
+func (s Spec) Range() (lo, hi float64) {
+	x1, y1, x2, y2 := s.P[0], s.P[1], s.P[2], s.P[3]
+	if s.Kind != CubicBezier || (x1 == y1 && x2 == y2) {
+		return 0, 1
+	}
+	// Y(p) = ((a*p+b)*p + c)*p turns where 3a*p^2 + 2b*p + c = 0.
+	c := 3 * y1
+	b := 3*(y2-y1) - c
+	a := 1 - c - b
+	disc := b*b - 3*a*c
+	if math.IsNaN(disc) || math.IsInf(disc, 0) {
+		return math.Inf(-1), math.Inf(1)
+	}
+	lo, hi = 0, 1
+	if disc >= 0 {
+		q := -(b + math.Copysign(math.Sqrt(disc), b))
+		for _, p := range [2]float64{q / (3 * a), c / q} {
+			if p > 0 && p < 1 {
+				y := ((a*p+b)*p + c) * p
+				lo, hi = min(lo, y), max(hi, y)
+			}
+		}
+	}
+	return lo, hi
 }
 
 // Derivative returns df/du at u in (0, 1), used to determine motion sign (ds/dt).

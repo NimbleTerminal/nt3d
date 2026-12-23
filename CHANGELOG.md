@@ -20,6 +20,7 @@
 - `nt3dcamscene.SceneResolver`: paths that look at each other, or at themselves, no longer evaluate each other's looks. Each look fading into the next multiplied the time of one `Eval` by about ten, so a path with five took 0.8 s a frame. The new `Path.Position` gives a path's place alone, for resolvers of your own.
 - `nt3d/cam`: a camera that looks along a closed path no longer snaps in roll where the loop begins again, by 27 degrees on one that climbs and dives. The roll is spread over the whole loop, so such a camera is rolled a little differently on the way; open paths, and closed ones that stay level, are as they were.
 - `nt3d/cam`: a camera that looks along a curve out and straight back stays level when it turns about. Rounding chose how far it rolled, so nearly half of such paths came back tilted by more than 5 degrees.
+- `nt3d/cam`: a path whose easing takes the lens out of range is an error. A `cubic-bezier` that overshoots could make an aperture, focus distance or clip plane negative, or a field of view one that no camera has, for part of the way.
 
 ### Breaking changes
 
@@ -41,6 +42,7 @@ A malformed document is an error that names the place. The parser filled in, cut
 | A `null`, a field given twice, a name in the wrong case | skipped, the last one used, accepted | errors |
 | An empty `look`, or an empty list in `lens` | ignored | an error; leave the field out |
 | A look's field that belongs to another mode, a `fallback` beside a `point`, `sensor_height` without `focal_length` | ignored | an error; remove it |
+| An easing that takes the field of view, aperture, focus distance or a clip plane out of range, also in `nt3dcam.NewPath` | evaluated as it came | an error; overshoot less |
 
 ### Changed
 
