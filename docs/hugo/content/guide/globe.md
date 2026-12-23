@@ -114,7 +114,9 @@ pos := nt3dcam.PositionTrack{
 }
 timing, err := nt3dcam.HeightTiming(pos, 10*time.Second, nt3dcamscene.ENUHeightFunc(city))
 prelim, err := nt3dcam.NewPath(nt3dcam.PathConfig{
-    Frame: nt3dcam.FrameENU, Duration: 10 * time.Second, Position: pos, Timing: timing,
+    Frame:    nt3dcam.FrameENU,
+    Origin:   &nt3dcam.GeoOrigin{LatDeg: city.Origin.Lat, LonDeg: city.Origin.Lon, AltM: city.Origin.Height},
+    Duration: 10 * time.Second, Position: pos, Timing: timing,
 })
 nearKeys, farKeys := nt3dcamscene.ScheduleENUClipPlanes(prelim, city)
 ```

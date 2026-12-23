@@ -8,11 +8,12 @@
 | :--- | :--- |
 | `nimbleterminal.dev/nt3d/cam` (`nt3dcam`) | Precompiled `Path`, `CameraState`, `Eval` / `EvalWith` / `EvalOverrides`, `Position`, `ControlPointFractions`, `Blend`, `Switch`, and `FitRect` |
 | `nimbleterminal.dev/nt3d/cam/spec` (`nt3dcamspec`) | JSON `camera_path` v1 parser, validator, JSON Schema (`ntcamera.schema.json`), and round-trip marshaler |
+| `nimbleterminal.dev/nt3d/cam/scene` (`nt3dcamscene`) | Joins paths to a scene: `CameraFromState` and `StateFromCamera`, `SceneResolver`, geodetic waypoints and clip-plane schedules, and `AppendCameraPathOverlay` |
 | `nimbleterminal.dev/nt3d/cam/curve` (`nt3dcurve`) | Centripetal Catmull-Rom ($\alpha = 0.5$), cubic Bézier/Hermite, clamped/periodic B-splines, and Gauss-Legendre arc-length LUT |
-| `nimbleterminal.dev/nt3d/cam/frames` (`nt3dframes`) | Unit XYZW quaternions (`Slerp`, $C^1$ `Squad`), `LookRotation`, and twist-free Hanson & Ma parallel-transport (Bishop) frames |
+| `nimbleterminal.dev/nt3d/cam/frames` (`nt3dframes`) | Unit XYZW quaternions (`Slerp`, $C^1$ `Squad`), `LookRotation`, twist-free Hanson & Ma parallel-transport (Bishop) frames, and `Level` ones |
 | `nimbleterminal.dev/nt3d/cam/ease` (`nt3dease`) | CSS `cubic-bezier` presets & custom curves, `smoothstep`, `smootherstep`, `hold`, and $O(\log n)$ scalar keyframe tracks |
 
-All five packages depend **only on the Go standard library and `nt3d/math`**.
+All of them but `cam/scene`, which imports the engine, depend **only on the Go standard library and `nt3d/math`**.
 
 ## Quickstart
 
@@ -60,8 +61,8 @@ Measured with `go test -bench=. -benchmem ./cam` on an **Apple M5 Max** (`darwin
 | `BenchmarkEval/Points_10` | 10 | **192.9 ns** | 0 B | 0 |
 | `BenchmarkEval/Points_100` | 100 | **206.6 ns** (0.21 µs) | 0 B | 0 |
 | `BenchmarkEval/Points_1000` | 1,000 | **227.0 ns** | 0 B | 0 |
-| `BenchmarkNewPath/Points_10` | 10 | 12.3 µs | 21.5 KB | 24 |
-| `BenchmarkNewPath/Points_100` | 100 | 126.6 µs | 195.0 KB | 24 |
-| `BenchmarkNewPath/Points_1000` | 1,000 | 1.27 ms | 1.89 MB | 24 |
+| `BenchmarkNewPath/Points_10` | 10 | 12.3 µs | 21.8 KB | 25 |
+| `BenchmarkNewPath/Points_100` | 100 | 126.6 µs | 197.8 KB | 25 |
+| `BenchmarkNewPath/Points_1000` | 1,000 | 1.27 ms | 1.92 MB | 25 |
 
 See [SPEC.md](SPEC.md) for the complete `camera_path` v1 specification and [DECISIONS.md](DECISIONS.md) for convention rationale.

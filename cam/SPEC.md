@@ -10,7 +10,7 @@ A `camera_path` document is **pure data** — never a scripting language. Dynami
 
 1. **Orthogonal tracks**: spatial geometry (`position`), speed profile (`timing`), aim (`look` + `roll`), and optics (`lens`) are independent tracks evaluated at absolute time $t$. Changing easing never warps the spatial path; editing control points never breaks constant-speed pacing.
 2. **Arc-length parameterization**: every position curve is parameterized by normalized arc-length $s \in [0, 1]$, precomputed at load time. Linear timing produces genuinely constant world-space speed.
-3. **Twist-free framing & quaternion orientation**: tangent orientation uses **parallel-transport (Bishop) frames** (never Frenet-Serret frames, which flip at inflection points), and all orientations are represented and blended as unit XYZW quaternions in `float64` (never Euler angles).
+3. **Twist-free framing & quaternion orientation**: tangent orientation uses **parallel-transport (Bishop) frames** (never Frenet-Serret frames, which flip at inflection points), or level ones where a look asks for them, and all orientations are represented and blended as unit XYZW quaternions in `float64` (never Euler angles).
 4. **Pure, deterministic evaluation**: `Eval(t)` is a pure function of `(spec, t, resolver)` in `float64`, producing identical results across live playback, timeline scrubbing, multi-viewport sync, and offline rendering.
 
 ---
@@ -31,13 +31,13 @@ A `camera_path` document is **pure data** — never a scripting language. Dynami
 - **`frame`** (`"scene"` default, or `"enu"`):
   - `"scene"`: scene-local meters.
   - `"enu"`: local tangent East-North-Up meters (`+X` East, `+Y` North, `+Z` Up) anchored at `origin: {lat, lon, alt}` (WGS84 degrees and ellipsoidal meters).
-- **`up`**: world up unit vector `[x, y, z]`, defaulting to **`[0, 0, 1]` (`+Z`)**, which matches `nt3d`, Blender, and `enu`. Unrotated Y-up glTF scenes may set `up: [0, 1, 0]`.
+- **`up`**: the world's up `[x, y, z]`, of any length, defaulting to **`[0, 0, 1]` (`+Z`)**, which matches `nt3d`, Blender, and `enu`. Unrotated Y-up glTF scenes may set `up: [0, 1, 0]`.
 
 ---
 
 ## 3. Document Structure
 
-A spec is a **JSON** document, either wrapped in a top-level `camera_path` object (canonical) or at the root object when embedded inside a larger scene/Nebula node config. A field that this page does not name is an error, and so is one that is `null`, given twice, or without meaning where it stands, such as `interp` on a `tangent` look. The JSON Schema `ntcamera.schema.json` holds the same rules.
+A spec is a **JSON** document, either wrapped in a top-level `camera_path` object (canonical) or at the root object when embedded inside a larger scene/Nebula node config. A field that this page does not name is an error, and so is one that is `null`, given twice, or without meaning where it stands, such as `interp` on a `tangent` look. A document is at most 1 MiB. The JSON Schema `ntcamera.schema.json` holds the same rules for the shape of a document; those that weigh one value against another, such as the order of times, only `Parse` checks.
 
 ```json
 {
@@ -82,11 +82,11 @@ A spec is a **JSON** document, either wrapped in a top-level `camera_path` objec
 
 | Field | Values | Default |
 | :--- | :--- | :--- |
-| `name` | an identifier | none |
+| `name` | any text | none |
 | `frame` | `"scene"`, `"enu"` | `"scene"` |
-| `origin` | `{"lat": 40.7411, "lon": -73.9897, "alt": 10.0}`; required when `frame` is `"enu"` | none |
-| `up` | the world's up, a unit vector | `[0, 0, 1]` |
-| `duration` | the total nominal duration, above zero; `0` is allowed for a static one-point camera | required |
+| `origin` | `{"lat": 40.7411, "lon": -73.9897, "alt": 10.0}`, where `alt` may be left out for `0`; required when `frame` is `"enu"`, and without effect otherwise | none |
+| `up` | the world's up, of any length | `[0, 0, 1]` |
+| `duration` | the total nominal duration; with `0` the camera rests where `timing` starts | required |
 | `loop` | `"none"`, `"loop"`, `"pingpong"` | `"none"` |
 | `position.interp` | `"catmull-rom-centripetal"`, `"bezier"`, `"bspline"`, `"linear"` | `"catmull-rom-centripetal"` |
 | `position.closed` | `true` for a closed loop | `false` |
@@ -109,38 +109,40 @@ If $D = 0$, $t_{\text{eff}} = 0$.
 ### 4.2 Position Track (`position`)
  Evaluates at normalized arc-length $s \in [0, 1]$:
 - **`catmull-rom-centripetal`** *(default)*: interpolating spline through `points` ($N \ge 1$; $N=1$ is stationary, $N=2$ is linear) with knot exponent $\alpha = 0.5$ (Yuksel et al. 2011). Guarantees no cusps or self-intersections within spans. Open paths reflect endpoint chords; `closed: true` ($N \ge 3$) wraps cyclically.
-- **`bezier`**: piecewise cubic Bézier curve through `knots` ($N \ge 2$). Each knot specifies:
+- **`bezier`**: piecewise cubic Bézier curve through `knots` ($N \ge 1$; $N=1$ is stationary, and `closed: true` takes $N \ge 2$). Each knot specifies:
   - `p`: `[x, y, z]` anchor point, plus either:
-  - explicit world-space handles `in: [x, y, z]` and `out: [x, y, z]` (omitted handles default to `p`), **or**
+  - explicit world-space handles `in: [x, y, z]` and `out: [x, y, z]`, **or**
   - Hermite tangents `tangent_in: [vx, vy, vz]` and `tangent_out: [vx, vy, vz]`, mapped via $\text{out} = p + \text{tangent\_out}/3$ and $\text{in} = p - \text{tangent\_in}/3$.
-- **`bspline`**: uniform clamped cubic B-spline ($N \ge 1$; $N < 4$ reduces degree to $N-1$) $C^2$-approximating interior `points` while clamping endpoints to `points[0]` and `points[N-1]` (or periodic uniform cubic B-spline when `closed: true`).
+
+  Each side of a knot takes one or the other, and is at `p` where it has neither.
+- **`bspline`**: uniform clamped cubic B-spline ($N \ge 1$; $N < 4$ reduces degree to $N-1$) $C^2$-approximating interior `points` while clamping endpoints to `points[0]` and `points[N-1]` (or periodic uniform cubic B-spline when `closed: true`, with $N \ge 3$).
 - **`linear`**: piecewise linear polyline through `points`.
 
-At load time, the curve builds a monotonic arc-length lookup table $(u_k, L_k)$ so $s \in [0, 1]$ maps to total distance $s \cdot L_{\text{total}}$ with constant-speed travel. Zero-length curves ($L_{\text{total}} = 0$) evaluate to `points[0]` for all $s$.
+At load time, the curve builds a monotonic arc-length lookup table $(u_k, L_k)$ so $s \in [0, 1]$ maps to total distance $s \cdot L_{\text{total}}$ with constant-speed travel. Zero-length curves ($L_{\text{total}} = 0$) evaluate to their first point for all $s$.
 
 ### 4.3 Timing Track (`timing`)
 Maps $t_{\text{eff}} \to s \in [0, 1]$:
 - **Default** (when `timing` or its `segments` are omitted): linear constant speed from $s = \text{start}$ (default `0`) at $t = 0$ to $s = 1$ at $t = D$ (`[{to: 1.0, over: duration, ease: linear}]`).
 - **`timing` as a list of segments** `[{to, over, ease}, ...]` (or `{start, segments}`):
   - Segment $k$ spans $[T_k, T_k + \text{over}_k]$ where $T_0 = 0$ and $T_{k+1} = T_k + \text{over}_k$, interpolating from $s_k$ ($s_0 = \text{start}$, default `0`) to $s_{k+1} = \text{to}_k \in [0, 1]$ using `ease`.
-  - For $t_{\text{eff}}$ after the last segment's end time, $s$ holds the final segment's `to`.
+  - For $t_{\text{eff}}$ after the last segment's end time, $s$ holds the final segment's `to`. What segments have past `duration` is not reached.
 
 ### 4.4 Easing (`ease`)
 Used identically by `timing` segments, `look` blends, `roll`, and `lens` scalar/quaternion keyframes:
-- `"linear"` *(default for keyframes and default timing)*: $f(u) = u$.
+- `"linear"` *(default for keyframes and timing segments)*: $f(u) = u$.
 - `"ease"`: CSS `cubic-bezier(0.25, 0.1, 0.25, 1.0)`.
 - `"ease-in"`: CSS `cubic-bezier(0.42, 0.0, 1.0, 1.0)`.
 - `"ease-out"`: CSS `cubic-bezier(0.0, 0.0, 0.58, 1.0)`.
-- `"ease-in-out"`: CSS `cubic-bezier(0.42, 0.0, 0.58, 1.0)`.
+- `"ease-in-out"` *(default for `blend_ease`)*: CSS `cubic-bezier(0.42, 0.0, 0.58, 1.0)`.
 - `"smoothstep"`: $3u^2 - 2u^3$.
 - `"smootherstep"`: $6u^5 - 15u^4 + 10u^3$.
 - `"hold"`: step function ($f(u) = 0$ for $u < 1$, $f(1) = 1$).
-- `[x1, y1, x2, y2]`: custom CSS `cubic-bezier(x1, y1, x2, y2)` with $x_1, x_2 \in [0, 1]$ (overshoot $y_1, y_2 \notin [0, 1]$ permitted for scalar tracks as long as the value stays one the track allows, so an aperture may not dip below `0`; clamped to $[0, 1]$ for normalized arc-length $s$).
+- `[x1, y1, x2, y2]`: custom CSS `cubic-bezier(x1, y1, x2, y2)` with $x_1, x_2 \in [0, 1]$ (overshoot $y_1, y_2 \notin [0, 1]$ permitted for scalar tracks as long as the value stays one the track allows, so an aperture may not dip below `0`; clamped to $[0, 1]$ for normalized arc-length $s$, and for rotations: `look` blends and keyframes).
 
 When interpolating a keyframe list `[{t, v, ease}, ...]`, the `ease` field on keyframe `i + 1` governs the transition over $[t_i, t_{i+1}]$ (how the value arrives at `(t_{i+1}, v_{i+1})` from `(t_i, v_i)`, matching timing segments `{to, over, ease}`). Any `ease` on the initial keyframe `0` is ignored; before `t_0` the track clamps to `v_0`, and after `t_{n-1}` it clamps to `v_{n-1}`.
 
 ### 4.5 Orientation Track (`look` & `roll`)
-`look` is a non-empty time-ordered list of segments (`from` non-decreasing, first segment `from: 0s`). If `look` is omitted, it defaults to `[{mode: tangent, from: 0s}]` when the path has non-zero length, or looking along `+Y` (horizontal North in Z-up) when stationary.
+`look` is a non-empty time-ordered list of segments (`from` non-decreasing). The first applies from the start, whatever its `from` and `blend`. If `look` is omitted, it defaults to `[{mode: tangent, from: 0s}]` when the path has non-zero length, or looking along `+Y` (horizontal North in Z-up) when stationary.
 
 1. **`mode: "target"`**:
    - Specifies either `point: [x, y, z]` (literal coordinates in `frame`) or `target: "<scheme>:<id>"` (`node:<name>`, `panel:<id>`, `path:<name>`).
@@ -183,9 +185,9 @@ Optional list of `{name: string, t: duration}` pairs with unique non-empty names
 Target strings in `look` use `<scheme>:<identifier>`:
 - `node:<name>`: world-space origin/pivot of a named scene node (e.g. `"node:island"`).
 - `panel:<id>`: center of a spatial `ntlayout` panel (e.g. `"panel:telemetry"`).
-- `path:<name>`: position evaluated on another named camera/object path at the same timestamp $t$ (e.g. `"path:lead-craft"`).
+- `path:<name>`: position evaluated on another named camera/object path at the same moment (e.g. `"path:lead-craft"`).
 
-If a reference is unresolved at `Eval(t)` (or `Resolver` is `nil`), `look` falls back deterministically to `fallback` (`[x, y, z]` if provided on the segment, otherwise `[0, 0, 0]`) without panicking or mutating state.
+A resolver is asked for the target at $t_{\text{eff}}$, the wrapped time of the path that looks. If a reference is unresolved at `Eval(t)` (or `Resolver` is `nil`), `look` falls back deterministically to `fallback` (`[x, y, z]` if provided on the segment, otherwise `[0, 0, 0]`) without panicking or mutating state.
 
 ---
 

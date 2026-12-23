@@ -459,7 +459,7 @@ move to Done with their commit; git history has the details.
   centripetal Catmull-Rom, cubic Bézier, clamped/periodic B-splines,
   Gauss-Legendre arc-length parameterization, `C¹` `Squad` and `Slerp`, Hanson &
   Ma Bishop parallel-transport tangent steering, causal `look` crossfades,
-  banking `roll`, keyframed `fov` / `focal_mm` / `ortho_scale` / DoF hints, and
+  banking `roll`, keyframed `fov` / `focal_length` / DoF hints, and
   timeline markers. `Camera.Origin` / `WorldEye`, `Frame.Origin`,
   `Scene.SetNodeOrigin` / `NodeOrigin` / `NodeWorldPosition`, and
   `Hit.WorldPosition` subtract `Camera.Origin` in `float64` before `float32`

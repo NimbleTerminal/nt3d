@@ -31,7 +31,7 @@ type EaseSpec struct {
 	Bezier *[4]float64 // [x1, y1, x2, y2] when custom cubic-bezier is used.
 }
 
-// Document wraps a top-level `camera_path:` root object.
+// Document wraps a top-level `camera_path` root object.
 type Document struct {
 	CameraPath CameraPath `json:"camera_path"`
 }

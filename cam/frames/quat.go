@@ -2,7 +2,7 @@
 
 // Package nt3dframes implements float64 camera orientation primitives:
 // unit XYZW quaternions, slerp and Shoemake squad keyframe tracks, look-at
-// framing, and Hanson & Ma (1995) parallel-transport curve frames.
+// framing, and curve frames: Hanson & Ma (1995) parallel-transport and level ones.
 package nt3dframes
 
 import (

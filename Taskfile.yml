@@ -541,7 +541,7 @@ tasks:
     cmds: ["bin/nt3d-tiles {{.CLI_ARGS}}"]
 
   campath:
-    desc: Fly declarative YAML camera paths (flythrough, orbit, switcher) with 3D frustum overlays
+    desc: Fly declarative JSON camera paths (flythrough, orbit, switcher) with 3D frustum overlays
     deps: [{task: build:demo, vars: {NAME: campath}}]
     cmds: ["bin/nt3d-campath {{.CLI_ARGS}}"]
 

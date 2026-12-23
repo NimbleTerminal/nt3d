@@ -5,7 +5,7 @@
 //
 // A Path separates spatial curve geometry (PositionTrack, arc-length
 // parameterized at load time), speed profile (TimingTrack), orientation
-// (LookSegment with target tracking, parallel-transport curve tangents, or
+// (LookSegment with target tracking, twist-free or level curve tangents, or
 // slerp/squad quaternion keyframes, plus roll), and optics (LensTrack).
 //
 // Calling Path.Eval or Path.EvalWith at any timestamp t is stateless,

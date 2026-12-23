@@ -157,8 +157,9 @@ type TimingSegment struct {
 	Ease EaseSpec
 }
 
-// TimingTrack maps wrapped time t in [0, Duration] to normalized arc-length s in [0, 1].
-// Empty Segments defaults to constant speed from 0 to 1 over PathConfig.Duration.
+// TimingTrack maps wrapped time t in [0, Duration] to normalized arc-length s in
+// [0, 1]. Empty Segments defaults to constant speed from Start to 1 over
+// PathConfig.Duration.
 type TimingTrack struct {
 	Start    float64
 	Segments []TimingSegment
@@ -203,7 +204,7 @@ type LookMode uint8
 // Supported camera orientation modes.
 const (
 	LookTarget    LookMode = iota // Aim local -Z at a literal point or resolved reference.
-	LookTangent                   // Align local -Z with the curve's parallel-transport frame.
+	LookTangent                   // Aim local -Z along the curve, twist-free or level.
 	LookKeyframes                 // Interpolate explicit unit-quaternion keyframes.
 )
 
@@ -303,8 +304,8 @@ func WithResolver(r Resolver) Option {
 	return func(o *buildOptions) { o.resolver = r }
 }
 
-// WithSamplesPerSpan sets the arc-length and parallel-transport table density
-// per curve span (default 32 when <= 0).
+// WithSamplesPerSpan sets the density of the arc-length and frame tables per
+// curve span (default 32 when <= 0).
 func WithSamplesPerSpan(n int) Option {
 	return func(o *buildOptions) { o.samplesPerSpan = n }
 }

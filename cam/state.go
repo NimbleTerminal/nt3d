@@ -21,8 +21,8 @@ const DefaultSensorHeightMM = 24.0
 // Pos is in world/frame meters. Rot is a unit XYZW camera-to-world quaternion
 // where local +X is right, +Y is up, and -Z is forward. FovY is vertical field
 // of view in radians. FocusDist (meters) and Aperture (f-number, e.g. 2.8; 0
-// means pinhole/disabled) describe depth of field. Near and Far are static clip
-// distances in meters (0 defers to host automatic clipping).
+// means pinhole/disabled) describe depth of field. Near and Far are the
+// clip distances at that instant in meters (0 defers to host automatic clipping).
 type CameraState struct {
 	Pos       Vec3d
 	Rot       Quatd
