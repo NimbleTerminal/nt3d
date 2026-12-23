@@ -149,6 +149,7 @@ When interpolating a keyframe list `[{t, v, ease}, ...]`, the `ease` field on ke
    - Degenerate guards: if $\|\text{targetPos} - \text{pos}\| < 10^{-9}$, $F$ falls back to the curve tangent (or horizontal forward); if $\|F \times U_{\text{world}}\| < 10^{-9}$ (looking straight along $\pm U_{\text{world}}$), $U$ is chosen deterministically perpendicular to $F$ without NaN.
 2. **`mode: "tangent"`**:
    - Uses **parallel-transport (Bishop) frames** precomputed along the position curve at load time (Hanson & Ma, 1995), seeded at $s = 0$ by projecting world `up` perpendicular to $T(0)$.
+   - Carried around a `closed` curve that climbs and turns, a frame comes back rolled. That angle is taken out evenly over the length, so the frames meet and a looping camera does not snap.
    - For reversed motion ($ds/dt < 0$, e.g. the return leg of `pingpong`), `tangent` faces $T(s)$ in the path's authored forward direction by default (`reverse_with_motion: true` optionally flips to $-T(s)$).
 3. **`mode: "keyframes"`**:
    - `keys: [{t, q: [x, y, z, w], ease}, ...]` with `interp: "squad"` *(default for $\ge 3$ keys)* or `"slerp"`.

@@ -19,6 +19,8 @@ type ParallelTransport struct {
 }
 
 // NewParallelTransport builds a parallel-transport up-vector table aligned with lut.
+// The frames of a closed curve end as they began: the roll this takes, if any,
+// is spread evenly over its length.
 func NewParallelTransport(lut *nt3dcurve.LUT, worldUp nt3dcurve.Vec3) *ParallelTransport {
 	uRef := worldUp.Normalize()
 	if uRef.LenSq() == 0 {
@@ -45,12 +47,48 @@ func NewParallelTransport(lut *nt3dcurve.LUT, worldUp nt3dcurve.Vec3) *ParallelT
 		prevT = tk
 		prevU = nextU
 	}
+	if lut.Closed() {
+		closeFrames(lut, sGrid, ups)
+	}
 	return &ParallelTransport{
 		lut:     lut,
 		sGrid:   sGrid,
 		ups:     ups,
 		worldUp: uRef,
 	}
+}
+
+// closeFrames makes the frames of a closed curve end as they began. Carried
+// around it, an up vector comes back turned about the tangent; each is turned
+// back by its share of that angle, by distance.
+func closeFrames(lut *nt3dcurve.LUT, sGrid []float64, ups []nt3dcurve.Vec3) {
+	// Past an about-face the same roll is the opposite turn about the tangent.
+	sense := func(before float64, from, to nt3dcurve.Vec3) float64 {
+		if aboutFace(from, to) {
+			return -before
+		}
+		return before
+	}
+	_, _, first := lut.SampleAt(0)
+	tangents := make([]nt3dcurve.Vec3, len(ups))
+	senses := make([]float64, len(ups))
+	prev, now := first, 1.0
+	for k := range ups {
+		_, _, tangents[k] = lut.SampleAt(k)
+		now = sense(now, prev, tangents[k])
+		senses[k], prev = now, tangents[k]
+	}
+	carried := transportUp(ups[len(ups)-1], prev, first)
+	turned := sense(now, prev, first) * math.Atan2(ups[0].Cross(carried).Dot(first), ups[0].Dot(carried))
+	for k, up := range ups {
+		sin, cos := math.Sincos(-turned * senses[k] * sGrid[k])
+		ups[k] = up.Scale(cos).Add(tangents[k].Cross(up).Scale(sin))
+	}
+}
+
+// aboutFace reports whether two unit tangents are opposite, but for rounding.
+func aboutFace(a, b nt3dcurve.Vec3) bool {
+	return a.Dot(b) < 0 && a.Cross(b).LenSq() < 1e-12
 }
 
 func initialUp(t0, worldUp nt3dcurve.Vec3) nt3dcurve.Vec3 {
@@ -71,9 +109,10 @@ func transportUp(uPrev, tPrev, tNext nt3dcurve.Vec3) nt3dcurve.Vec3 {
 	cosTheta := math.Max(-1, math.Min(1, tPrev.Dot(tNext)))
 
 	var rotated nt3dcurve.Vec3
-	if sinTheta < 1e-12 {
-		// Either identical tangents (cosTheta > 0) or a 180-degree reversal
-		// (where rotating around uPrev keeps uPrev unchanged while flipping T and R).
+	if sinTheta < 1e-12 || aboutFace(tPrev, tNext) {
+		// Either identical tangents or a 180-degree reversal, where rotating
+		// around uPrev keeps uPrev unchanged while flipping T and R. (Of the
+		// cross product of opposite tangents only the rounding is left.)
 		rotated = uPrev
 	} else {
 		axis := b.Scale(1.0 / sinTheta)

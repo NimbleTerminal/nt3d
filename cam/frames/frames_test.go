@@ -140,3 +140,75 @@ func TestQuatTrackSquadSmoothnessAndUnitNorm(t *testing.T) {
 		t.Fatalf("squad angular velocity discontinuous across keyframe: left=%+v right=%+v", wLeft, wRight)
 	}
 }
+
+// The frames of a closed curve end as they began, so that a camera flying it
+// again and again never snaps. Carried around a loop that climbs and dives, an
+// up vector comes back turned (by 27 degrees on the first of these); that
+// angle is spread over the loop, and no step takes more than its share.
+func TestFramesOfAClosedCurveMeet(t *testing.T) {
+	climbAndDive := []nt3dcurve.Vec3{{X: 1000, Z: 100}, {X: 300, Y: 800, Z: 700}, {X: -1000, Z: 150}, {X: -200, Y: -900, Z: 800}}
+	eight := []nt3dcurve.Vec3{
+		{X: 1000, Z: 200}, {X: 500, Y: 300, Z: 500}, {Z: 250}, {X: -500, Y: -300, Z: 500},
+		{X: -1000, Z: 200}, {X: -500, Y: 300, Z: 400}, {Z: 700}, {X: 500, Y: -300, Z: 300},
+	}
+	type build func([]nt3dcurve.Vec3, bool) ([]nt3dcurve.CubicSpan, error)
+	for name, tc := range map[string]struct {
+		build build
+		pts   []nt3dcurve.Vec3
+	}{
+		"climb and dive":         {nt3dcurve.BuildCatmullRomCentripetal, climbAndDive},
+		"figure eight":           {nt3dcurve.BuildCatmullRomCentripetal, eight},
+		"B-spline":               {nt3dcurve.BuildBSpline, climbAndDive},
+		"straight, with corners": {nt3dcurve.BuildLinear, climbAndDive},
+		"a spur out and back": {nt3dcurve.BuildLinear, append(
+			[]nt3dcurve.Vec3{climbAndDive[0], {X: 1500, Y: 400, Z: 900}}, climbAndDive...)},
+		"about-face at the seam": {nt3dcurve.BuildLinear, append(
+			[]nt3dcurve.Vec3{{X: 1500, Y: 400, Z: 900}}, append(climbAndDive[:4:4], climbAndDive[0])...)},
+	} {
+		spans, err := tc.build(tc.pts, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pt := NewParallelTransport(nt3dcurve.NewLUT(spans, 128, true), nt3dcurve.Vec3{Z: 1})
+
+		const n = 2000
+		worst, at := 0.0, 0
+		_, prevU, prevF := pt.FrameBasis(0, false)
+		for i := 1; i <= n+1; i++ {
+			s := float64(i) / n
+			if i > n {
+				s = 0 // Around again.
+			}
+			_, u, f := pt.FrameBasis(s, false)
+			carried := transportUp(prevU, prevF, f)
+			if twist := math.Abs(math.Asin(carried.Cross(u).Dot(f))) * 180 / math.Pi; twist > worst {
+				worst, at = twist, i
+			}
+			prevU, prevF = u, f
+		}
+		if worst > 0.05 {
+			t.Errorf("%s: rolls %.3f degrees in step %d of %d, want at most 0.05", name, worst, at, n+1)
+		}
+	}
+}
+
+// A camera that flies a curve out and straight back turns about without
+// rolling: its horizon is as level on the way back as on the way out. The
+// tangents on either side of the turn are opposite but for rounding, which
+// used to choose the axis the up vector was turned around.
+func TestOutAndBackStaysLevel(t *testing.T) {
+	for i := range 40 {
+		a := nt3dcurve.Vec3{X: 10, Y: float64(i), Z: 2}
+		b := nt3dcurve.Vec3{X: -37 * math.Cos(float64(i)), Y: 53 * math.Sin(float64(i)), Z: 9.7}
+		spans, err := nt3dcurve.BuildCatmullRomCentripetal([]nt3dcurve.Vec3{a, b, a}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pt := NewParallelTransport(nt3dcurve.NewLUT(spans, 0, false), nt3dcurve.Vec3{Z: 1})
+		for _, s := range []float64{0.25, 0.75} {
+			if right, _, _ := pt.FrameBasis(s, false); math.Abs(right.Z) > 1e-6 {
+				t.Errorf("from %v to %v and back: right is %v at s=%g, want it level", a, b, right, s)
+			}
+		}
+	}
+}
