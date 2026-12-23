@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -158,6 +159,33 @@ func TestATimingStartAloneRoundTrips(t *testing.T) {
 				t.Errorf("a path of %v is at %v after %v, and was at %v", dur, got, ts, want)
 			}
 		}
+	}
+}
+
+// Compile builds a path's tables once. They are nearly all it allocates, so
+// building them again to validate shows.
+func TestCompileBuildsThePathOnce(t *testing.T) {
+	cfg := nt3dcam.PathConfig{Duration: time.Second}
+	for i := range 2000 {
+		cfg.Position.Points = append(cfg.Position.Points, nt3dcam.Vec3d{X: float64(i), Y: float64(i % 7)})
+	}
+	doc, err := MarshalJSON(FromConfig(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	allocated := func(f func() error) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if err := f(); err != nil {
+			t.Fatal(err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	build := allocated(func() error { _, err := nt3dcam.NewPath(cfg); return err })
+	compile := allocated(func() error { _, err := Compile(doc); return err })
+	if compile > 2*build {
+		t.Errorf("Compile allocated %d KB, and building the path takes %d KB", compile>>10, build>>10)
 	}
 }
 

@@ -228,6 +228,19 @@ func (ls *LensSpec) UnmarshalJSON(b []byte) error {
 // field that is unknown, missing, null, given twice or without meaning where it
 // stands is an error, as is a list of the wrong length.
 func Parse(data []byte) (Document, error) {
+	doc, err := decode(data)
+	if err != nil {
+		return Document{}, err
+	}
+	if _, err := ToConfig(doc); err != nil {
+		return Document{}, err
+	}
+	return doc, nil
+}
+
+// decode reads a document of the right shape, whose values are yet to be
+// checked.
+func decode(data []byte) (Document, error) {
 	if len(data) > MaxSpecBytes {
 		return Document{}, fmt.Errorf("nt3dcamspec: spec exceeds %d byte limit", MaxSpecBytes)
 	}
@@ -246,19 +259,16 @@ func Parse(data []byte) (Document, error) {
 	if err := strictJSONUnmarshal(data, into); err != nil {
 		return Document{}, fmt.Errorf("nt3dcamspec: %w", err)
 	}
-	if _, err := ToConfig(doc); err != nil {
-		return Document{}, err
-	}
 	return doc, nil
 }
 
 // Compile parses data and compiles it into an immutable *nt3dcam.Path.
 func Compile(data []byte, opts ...nt3dcam.Option) (*nt3dcam.Path, error) {
-	doc, err := Parse(data)
+	doc, err := decode(data)
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := ToConfig(doc)
+	cfg, err := convert(doc)
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +278,19 @@ func Compile(data []byte, opts ...nt3dcam.Option) (*nt3dcam.Path, error) {
 // ToConfig validates doc and converts its degree/millimeter spec fields into a
 // radian/meter nt3dcam.PathConfig.
 func ToConfig(doc Document) (nt3dcam.PathConfig, error) {
+	cfg, err := convert(doc)
+	if err != nil {
+		return nt3dcam.PathConfig{}, err
+	}
+	// Building the path is what checks the rest.
+	if _, err := nt3dcam.NewPath(cfg); err != nil {
+		return nt3dcam.PathConfig{}, err
+	}
+	return cfg, nil
+}
+
+// convert is ToConfig without what NewPath checks.
+func convert(doc Document) (nt3dcam.PathConfig, error) {
 	cp := doc.CameraPath
 	if cp.Version != SchemaVersion {
 		return nt3dcam.PathConfig{}, fmt.Errorf("nt3dcamspec: unsupported version %d (want %d)", cp.Version, SchemaVersion)
@@ -366,10 +389,6 @@ func ToConfig(doc Document) (nt3dcam.PathConfig, error) {
 		}
 	}
 
-	// Run full Path compilation invariants so Parse catches every semantic error.
-	if _, err := nt3dcam.NewPath(cfg); err != nil {
-		return nt3dcam.PathConfig{}, err
-	}
 	return cfg, nil
 }
 
