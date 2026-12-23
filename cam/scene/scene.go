@@ -113,42 +113,18 @@ type sceneResolver struct {
 }
 
 func (r *sceneResolver) ResolveTarget(ref string, t time.Duration) (nt3dcam.TargetInfo, bool) {
-	return r.resolveDepth(ref, t, 0)
-}
-
-func (r *sceneResolver) resolveDepth(ref string, t time.Duration, depth int) (nt3dcam.TargetInfo, bool) {
-	if depth > 8 {
-		return nt3dcam.TargetInfo{}, false
-	}
-	if name, ok := strings.CutPrefix(ref, "node:"); ok && name != "" {
-		if r.scene == nil {
-			return nt3dcam.TargetInfo{}, false
-		}
+	if name, ok := strings.CutPrefix(ref, "node:"); ok && r.scene != nil {
 		id, found := r.scene.Find(name)
 		if !found {
 			return nt3dcam.TargetInfo{}, false
 		}
 		pos, ok := r.scene.NodeWorldPosition(id)
-		if !ok {
-			return nt3dcam.TargetInfo{}, false
-		}
-		return nt3dcam.TargetInfo{
-			Pos: nt3dcam.Vec3d{X: pos[0], Y: pos[1], Z: pos[2]},
-		}, true
+		return nt3dcam.TargetInfo{Pos: nt3dcam.Vec3d{X: pos[0], Y: pos[1], Z: pos[2]}}, ok
 	}
-	if name, ok := strings.CutPrefix(ref, "path:"); ok && name != "" {
-		if r.paths == nil {
-			return nt3dcam.TargetInfo{}, false
+	if name, ok := strings.CutPrefix(ref, "path:"); ok {
+		if p := r.paths[name]; p != nil {
+			return nt3dcam.TargetInfo{Pos: p.Position(t)}, true
 		}
-		p := r.paths[name]
-		if p == nil {
-			return nt3dcam.TargetInfo{}, false
-		}
-		sub := nt3dcam.ResolverFunc(func(nextRef string, nextT time.Duration) (nt3dcam.TargetInfo, bool) {
-			return r.resolveDepth(nextRef, nextT, depth+1)
-		})
-		st := p.EvalWith(t, sub)
-		return nt3dcam.TargetInfo{Pos: st.Pos}, true
 	}
 	return nt3dcam.TargetInfo{}, false
 }

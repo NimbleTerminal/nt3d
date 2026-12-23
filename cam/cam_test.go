@@ -501,3 +501,23 @@ func TestLoopModesBlendSwitchAndFitRect(t *testing.T) {
 		t.Fatalf("FitRect forward: got %+v, want +Y", stFit.Forward())
 	}
 }
+
+// Position is the place Eval gives, at any time and in every loop mode.
+func TestPositionIsWhereEvalIs(t *testing.T) {
+	for _, loop := range []LoopMode{LoopNone, LoopRepeat, LoopPingPong} {
+		cfg := makeBenchConfig(10)
+		cfg.Loop = loop
+		p, err := NewPath(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for ts := -40 * time.Second; ts < 80*time.Second; ts += 700 * time.Millisecond {
+			if got, want := p.Position(ts), p.Eval(ts).Pos; got != want {
+				t.Fatalf("loop %v at %v: Position is %v, Eval is at %v", loop, ts, got, want)
+			}
+		}
+	}
+	if got := (*Path)(nil).Position(0); got != (Vec3d{}) {
+		t.Errorf("a nil path is at %v, want the origin, as DefaultCameraState is", got)
+	}
+}

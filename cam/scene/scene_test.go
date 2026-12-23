@@ -306,3 +306,36 @@ func TestSceneResolverPathTargetAndOverlay(t *testing.T) {
 		t.Fatal("expected out-of-range DynamicLineWidth to fail validation")
 	}
 }
+
+// Paths that look at each other cost no more to evaluate for how many of their
+// looks are fading into each other. Only where a target is matters, not where
+// it looks; working that out as well made each fade multiply the time by ten,
+// and five of them took most of a second.
+func TestPathsLookingAtEachOtherAreCheap(t *testing.T) {
+	looks := make([]nt3dcam.LookSegment, 5)
+	path := func(at string, y float64) *nt3dcam.Path {
+		for i := range looks {
+			looks[i] = nt3dcam.LookSegment{TargetRef: at, From: time.Duration(i), Blend: 4 * time.Second}
+		}
+		p, err := nt3dcam.NewPath(nt3dcam.PathConfig{
+			Duration: 4 * time.Second,
+			Position: nt3dcam.PositionTrack{Points: []nt3dcam.Vec3d{{Y: y}, {X: 10, Y: y}}},
+			Look:     looks,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	a, b := path("path:b", 0), path("path:a", 5)
+	res := SceneResolver(nil, map[string]*nt3dcam.Path{"a": a, "b": b})
+
+	start := time.Now()
+	st := a.EvalWith(2*time.Second, res)
+	if took := time.Since(start); took > 100*time.Millisecond {
+		t.Errorf("one evaluation took %v, want microseconds", took)
+	}
+	if f := st.Forward(); math.Abs(f.Y-1) > 1e-9 {
+		t.Errorf("a looks along %+v, want +Y, where b is", f)
+	}
+}

@@ -76,6 +76,19 @@ func (p *Path) EvalOverrides(t time.Duration, ov EvalOverrides) CameraState {
 	}
 }
 
+// Position returns where the path is at timestamp t: Eval(t).Pos, without
+// working out the rest. It asks no Resolver, so a Resolver may call it for a
+// path that looks back at the one being evaluated.
+func (p *Path) Position(t time.Duration) Vec3d {
+	if p == nil {
+		return Vec3d{}
+	}
+	tEff, _ := p.wrapTime(t)
+	s, _ := p.evalTiming(tEff)
+	pos, _ := p.lut.Eval(s)
+	return pos
+}
+
 func (p *Path) wrapTime(t time.Duration) (tEff time.Duration, reversed bool) {
 	d := p.cfg.Duration
 	if d <= 0 {

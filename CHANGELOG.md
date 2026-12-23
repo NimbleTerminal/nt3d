@@ -12,6 +12,7 @@
 - Software: huge finite repeating texture coordinates (such as `1e30`) and non-finite coordinates or LODs no longer overflow `int64` texel indices or produce `NaN` samples, and `encode8` / `softwareTarget` guard non-finite color and alpha values instead of panicking on `amd64` table lookup (found by `FuzzLayeredMaterial`).
 - `nt3dclod.GPU`: the GPU selection of clustered points works in browsers. Its shader named a variable `common`, a word WGSL reserves, which Chrome refuses and the native translator accepts, so no pipeline was made and nothing was selected.
 - `nt3d/cam`: a path with many consecutive points in one place is built in time proportional to its length. Each sample at rest searched the whole curve for a part that moves, so `nt3dcamspec.Parse` took 12 s over a 200 KB document of one repeated point. The camera faces the way it did.
+- `nt3dcamscene.SceneResolver`: paths that look at each other, or at themselves, no longer evaluate each other's looks. Each look fading into the next multiplied the time of one `Eval` by about ten, so a path with five took 0.8 s a frame. The new `Path.Position` gives a path's place alone, for resolvers of your own.
 
 ### Breaking changes
 
