@@ -244,3 +244,143 @@ func TestSquadIsSmoothAcrossUnevenKeyframes(t *testing.T) {
 		}
 	}
 }
+
+// Level frames keep the horizon level wherever the curve is more than 15
+// degrees from straight up or down. Closer than that a level camera would spin,
+// so it rolls from the level it left to the one it comes back to, the shorter
+// way: no step snaps, not where a closed curve begins again either.
+func TestLevelFrames(t *testing.T) {
+	over := func(drift float64) (pts []nt3dcurve.Vec3) { // Along, up and over in a full circle, and on.
+		pts = append(pts, nt3dcurve.Vec3{X: -60}, nt3dcurve.Vec3{X: -30})
+		for i := range 9 {
+			sin, cos := math.Sincos(float64(i) * math.Pi / 4)
+			pts = append(pts, nt3dcurve.Vec3{X: 30 * sin, Y: drift * float64(i), Z: 30 - 30*cos})
+		}
+		return append(pts, nt3dcurve.Vec3{X: 30, Y: 8 * drift}, nt3dcurve.Vec3{X: 60, Y: 8 * drift})
+	}
+	ring := func(from int) (pts []nt3dcurve.Vec3) { // A standing circle, entered anywhere.
+		for i := range 8 {
+			sin, cos := math.Sincos(float64(from+i) * math.Pi / 4)
+			pts = append(pts, nt3dcurve.Vec3{X: 30 * sin, Y: 3 * cos * sin, Z: -30 * cos})
+		}
+		return pts
+	}
+	hills := []nt3dcurve.Vec3{{X: 1000, Z: 100}, {X: 300, Y: 800, Z: 500}, {X: -1000, Z: 150}, {X: -200, Y: -900, Z: 600}}
+	pole := func(off nt3dcurve.Vec3) []nt3dcurve.Vec3 { // Up one, down again, and off.
+		return []nt3dcurve.Vec3{{X: -40}, {}, {Z: 30}, {Z: 60}, {Z: 30}, {}, off}
+	}
+
+	for name, tc := range map[string]struct {
+		pts    []nt3dcurve.Vec3
+		closed bool
+		steep  bool // Comes within 15 degrees of the vertical.
+	}{
+		"hills, closed":                  {pts: hills, closed: true},
+		"hills, open":                    {pts: hills},
+		"over the top":                   {pts: over(0), steep: true},
+		"over the top, drifting":         {pts: over(4), steep: true},
+		"a standing circle":              {pts: ring(0), closed: true, steep: true},
+		"a circle that begins going up":  {pts: ring(2), closed: true, steep: true},
+		"a circle that begins near that": {pts: ring(3), closed: true, steep: true},
+		"up a pole and back":             {pts: pole(nt3dcurve.Vec3{X: -40}), steep: true},
+		"up a pole and off to the right": {pts: pole(nt3dcurve.Vec3{X: 10, Y: -40}), steep: true},
+		"up a pole and off to the left":  {pts: pole(nt3dcurve.Vec3{X: 10, Y: 40}), steep: true},
+	} {
+		spans, err := nt3dcurve.BuildCatmullRomCentripetal(tc.pts, tc.closed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		level := NewLevel(NewParallelTransport(nt3dcurve.NewLUT(spans, 128, tc.closed), nt3dcurve.Vec3{Z: 1}))
+
+		const n = 6000
+		steps := make([]float64, 0, n+2)
+		for i := range n + 1 {
+			steps = append(steps, float64(i)/n)
+		}
+		if tc.closed {
+			steps = append(steps, 0) // Around again.
+		}
+		steep, rolled := false, 0.0
+		_, prevU, prevF := level.FrameBasis(0, false)
+		for i, s := range steps {
+			right, up, f := level.FrameBasis(s, false)
+			if math.Abs(f.Z) > math.Cos(15*math.Pi/180) {
+				steep = true
+			} else if math.Abs(f.Z) < math.Cos(16*math.Pi/180) && (math.Abs(right.Z) > 1e-9 || up.Z <= 0) {
+				t.Errorf("%s: at s=%g, going %v, right is %v and up is %v, want them level", name, s, f, right, up)
+				break
+			}
+			carried := transportUp(prevU, prevF, f)
+			if prevF.Dot(f) < -0.999 { // Turned about, which keeps the up vector.
+				carried = prevU
+			}
+			twist := math.Acos(max(-1, min(1, carried.Dot(up)))) * 180 / math.Pi
+			if twist > 2 {
+				t.Errorf("%s: rolls %.1f degrees in the step to s=%g (%d of %d)", name, twist, s, i, len(steps))
+				break
+			}
+			prevU, prevF = up, f
+			if rolled += twist; math.Abs(f.Z) < math.Cos(15*math.Pi/180) {
+				rolled = 0
+			} else if rolled > 185 { // Half a turn, and what closing a curve adds.
+				t.Errorf("%s: rolls %.0f degrees up to s=%g, which is the longer way", name, rolled, s)
+				break
+			}
+
+			backRight, backUp, back := level.FrameBasis(s, true)
+			if back.Add(f).Len() > 1e-12 || backUp.Sub(up).Len() > 1e-9 || backRight.Add(right).Len() > 1e-9 {
+				t.Errorf("%s: at s=%g, facing back turns up from %v to %v", name, s, up, backUp)
+				break
+			}
+		}
+		if steep != tc.steep {
+			t.Errorf("%s: the curve comes near the vertical: %v, want %v, or this tests something else", name, steep, tc.steep)
+		}
+	}
+}
+
+// Where a closed curve begins makes no difference to its level frames, not even
+// on a stretch too steep to be level.
+func TestLevelFramesDoNotDependOnTheStart(t *testing.T) {
+	pts := []nt3dcurve.Vec3{{X: 30}, {X: 25, Y: 5, Z: 25}, {Y: 8, Z: 35}, {X: -28, Y: -3, Z: 10}, {X: -10, Y: -6, Z: -30}, {X: 20, Y: 2, Z: -25}}
+	build := func(from int) (*nt3dcurve.LUT, *Level) {
+		spans, err := nt3dcurve.BuildCatmullRomCentripetal(append(pts[from:len(pts):len(pts)], pts[:from]...), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lut := nt3dcurve.NewLUT(spans, 128, true)
+		return lut, NewLevel(NewParallelTransport(lut, nt3dcurve.Vec3{Z: 1}))
+	}
+	lut, level := build(0)
+	if _, start := lut.Eval(0); start.Z < math.Cos(15*math.Pi/180) {
+		t.Fatalf("the curve begins going %v, want nearly up, or this tests something else", start)
+	}
+	for from := 1; from < len(pts); from++ {
+		_, other := build(from)
+		for i := range 500 {
+			s := float64(i) / 500
+			got, want := other.Eval(math.Mod(s+1-lut.SpanStart(from), 1), false), level.Eval(s, false)
+			if angle := 2 * math.Acos(min(1, math.Abs(got.Dot(want)))); angle > 1e-4 { // Interpolating the samples is that good.
+				t.Fatalf("beginning at point %d the frame at s=%g is turned by %.3f degrees", from, s, angle*180/math.Pi)
+			}
+		}
+	}
+}
+
+// On a curve that is steep from end to end no level is left or come back to,
+// and the frames are the transported ones.
+func TestLevelFramesOnAVerticalCurve(t *testing.T) {
+	for _, closed := range []bool{false, true} {
+		spans, err := nt3dcurve.BuildLinear([]nt3dcurve.Vec3{{}, {X: 1, Z: 50}, {Z: 100}}, closed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		carried := NewParallelTransport(nt3dcurve.NewLUT(spans, 0, closed), nt3dcurve.Vec3{Z: 1})
+		level := NewLevel(carried)
+		for s := 0.0; s <= 1; s += 0.01 {
+			if got, want := level.Eval(s, false), carried.Eval(s, false); 1-math.Abs(got.Dot(want)) > 1e-12 {
+				t.Fatalf("closed %v: at s=%g the level frame is %v, want the transported %v", closed, s, got, want)
+			}
+		}
+	}
+}

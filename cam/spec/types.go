@@ -120,6 +120,7 @@ type LookSpec struct {
 	Point             *[3]float64 `json:"point,omitempty"`
 	Fallback          *[3]float64 `json:"fallback,omitempty"`
 	ReverseWithMotion bool        `json:"reverse_with_motion,omitempty"`
+	Level             bool        `json:"level,omitempty"`
 	Interp            string      `json:"interp,omitempty"`
 	Keys              []QuatKey   `json:"keys,omitempty"`
 }

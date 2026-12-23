@@ -481,6 +481,7 @@ func FromConfig(cfg nt3dcam.PathConfig) Document {
 				}
 			case nt3dcam.LookTangent:
 				spec.ReverseWithMotion = ls.ReverseWithMotion
+				spec.Level = ls.Level
 			case nt3dcam.LookKeyframes:
 				spec.Interp = ls.Interp.String()
 				spec.Keys = make([]QuatKey, len(ls.Keys))
@@ -632,6 +633,7 @@ func convertLookSpec(idx int, ls LookSpec) (nt3dcam.LookSegment, error) {
 	case "tangent":
 		out.Mode = nt3dcam.LookTangent
 		out.ReverseWithMotion = ls.ReverseWithMotion
+		out.Level = ls.Level
 	case "keyframes":
 		out.Mode = nt3dcam.LookKeyframes
 		switch ls.Interp {
@@ -668,6 +670,7 @@ func convertLookSpec(idx int, ls LookSpec) (nt3dcam.LookSegment, error) {
 		{"point", "target", ls.Point != nil},
 		{"fallback", "target", ls.Fallback != nil},
 		{"reverse_with_motion", "tangent", ls.ReverseWithMotion},
+		{"level", "tangent", ls.Level},
 		{"interp", "keyframes", ls.Interp != ""},
 		{"keys", "keyframes", len(ls.Keys) > 0},
 	} {

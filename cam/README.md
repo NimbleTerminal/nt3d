@@ -45,9 +45,10 @@ camera := nt3dcamscene.CameraFromState(state)
 
 ## Architecture Highlights
 
-- **Orthogonal tracks**: `position` (spatial curve parameterized by normalized arc-length $s \in [0, 1]$), `timing` ($t \to s$), `look` (`target`, twist-free `tangent`, or `squad`/`slerp` `keyframes` with causal crossfades), `roll` (right-handed bank around camera-local `-Z`), `lens` (`fov` or `focal_length`, `focus_dist`, `aperture`, `near`, `far`), and named `markers`.
+- **Orthogonal tracks**: `position` (spatial curve parameterized by normalized arc-length $s \in [0, 1]$), `timing` ($t \to s$), `look` (`target`, twist-free or `level` `tangent`, or `squad`/`slerp` `keyframes` with causal crossfades), `roll` (right-handed bank around camera-local `-Z`), `lens` (`fov` or `focal_length`, `focus_dist`, `aperture`, `near`, `far`), and named `markers`.
 - **Constant-speed arc-length LUT**: 5-point Gauss-Legendre quadrature per sub-interval plus binary search and 2 safeguarded Newton refinement steps give `< 0.05%` speed uniformity even across extreme control-point spacing changes.
 - **No Frenet flips, no gimbal lock**: `tangent` mode precomputes parallel-transport (Bishop) frames across inflection points; all orientations are stored and blended as `float64` unit quaternions.
+- **A level horizon where you want one**: without twist, a camera on a path that climbs and turns tilts its horizon. `{"mode": "tangent", "level": true}` (`LookSegment.Level`) keeps it level, and rolls evenly from one level to the next only where the path goes nearly straight up or down.
 - **Full `float64` world precision**: `CameraState.Pos` stays in `float64` meters so NT3D subtracts `Camera.Origin` in `float64` before `float32` rasterization/GPU submission, preventing vertex jitter at geographic (`FrameENU` / UTM) coordinates.
 
 ## Benchmarks

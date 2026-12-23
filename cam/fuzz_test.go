@@ -102,15 +102,17 @@ func FuzzPathAndScale(f *testing.F) {
 			}
 		}
 
+		loop, look := r.u8(), r.u8()
 		cfg := PathConfig{
 			Frame:    frame,
 			Origin:   geoOrigin,
 			Duration: dur,
-			Loop:     LoopMode(r.u8() % 4),
+			Loop:     LoopMode(loop % 4),
 			Position: pos,
 			Timing:   timing,
 			Look: []LookSegment{{
-				Mode:  LookMode(r.u8() % 3),
+				Mode:  LookMode(look % 3),
+				Level: look >= 128 && LookMode(look%3) == LookTangent,
 				Point: r.vec(),
 			}},
 		}

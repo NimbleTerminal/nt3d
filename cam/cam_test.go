@@ -618,3 +618,42 @@ func TestEasingKeepsTheLensInRange(t *testing.T) {
 		}
 	}
 }
+
+// A look along the path with Level set keeps the horizon level over hills
+// where one without it tilts, going there and coming back, and Roll still
+// banks it.
+func TestLevelLookKeepsTheHorizon(t *testing.T) {
+	cfg := PathConfig{
+		Duration: 20 * time.Second,
+		Loop:     LoopPingPong,
+		Position: PositionTrack{Closed: true, Points: []Vec3d{{X: 1000, Z: 100}, {X: 300, Y: 800, Z: 500}, {X: -1000, Z: 150}, {X: -200, Y: -900, Z: 600}}},
+	}
+	tilt := func(look LookSegment, roll []Keyframe) (worst float64) {
+		cfg.Look, cfg.Roll = []LookSegment{look}, roll
+		p, err := NewPath(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for ts := time.Duration(0); ts < 40*time.Second; ts += 50 * time.Millisecond {
+			worst = max(worst, math.Abs(math.Asin(max(-1, min(1, p.Eval(ts).Right().Z)))))
+		}
+		return worst * 180 / math.Pi
+	}
+	if got := tilt(LookSegment{Mode: LookTangent}, nil); got < 5 {
+		t.Errorf("without Level the horizon tilts by %.2f degrees at most, so this path shows nothing", got)
+	}
+	if got := tilt(LookSegment{Mode: LookTangent, Level: true}, nil); got > 1e-6 {
+		t.Errorf("with Level the horizon tilts by up to %g degrees", got)
+	}
+	if got := tilt(LookSegment{Mode: LookTangent, Level: true, ReverseWithMotion: true}, nil); got > 1e-6 {
+		t.Errorf("with Level, facing the way it moves, the horizon tilts by up to %g degrees", got)
+	}
+	if got := tilt(LookSegment{Mode: LookTangent, Level: true}, []Keyframe{{V: 0.2}}); got < 9 || got > 11.5 {
+		t.Errorf("with Level and a roll of 0.2 rad the horizon tilts by up to %.2f degrees, want about 11.5", got)
+	}
+
+	cfg.Look, cfg.Roll = []LookSegment{{Point: Vec3d{X: 1}, Level: true}}, nil
+	if _, err := NewPath(cfg); err == nil {
+		t.Error("NewPath took Level on a look at a target, which it does nothing for")
+	}
+}

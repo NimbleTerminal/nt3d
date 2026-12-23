@@ -45,6 +45,7 @@ func TestParserAndSchemaTakeTheSameDocuments(t *testing.T) {
 		"near and far as numbers":        doc(line + `,"lens":{"near":1,"far":9}`),
 		"focal_length and sensor_height": doc(line + `,"lens":{"focal_length":[{"t":0,"v":35}],"sensor_height":20}`),
 		"a tangent look reversing":       doc(line + `,"look":[{"mode":"tangent","reverse_with_motion":true}]`),
+		"a level look":                   doc(line + `,"look":[{"mode":"tangent","level":true}]`),
 		"a target with a fallback":       doc(line + `,"look":[{"mode":"target","target":"node:a","fallback":[1,2,3]}]`),
 		"a start for the usual timing":   doc(line + `,"timing":{"start":0.25}`),
 		"no markers and no roll":         doc(line + `,"markers":[],"roll":[]`),
@@ -85,6 +86,8 @@ func TestParserAndSchemaTakeTheSameDocuments(t *testing.T) {
 		{"a target reversing", doc(line + `,"look":[{"mode":"target","point":[1,1,1],"reverse_with_motion":true}]`), "look[0]"},
 		{"keyframes with a fallback", doc(line + `,"look":[{"mode":"keyframes","keys":[{"t":0,"q":[0,0,0,1]}],"fallback":[1,2,3]}]`), "look[0]"},
 		{"keyframes reversing", doc(line + `,"look":[{"mode":"keyframes","keys":[{"t":0,"q":[0,0,0,1]}],"reverse_with_motion":true}]`), "look[0]"},
+		{"a level target", doc(line + `,"look":[{"mode":"target","point":[1,1,1],"level":true}]`), "look[0]"},
+		{"level keyframes", doc(line + `,"look":[{"mode":"keyframes","keys":[{"t":0,"q":[0,0,0,1]}],"level":true}]`), "look[0]"},
 		{"sensor_height with fov", doc(line + `,"lens":{"fov":[{"t":0,"v":50}],"sensor_height":24}`), "sensor_height"},
 	} {
 		if _, err := Parse([]byte(tc.spec)); err == nil {

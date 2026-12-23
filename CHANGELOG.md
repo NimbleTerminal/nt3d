@@ -6,6 +6,7 @@
 
 - `nt3dcam.Path.ControlPointFractions`: how far along a camera path each of its control points is, as the fraction `TimingSegment.To` takes, so timing can arrive at a given point at a given moment. It is nil for a B-spline, which does not pass through its points.
 - `nt3dcam.Path.Position`: where a path is at a moment, without working out where it looks.
+- `nt3dcam.LookSegment.Level`, `"level": true` in a document: a camera that looks along its path keeps the horizon level, where it otherwise tilts on a path that climbs and turns. Within about 15 degrees of straight up or down, where a level camera would spin, it rolls evenly from the level it leaves to the one it comes to. `nt3dframes.NewLevel` makes the frames. Looks without it are as before.
 
 ### Fixed
 

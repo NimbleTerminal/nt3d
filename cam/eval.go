@@ -189,7 +189,11 @@ func (p *Path) evalLook(t time.Duration, s float64, pos, tangent Vec3d, movingBa
 func (p *Path) evalLookSegment(seg compiledLookSeg, t time.Duration, s float64, pos, tangent Vec3d, movingBackward bool, res Resolver, targetOverride *Vec3d) nt3dframes.Quat {
 	switch seg.mode {
 	case LookTangent:
-		return p.transport.Eval(s, seg.reverseWithMotion && movingBackward)
+		reverse := seg.reverseWithMotion && movingBackward
+		if seg.level {
+			return p.level.Eval(s, reverse)
+		}
+		return p.transport.Eval(s, reverse)
 	case LookKeyframes:
 		return seg.quatTrack.Eval(t)
 	default: // LookTarget

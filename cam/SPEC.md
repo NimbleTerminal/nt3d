@@ -151,6 +151,7 @@ When interpolating a keyframe list `[{t, v, ease}, ...]`, the `ease` field on ke
    - Uses **parallel-transport (Bishop) frames** precomputed along the position curve at load time (Hanson & Ma, 1995), seeded at $s = 0$ by projecting world `up` perpendicular to $T(0)$.
    - Carried around a `closed` curve that climbs and turns, a frame comes back rolled. That angle is taken out evenly over the length, so the frames meet and a looping camera does not snap.
    - For reversed motion ($ds/dt < 0$, e.g. the return leg of `pingpong`), `tangent` faces $T(s)$ in the path's authored forward direction by default (`reverse_with_motion: true` optionally flips to $-T(s)$).
+   - `level: true` keeps the horizon level, which a transported frame does not do on a curve that climbs and turns: $R = \operatorname{normalize}(T \times U_{\text{world}})$. A stretch within about $15^\circ$ of $\pm U_{\text{world}}$, where that frame would spin, has the transported frames, rolled evenly by distance from the level before it to the level after it, the shorter way around. At an end of an open curve it keeps to the one level there is. The stretch begins and ends at samples of the arc-length table. `roll` banks from the level.
 3. **`mode: "keyframes"`**:
    - `keys: [{t, q: [x, y, z, w], ease}, ...]` with `interp: "squad"` *(default for $\ge 3$ keys)* or `"slerp"`.
    - `squad` keeps the angular velocity through each key, however unevenly the keys are spaced in time, where the easing on both sides of it is `linear`.

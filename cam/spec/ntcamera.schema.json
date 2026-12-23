@@ -199,6 +199,7 @@
         "point": { "$ref": "#/$defs/vec3" },
         "fallback": { "$ref": "#/$defs/vec3" },
         "reverse_with_motion": { "type": "boolean", "default": false },
+        "level": { "type": "boolean", "default": false },
         "interp": {
           "type": "string",
           "enum": ["squad", "slerp"],
@@ -214,7 +215,7 @@
         {
           "if": { "properties": { "mode": { "const": "target" } } },
           "then": {
-            "properties": { "reverse_with_motion": { "const": false }, "interp": false, "keys": false },
+            "properties": { "reverse_with_motion": { "const": false }, "level": { "const": false }, "interp": false, "keys": false },
             "oneOf": [
               { "required": ["target"] },
               { "required": ["point"], "not": { "required": ["fallback"] } }
@@ -231,7 +232,7 @@
           "if": { "properties": { "mode": { "const": "keyframes" } } },
           "then": {
             "required": ["keys"],
-            "properties": { "target": false, "point": false, "fallback": false, "reverse_with_motion": { "const": false } }
+            "properties": { "target": false, "point": false, "fallback": false, "reverse_with_motion": { "const": false }, "level": { "const": false } }
           }
         }
       ]

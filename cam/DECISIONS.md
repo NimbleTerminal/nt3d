@@ -14,6 +14,7 @@ This file records design and convention choices made where requirements left roo
 3. **Roll convention**
    - `roll` is specified in **degrees** in the spec (`0°` default) and stored in **radians** internally.
    - Applied after the base `look` orientation as a right-handed local rotation around the camera's forward axis (`forward = -Z` local), i.e. `Rot = Rot_base * AxisAngleQuat((0, 0, -1), rollRad)`: a positive roll tilts the camera's `+X` right axis *down* / rolls the image horizon counterclockwise (matching aeronautical right-wing-down bank and right-handed rotation about the viewing ray).
+   - A `tangent` look has the twist-free frame by default, which is defined and steady on every curve. `level: true` is an option and not the default because no level frame is steady near the vertical: there it rolls evenly between the levels on either side instead of spinning.
 
 4. **Causal `look` segment blending (`blend`)**
    - When `look[i]` (`i > 0`) sets `blend: d` (`d > 0`), the crossfade runs causally over `[from_i, from_i + d]` using shortest-arc `slerp(q_{i-1}(t), q_i(t), ease(u))` where `u = (t - from_i) / d`, defaulting to `ease-in-out`. Setting `blend: 0s` (or omitting `blend`) performs an instant cut at `t = from_i`.

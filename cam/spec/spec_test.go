@@ -57,7 +57,7 @@ const fullSpecJSON = `{
     },
     "look": [
       {"mode": "target", "target": "node:island", "fallback": [10, 5, 1], "from": "0s"},
-      {"mode": "tangent", "reverse_with_motion": true, "from": "7s", "blend": "1.5s", "blend_ease": "linear"}
+      {"mode": "tangent", "reverse_with_motion": true, "level": true, "from": "7s", "blend": "1.5s", "blend_ease": "linear"}
     ],
     "roll": [
       {"t": "0s", "v": 0},

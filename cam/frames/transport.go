@@ -81,9 +81,14 @@ func closeFrames(lut *nt3dcurve.LUT, sGrid []float64, ups []nt3dcurve.Vec3) {
 	carried := transportUp(ups[len(ups)-1], prev, first)
 	turned := sense(now, prev, first) * math.Atan2(ups[0].Cross(carried).Dot(first), ups[0].Dot(carried))
 	for k, up := range ups {
-		sin, cos := math.Sincos(-turned * senses[k] * sGrid[k])
-		ups[k] = up.Scale(cos).Add(tangents[k].Cross(up).Scale(sin))
+		ups[k] = turnAbout(up, tangents[k], -turned*senses[k]*sGrid[k])
 	}
+}
+
+// turnAbout turns v by angle about a unit axis perpendicular to it.
+func turnAbout(v, axis nt3dcurve.Vec3, angle float64) nt3dcurve.Vec3 {
+	sin, cos := math.Sincos(angle)
+	return v.Scale(cos).Add(axis.Cross(v).Scale(sin))
 }
 
 // aboutFace reports whether two unit tangents are opposite, but for rounding.
@@ -130,6 +135,25 @@ func transportUp(uPrev, tPrev, tNext nt3dcurve.Vec3) nt3dcurve.Vec3 {
 	return ortho.Normalize()
 }
 
+// locate returns the samples on either side of s and how far s is from the
+// first to the second, or one sample twice where s is at it or past the end.
+func (pt *ParallelTransport) locate(s float64) (lo, hi int, w float64) {
+	n := len(pt.sGrid)
+	if !(s > pt.sGrid[0]) || n == 1 {
+		return 0, 0, 0
+	}
+	if s >= pt.sGrid[n-1] {
+		return n - 1, n - 1, 0
+	}
+	hi = sort.Search(n, func(i int) bool { return pt.sGrid[i] > s })
+	lo = hi - 1
+	ds := pt.sGrid[hi] - pt.sGrid[lo]
+	if ds <= 1e-15 {
+		return lo, lo, 0
+	}
+	return lo, hi, (s - pt.sGrid[lo]) / ds
+}
+
 // FrameBasis returns the orthonormal world-space (right, up, forward) basis at
 // normalized arc-length s in [0, 1]. If reverse is true, forward faces -T(s)
 // while keeping up aligned with the transported up vector.
@@ -146,22 +170,10 @@ func (pt *ParallelTransport) FrameBasis(s float64, reverse bool) (right, up, for
 	sc := math.Max(0, math.Min(1, s))
 	_, tan := pt.lut.Eval(sc)
 
-	var interpU nt3dcurve.Vec3
-	n := len(pt.sGrid)
-	if sc <= pt.sGrid[0] || n == 1 {
-		interpU = pt.ups[0]
-	} else if sc >= pt.sGrid[n-1] {
-		interpU = pt.ups[n-1]
-	} else {
-		hi := sort.Search(n, func(i int) bool { return pt.sGrid[i] > sc })
-		lo := hi - 1
-		ds := pt.sGrid[hi] - pt.sGrid[lo]
-		if ds <= 1e-15 {
-			interpU = pt.ups[lo]
-		} else {
-			w := (sc - pt.sGrid[lo]) / ds
-			interpU = pt.ups[lo].Scale(1 - w).Add(pt.ups[hi].Scale(w))
-		}
+	lo, hi, w := pt.locate(sc)
+	interpU := pt.ups[lo]
+	if lo != hi {
+		interpU = interpU.Scale(1 - w).Add(pt.ups[hi].Scale(w))
 	}
 
 	fwd := tan

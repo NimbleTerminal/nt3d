@@ -221,6 +221,12 @@ func (m LookMode) String() string {
 
 // LookSegment defines camera orientation starting at From, optionally
 // crossfading from the preceding segment over [From, From+Blend].
+//
+// LookTangent carries the up vector along the curve without twisting it, so the
+// horizon tilts on one that climbs and turns. With Level it stays level. Only
+// within about 15 degrees of straight up or down, where no such view is steady,
+// does the camera roll: evenly by distance, from the level it leaves to the one
+// it comes to.
 type LookSegment struct {
 	Mode              LookMode
 	From              time.Duration
@@ -231,6 +237,7 @@ type LookSegment struct {
 	HasFallback       bool           // Whether Fallback overrides (0,0,0) when TargetRef is unresolved.
 	Fallback          Vec3d          // Deterministic fallback target when TargetRef is unresolved.
 	ReverseWithMotion bool           // Flip LookTangent to -T(s) when ds/dt < 0.
+	Level             bool           // Keep the horizon level in LookTangent; an error in another mode.
 	Interp            QuatInterp     // Interpolation for LookKeyframes.
 	Keys              []QuatKeyframe // Keyframes when Mode == LookKeyframes.
 }
@@ -317,6 +324,7 @@ type compiledLookSeg struct {
 	point             Vec3d
 	fallback          Vec3d
 	reverseWithMotion bool
+	level             bool
 	quatTrack         *nt3dframes.Track
 }
 
@@ -334,6 +342,7 @@ type Path struct {
 	worldUp    Vec3d
 	lut        *nt3dcurve.LUT
 	transport  *nt3dframes.ParallelTransport
+	level      *nt3dframes.Level // Nil unless a look segment is level.
 	timingSegs []compiledTimingSeg
 	timingInit float64
 	lookSegs   []compiledLookSeg
@@ -404,6 +413,10 @@ func NewPath(cfg PathConfig, opts ...Option) (*Path, error) {
 	lookSegs, err := compileLook(cfg.Look)
 	if err != nil {
 		return nil, err
+	}
+	var level *nt3dframes.Level
+	if slices.ContainsFunc(lookSegs, func(s compiledLookSeg) bool { return s.level }) {
+		level = nt3dframes.NewLevel(transport)
 	}
 
 	rollKeys, err := compileScalarKeys("roll", cfg.Roll, func(float64) error { return nil })
@@ -490,6 +503,7 @@ func NewPath(cfg PathConfig, opts ...Option) (*Path, error) {
 		worldUp:    worldUp,
 		lut:        lut,
 		transport:  transport,
+		level:      level,
 		timingSegs: timingSegs,
 		timingInit: timingInit,
 		lookSegs:   lookSegs,
@@ -688,6 +702,10 @@ func compileLook(segments []LookSegment) ([]compiledLookSeg, error) {
 			point:             s.Point,
 			fallback:          s.Fallback,
 			reverseWithMotion: s.ReverseWithMotion,
+			level:             s.Level,
+		}
+		if s.Level && s.Mode != LookTangent {
+			return nil, fmt.Errorf("nt3dcam: look segment %d: level is for mode tangent, not %v", i, s.Mode)
 		}
 		switch s.Mode {
 		case LookTarget:
