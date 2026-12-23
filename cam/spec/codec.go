@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -237,41 +238,28 @@ func (ls *LensSpec) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Parse decodes and validates a camera_path v1 document, which is JSON with
-// no fields but the specification's.
+// Parse decodes and validates a camera_path v1 document, which is JSON. A
+// field that is unknown, missing, null, given twice or without meaning where it
+// stands is an error, as is a list of the wrong length.
 func Parse(data []byte) (Document, error) {
 	if len(data) > MaxSpecBytes {
 		return Document{}, fmt.Errorf("nt3dcamspec: spec exceeds %d byte limit", MaxSpecBytes)
 	}
-	var rawMap map[string]json.RawMessage
-	if err := strictJSONUnmarshal(data, &rawMap); err != nil {
+	var top map[string]json.RawMessage
+	if err := strictJSONUnmarshal(data, &top); err != nil {
 		return Document{}, fmt.Errorf("nt3dcamspec: invalid JSON: %w", err)
 	}
-	var bodyBytes []byte
-	if cpBytes, hasWrapper := rawMap["camera_path"]; hasWrapper {
-		if len(rawMap) != 1 {
-			return Document{}, fmt.Errorf("nt3dcamspec: unexpected sibling keys alongside camera_path")
-		}
-		bodyBytes = cpBytes
-	} else {
-		bodyBytes = data
+	var doc Document
+	var into any = &doc.CameraPath
+	if _, wrapped := top["camera_path"]; wrapped {
+		into = &doc
 	}
-
-	var rawBody map[string]json.RawMessage
-	if err := strictJSONUnmarshal(bodyBytes, &rawBody); err != nil {
-		return Document{}, fmt.Errorf("nt3dcamspec: invalid camera_path object: %w", err)
-	}
-	for _, req := range []string{"version", "duration", "position"} {
-		if _, ok := rawBody[req]; !ok {
-			return Document{}, fmt.Errorf("nt3dcamspec: missing required field %q", req)
-		}
-	}
-
-	var cp CameraPath
-	if err := strictJSONUnmarshal(bodyBytes, &cp); err != nil {
+	if err := checkShape(data, reflect.TypeOf(into).Elem()); err != nil {
 		return Document{}, err
 	}
-	doc := Document{CameraPath: cp}
+	if err := strictJSONUnmarshal(data, into); err != nil {
+		return Document{}, fmt.Errorf("nt3dcamspec: %w", err)
+	}
 	if _, err := ToConfig(doc); err != nil {
 		return Document{}, err
 	}
@@ -469,11 +457,10 @@ func FromConfig(cfg nt3dcam.PathConfig) Document {
 		cp.Look = make([]LookSpec, len(cfg.Look))
 		for i, ls := range cfg.Look {
 			spec := LookSpec{
-				Mode:              ls.Mode.String(),
-				From:              Duration(ls.From),
-				Blend:             Duration(ls.Blend),
-				BlendEase:         easeSpecFromCam(ls.BlendEase, nt3dcam.EaseInOut),
-				ReverseWithMotion: ls.ReverseWithMotion,
+				Mode:      ls.Mode.String(),
+				From:      Duration(ls.From),
+				Blend:     Duration(ls.Blend),
+				BlendEase: easeSpecFromCam(ls.BlendEase, nt3dcam.EaseInOut),
 			}
 			switch ls.Mode {
 			case nt3dcam.LookTarget:
@@ -487,6 +474,8 @@ func FromConfig(cfg nt3dcam.PathConfig) Document {
 					pt := [3]float64{ls.Point.X, ls.Point.Y, ls.Point.Z}
 					spec.Point = &pt
 				}
+			case nt3dcam.LookTangent:
+				spec.ReverseWithMotion = ls.ReverseWithMotion
 			case nt3dcam.LookKeyframes:
 				spec.Interp = ls.Interp.String()
 				spec.Keys = make([]QuatKey, len(ls.Keys))
@@ -620,8 +609,8 @@ func convertLookSpec(idx int, ls LookSpec) (nt3dcam.LookSegment, error) {
 		if (ls.Target == "") == (ls.Point == nil) {
 			return nt3dcam.LookSegment{}, fmt.Errorf("nt3dcamspec: look[%d] mode=target requires exactly one of target or point", idx)
 		}
-		if len(ls.Keys) > 0 || ls.Interp != "" {
-			return nt3dcam.LookSegment{}, fmt.Errorf("nt3dcamspec: look[%d] mode=target cannot set keys or interp", idx)
+		if ls.Fallback != nil && ls.Target == "" {
+			return nt3dcam.LookSegment{}, fmt.Errorf("nt3dcamspec: look[%d].fallback is for a target, not a point", idx)
 		}
 		if ls.Target != "" {
 			if !validTargetRef(ls.Target) {
@@ -638,14 +627,8 @@ func convertLookSpec(idx int, ls LookSpec) (nt3dcam.LookSegment, error) {
 	case "tangent":
 		out.Mode = nt3dcam.LookTangent
 		out.ReverseWithMotion = ls.ReverseWithMotion
-		if ls.Target != "" || ls.Point != nil || len(ls.Keys) > 0 {
-			return nt3dcam.LookSegment{}, fmt.Errorf("nt3dcamspec: look[%d] mode=tangent cannot set target, point, or keys", idx)
-		}
 	case "keyframes":
 		out.Mode = nt3dcam.LookKeyframes
-		if ls.Target != "" || ls.Point != nil {
-			return nt3dcam.LookSegment{}, fmt.Errorf("nt3dcamspec: look[%d] mode=keyframes cannot set target or point", idx)
-		}
 		switch ls.Interp {
 		case "", "squad":
 			out.Interp = nt3dcam.QuatSquad
@@ -672,6 +655,21 @@ func convertLookSpec(idx int, ls LookSpec) (nt3dcam.LookSegment, error) {
 	default:
 		return nt3dcam.LookSegment{}, fmt.Errorf("nt3dcamspec: look[%d] unknown mode %q", idx, ls.Mode)
 	}
+	for _, f := range []struct {
+		name, mode string
+		set        bool
+	}{
+		{"target", "target", ls.Target != ""},
+		{"point", "target", ls.Point != nil},
+		{"fallback", "target", ls.Fallback != nil},
+		{"reverse_with_motion", "tangent", ls.ReverseWithMotion},
+		{"interp", "keyframes", ls.Interp != ""},
+		{"keys", "keyframes", len(ls.Keys) > 0},
+	} {
+		if f.set && f.mode != ls.Mode {
+			return nt3dcam.LookSegment{}, fmt.Errorf("nt3dcamspec: look[%d].%s is for mode %q, not %q", idx, f.name, f.mode, ls.Mode)
+		}
+	}
 	return out, nil
 }
 
@@ -687,6 +685,9 @@ func validTargetRef(ref string) bool {
 func convertLensSpec(ls LensSpec) (nt3dcam.LensTrack, error) {
 	if len(ls.Fov) > 0 && len(ls.FocalLength) > 0 {
 		return nt3dcam.LensTrack{}, fmt.Errorf("nt3dcamspec: lens cannot set both fov and focal_length")
+	}
+	if ls.SensorHeight != 0 && len(ls.FocalLength) == 0 {
+		return nt3dcam.LensTrack{}, fmt.Errorf("nt3dcamspec: lens.sensor_height needs a focal_length")
 	}
 	if ls.Near != 0 && len(ls.NearKeys) > 0 {
 		return nt3dcam.LensTrack{}, fmt.Errorf("nt3dcamspec: lens cannot set both Near and NearKeys")

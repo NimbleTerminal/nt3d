@@ -24,6 +24,16 @@
 | `nt3dcamspec.MarshalYAML(doc)` | `nt3dcamspec.MarshalJSON(doc)` |
 | `nt3dcamspec.Compile(yaml, opts...)` | `nt3dcamspec.Compile(json, opts...)` |
 
+A malformed document is an error that names the place. The parser filled in, cut short or ignored what its own JSON Schema refuses, and the schema let through fields that mean nothing where they stand; a test now holds that both take the same documents.
+
+| In a document | Before | After |
+| --- | --- | --- |
+| A point, `up` or handle of other than 3 numbers, or a rotation of other than 4 | missing numbers were `0`, extra ones dropped | an error |
+| A required field left out, such as a timing segment's `to` or a keyframe's `v` | `0` | an error |
+| A `null`, a field given twice, a name in the wrong case | skipped, the last one used, accepted | errors |
+| An empty `look`, or an empty list in `lens` | ignored | an error; leave the field out |
+| A look's field that belongs to another mode, a `fallback` beside a `point`, `sensor_height` without `focal_length` | ignored | an error; remove it |
+
 ### Changed
 
 - WebGPU: a light's shadow map no longer comes with a color texture of its size (4 MiB for a directional or spot light's 2048×2048 map), and cutout and clipped meshes cast their shadows in the same pass as the rest, where they added a second pass to every face of the map. Holdouts and cutout shadows are drawn by depth-only shaders. The pictures are the same.

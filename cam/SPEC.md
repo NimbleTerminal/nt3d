@@ -37,7 +37,7 @@ A `camera_path` document is **pure data** — never a scripting language. Dynami
 
 ## 3. Document Structure
 
-A spec is a **JSON** document, either wrapped in a top-level `camera_path` object (canonical) or at the root object when embedded inside a larger scene/Nebula node config. A field that this page does not name is an error.
+A spec is a **JSON** document, either wrapped in a top-level `camera_path` object (canonical) or at the root object when embedded inside a larger scene/Nebula node config. A field that this page does not name is an error, and so is one that is `null`, given twice, or without meaning where it stands, such as `interp` on a `tangent` look. The JSON Schema `ntcamera.schema.json` holds the same rules.
 
 ```json
 {
@@ -149,7 +149,7 @@ When interpolating a keyframe list `[{t, v, ease}, ...]`, the `ease` field on ke
    - Degenerate guards: if $\|\text{targetPos} - \text{pos}\| < 10^{-9}$, $F$ falls back to the curve tangent (or horizontal forward); if $\|F \times U_{\text{world}}\| < 10^{-9}$ (looking straight along $\pm U_{\text{world}}$), $U$ is chosen deterministically perpendicular to $F$ without NaN.
 2. **`mode: "tangent"`**:
    - Uses **parallel-transport (Bishop) frames** precomputed along the position curve at load time (Hanson & Ma, 1995), seeded at $s = 0$ by projecting world `up` perpendicular to $T(0)$.
-   - For reversed motion ($ds/dt < 0$, e.g. the return leg of `pingpong` unless `keep_forward: true`), `tangent` faces $T(s)$ in the path's authored forward direction by default (`reverse_with_motion: true` optionally flips to $-T(s)$).
+   - For reversed motion ($ds/dt < 0$, e.g. the return leg of `pingpong`), `tangent` faces $T(s)$ in the path's authored forward direction by default (`reverse_with_motion: true` optionally flips to $-T(s)$).
 3. **`mode: "keyframes"`**:
    - `keys: [{t, q: [x, y, z, w], ease}, ...]` with `interp: "squad"` *(default for $\ge 3$ keys)* or `"slerp"`.
    - Adjacent quaternions are sign-canonicalized ($q_k \cdot q_{k+1} \ge 0$) at load time for shortest-arc interpolation.
@@ -168,7 +168,7 @@ $$q(t) = q_{\text{base}}(t) \otimes \operatorname{QuatAxisAngle}\bigl((0, 0, -1)
 - **`focal_length`** & **`sensor_height`**: alternative to `fov`; `focal_length` keyframes in mm `(> 0)` with static `sensor_height` in mm (`24.0` default), converted via $\text{fov}_y = 2 \arctan(\text{sensor\_height} / (2 f))$.
 - **`focus_dist`**: scalar keyframes in meters (`>= 0`; `0` = unset / infinity).
 - **`aperture`**: scalar keyframes in f-stops (`>= 0`; `0` = pinhole / DoF off).
-- **`near`**, **`far`**: static clip planes in meters (`>= 0`; `0` = host automatic; if both `> 0`, requires `far > near`).
+- **`near`**, **`far`**: clip planes in meters, each either one number (`>= 0`; `0` = host automatic) or scalar keyframes (`> 0`). Where both are set, `far > near` is required throughout.
 
 ### 4.7 Named Markers (`markers`)
 Optional list of `{name: string, t: duration}` pairs with unique non-empty names and $0 \le t \le \text{duration}$ (when `duration > 0`), used by Nebula switchers, timeline UIs, and cue synchronization.

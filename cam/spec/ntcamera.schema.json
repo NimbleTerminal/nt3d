@@ -139,8 +139,8 @@
           "items": { "$ref": "#/$defs/bezierKnot" }
         },
         "samples": {
-          "description": "Reserved for v2 captured GNSS/IMU trajectories.",
-          "type": "array"
+          "description": "Reserved for v2 captured GNSS/IMU trajectories, and not allowed in v1.",
+          "not": {}
         }
       },
       "oneOf": [
@@ -215,15 +215,25 @@
         {
           "if": { "properties": { "mode": { "const": "target" } } },
           "then": {
+            "properties": { "reverse_with_motion": { "const": false }, "interp": false, "keys": false },
             "oneOf": [
               { "required": ["target"] },
-              { "required": ["point"] }
+              { "required": ["point"], "not": { "required": ["fallback"] } }
             ]
           }
         },
         {
+          "if": { "properties": { "mode": { "const": "tangent" } } },
+          "then": {
+            "properties": { "target": false, "point": false, "fallback": false, "interp": false, "keys": false }
+          }
+        },
+        {
           "if": { "properties": { "mode": { "const": "keyframes" } } },
-          "then": { "required": ["keys"] }
+          "then": {
+            "required": ["keys"],
+            "properties": { "target": false, "point": false, "fallback": false, "reverse_with_motion": { "const": false } }
+          }
         }
       ]
     },
@@ -279,7 +289,8 @@
       },
       "not": {
         "required": ["fov", "focal_length"]
-      }
+      },
+      "dependentRequired": { "sensor_height": ["focal_length"] }
     },
     "marker": {
       "type": "object",
