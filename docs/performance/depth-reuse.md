@@ -2,6 +2,10 @@
 
 Measured 2026-10-18 on Apple M5 Max, darwin/arm64, Go 1.27.2.
 
+The raw output, the benchmark and pixel-comparison sources, the script that ran
+them, and the chart patch are in the `v0.16.2` tag, under
+`docs/performance/depth-reuse/`.
+
 ## Outcome
 
 A retained nt3d software renderer avoids **819,200 bytes and one allocation per
@@ -65,7 +69,6 @@ Observed retained depth capacity in the regression test:
 These are exact renderer-owned depth capacities, not process RSS or total heap.
 The large snapshot's temporary 8 MiB depth and independently returned 8 MiB image
 are additional peak allocations; the retention cap is not a peak-memory cap.
-See [retention/ownership test log](final-root-tests.txt).
 
 ## Controlled comparison
 
@@ -77,10 +80,9 @@ The after variant adds only depth reuse and dedicated software lifetime.
 No sampling, mipmap, anisotropy, transport or quality defaults changed.
 
 Temporary workspaces select these copies; production module pins are unchanged.
-[Selected dependency lists](modules-before.txt) [match exactly](modules-after.txt).
+Both used the same dependency versions.
 The benchmark fixture is ntcharts3d's existing deterministic 512×512 map,
-4× anisotropy, perspective camera and 8×4 bars control. [Source identifiers](sources.json)
-and the [chart integration patch](ntcharts3d.patch) record the tested changes.
+4× anisotropy, perspective camera and 8×4 bars control.
 
 All runs were sequential, after builds and tests. Each row reports the median
 and range of three samples. Lifetime and snapshot benchmarks use 72 operations;
@@ -101,7 +103,6 @@ ordered output into `io.Discard`, and View. It excludes terminal painting, scree
 diffing, and real OS output backpressure. Do not compare glyph versus Kitty as
 if they had the same raster workload.
 
-[Before raw measurements](before.txt) · [After raw measurements](after.txt).
 Bytes and allocation columns below are medians per operation. Presentation
 allocation counts include asynchronous harness work and vary slightly by run.
 
@@ -143,51 +144,22 @@ allocation counts include asynchronous harness work and vary slightly by run.
 ## Validation and remaining gaps
 
 - nt3d `task ci`: formatting, full race suites, vet, native and browser builds
-  passed ([log](nt3d-ci.txt)). Final expanded depth tests passed under race
-  ([log](final-root-tests.txt)). Native `task test-gpu` passed ([log](gpu.txt)).
+  passed. Final expanded depth tests passed under race. Native `task test-gpu` passed.
 - ntcharts3d `task ci` in a temporary workspace containing local nt3d, charts,
   gallery and transport modules passed: tidy-diff, checksum verification, race
-  tests, vet and native/WASM builds ([log](charts-ci.txt)). Its native GPU suite
-  passed ([log](charts-gpu.txt)). Root tests also pass with published dependency
-  pins ([log](charts-pinned-tests.txt)); those pins do not yet enable reuse.
+  tests, vet and native/WASM builds. Its native GPU suite
+  passed. Root tests also pass with published dependency
+  pins; those pins do not yet enable reuse.
 - Deterministically gated concurrency tests cover scheduled rendering overlapping
   Snapshot, Close waiting for an active render, queued commands after Close,
   repeated Close, GPU fallback cleanup, invalid frames, and retained output.
-  Existing stale/cancelled/coalesced presentation tests pass under race
-  ([integration log](charts-race.txt), [final tests](final-charts-tests.txt)).
+  Existing stale/cancelled/coalesced presentation tests pass under race.
 - 648 before/after frames (maps, bars, lines and points, 72 camera poses and three
   raster shapes) match byte-for-byte via aggregate SHA-256
-  `99f7a5f2cea9fc8753cfc9ef4bff0f0d76926371accc1d3ac4a7645ca4e1d62e`:
-  [before](pixels-before.txt), [after](pixels-after.txt).
+  `99f7a5f2cea9fc8753cfc9ef4bff0f0d76926371accc1d3ac4a7645ca4e1d62e`.
   nt3d tests additionally cover transparency, clipping, texture repeat, outlines,
   overlays, SSAA/linear-light reduction, and independently owned public depth.
-- mapview3d's race tests pass in an isolated consumer copy ([log](consumer-tests.txt)).
+- mapview3d's race tests pass in an isolated consumer copy.
 - Browser execution, Node/TinyGo timing, actual terminal display latency and
   emulator shared-memory consumption were **not measured**. Browser compilation
   and the native output sink do not establish these results.
-
-## Reproduce and release coordination
-
-Create disposable source copies of the revisions above and the changed trees.
-Apply the explicit `engineCamera` mapping from `ntcharts3d.patch` to the baseline
-chart too. Existing `presentation_bench_test.go` is unchanged. The script installs
-only the identical [snapshot benchmark](depth_bench_test.go.txt) and
-[pixel oracle](pixel_oracle_test.go.txt) into the supplied chart copies and makes
-temporary workspaces without modifying module pins:
-
-```sh
-python3 docs/performance/depth-reuse/reproduce.py \
-  --nt3d-before /tmp/nt3d-before --nt3d-after /tmp/nt3d-after \
-  --charts-before /tmp/charts-before --charts-after /tmp/charts-after \
-  --output /tmp/depth-results
-```
-
-Run with normal Go cache and native shared-memory permissions, without competing
-builds or benchmarks. All benchmark dimensions, transports and adaptation checks
-are enforced by the harness; a failed check invalidates that sample.
-
-No push, tag, release, or production dependency-pin change was made.
-Release nt3d with this change first, then select that version in ntcharts3d and
-its example modules, release ntcharts3d, and update the mapview3d consumer pin.
-The chart adapter remains compatible with its current published nt3d pin, but
-allocation savings require the new engine as well as the persistent adapter.

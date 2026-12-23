@@ -37,6 +37,7 @@ It requires frame-edit support; basic Kitty image support alone is insufficient.
 The default, `auto`, uses capability queries and may fall back to full uploads
 even on terminals that support edits but do not answer those queries.
 The status line reports `frame edits` or `full uploads` when Kitty is active.
+What edits saved on two demos is in `docs/performance/kitty-frame-edits.md`.
 
 Use the same window size, camera, and backend for both runs. Both modes use
 synchronized uploads through ntpicture v0.1.4 or later. The FPS counter measures application frame
