@@ -4,6 +4,7 @@ package nt3dframes
 
 import (
 	"math"
+	"math/rand/v2"
 	"testing"
 	"time"
 
@@ -208,6 +209,37 @@ func TestOutAndBackStaysLevel(t *testing.T) {
 		for _, s := range []float64{0.25, 0.75} {
 			if right, _, _ := pt.FrameBasis(s, false); math.Abs(right.Z) > 1e-6 {
 				t.Errorf("from %v to %v and back: right is %v at s=%g, want it level", a, b, right, s)
+			}
+		}
+	}
+}
+
+// Turning through rotation keyframes, a camera has the same angular velocity
+// on both sides of each, however unevenly they are spaced in time. Evenly
+// spaced keyframes used to be the only ones for which that held.
+func TestSquadIsSmoothAcrossUnevenKeyframes(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 8))
+	for range 200 {
+		keys := make([]Key, 6)
+		at := time.Duration(0)
+		for i := range keys {
+			axis := nt3dcurve.Vec3{X: r.Float64() - 0.5, Y: r.Float64() - 0.5, Z: r.Float64() - 0.5}.Normalize()
+			keys[i] = Key{T: at, Q: AxisAngle(axis, 1.5*r.Float64())}
+			at += time.Duration((0.2 + 5*r.Float64()) * float64(time.Second))
+		}
+		track, err := NewTrack(keys, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const dt = time.Microsecond
+		velocity := func(from time.Duration) nt3dcurve.Vec3 { // In radians a second.
+			return quatLog(track.Eval(from).Conj().Mul(track.Eval(from + dt))).Scale(2 / dt.Seconds())
+		}
+		for i, k := range keys[1 : len(keys)-1] {
+			before, after := velocity(k.T-dt), velocity(k.T)
+			if before.Sub(after).Len() > 1e-3 {
+				t.Fatalf("at keyframe %d, %v after the last and %v before the next, the velocity goes from %.4f to %.4f rad/s",
+					i+1, k.T-keys[i].T, keys[i+2].T-k.T, before, after)
 			}
 		}
 	}

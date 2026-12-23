@@ -21,6 +21,7 @@
 - `nt3d/cam`: a camera that looks along a closed path no longer snaps in roll where the loop begins again, by 27 degrees on one that climbs and dives. The roll is spread over the whole loop, so such a camera is rolled a little differently on the way; open paths, and closed ones that stay level, are as they were.
 - `nt3d/cam`: a camera that looks along a curve out and straight back stays level when it turns about. Rounding chose how far it rolled, so nearly half of such paths came back tilted by more than 5 degrees.
 - `nt3d/cam`: a path whose easing takes the lens out of range is an error. A `cubic-bezier` that overshoots could make an aperture, focus distance or clip plane negative, or a field of view one that no camera has, for part of the way.
+- `nt3d/cam`: rotation keyframes with `squad` interpolation turn smoothly however unevenly they are spaced in time. The angular velocity jumped at a keyframe with neighbors at different distances, fourfold where one was four times as far. Evenly spaced keyframes give the same rotations as before.
 
 ### Breaking changes
 

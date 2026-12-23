@@ -153,6 +153,7 @@ When interpolating a keyframe list `[{t, v, ease}, ...]`, the `ease` field on ke
    - For reversed motion ($ds/dt < 0$, e.g. the return leg of `pingpong`), `tangent` faces $T(s)$ in the path's authored forward direction by default (`reverse_with_motion: true` optionally flips to $-T(s)$).
 3. **`mode: "keyframes"`**:
    - `keys: [{t, q: [x, y, z, w], ease}, ...]` with `interp: "squad"` *(default for $\ge 3$ keys)* or `"slerp"`.
+   - `squad` keeps the angular velocity through each key, however unevenly the keys are spaced in time, where the easing on both sides of it is `linear`.
    - Adjacent quaternions are sign-canonicalized ($q_k \cdot q_{k+1} \ge 0$) at load time for shortest-arc interpolation.
 
 #### Blending Between Segments

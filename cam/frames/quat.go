@@ -136,7 +136,15 @@ func NewTrack(keys []Key, useSquad bool) (*Track, error) {
 			invQi := qi.Conj()
 			lPrev := quatLog(invQi.Mul(qPrev))
 			lNext := quatLog(invQi.Mul(qNext))
-			tangents[i] = qi.Mul(quatExp(lPrev.Add(lNext).Scale(-0.25))).Normalize()
+			// Shoemake halves the sum of the two, for keyframes evenly spaced
+			// in time. Weighted by the time to the other neighbor, the angular
+			// velocity is the same on both sides of any keyframe.
+			w := 0.5
+			if i > 0 && i < n-1 {
+				before, after := cleaned[i].T-cleaned[i-1].T, cleaned[i+1].T-cleaned[i].T
+				w = float64(before) / (float64(before) + float64(after))
+			}
+			tangents[i] = qi.Mul(quatExp(lNext.Scale(w).Add(lPrev.Scale(1 - w)).Scale(-0.5))).Normalize()
 			if tangents[i].Dot(qi) < 0 {
 				tangents[i] = tangents[i].Neg()
 			}
