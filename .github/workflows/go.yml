@@ -41,4 +41,22 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           dpkg -s libvulkan1 >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1)
+      # So that task ci runs its TinyGo checks, which are skipped without it. On
+      # Linux alone: what they build is WebAssembly wherever they run, and the
+      # macOS job is the slower one. The Taskfile's TINYGO_MIN is the oldest
+      # release that will do.
+      - name: Install TinyGo
+        if: runner.os == 'Linux'
+        env:
+          TINYGO_VERSION: 0.45.0
+          TINYGO_SHA256: a8557e525b8b125b02ca52b6ece5ec3bd9bda8e6d9a04321a3b3a9c5c82bc8a8
+        run: |
+          archive="$RUNNER_TEMP/tinygo.tar.gz"
+          curl -sSfL --retry 3 --max-time 300 -o "$archive" "https://github.com/tinygo-org/tinygo/releases/download/v$TINYGO_VERSION/tinygo$TINYGO_VERSION.linux-amd64.tar.gz"
+          echo "$TINYGO_SHA256  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/tinygo/bin" >> "$GITHUB_PATH"
+      - name: Check TinyGo is there to be used
+        if: runner.os == 'Linux'
+        run: tinygo version
       - run: task ci
