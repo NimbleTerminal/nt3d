@@ -45,13 +45,14 @@ Dependencies point one way: everything builds on `math`, the engine builds on a 
 | `nt3daabbtree` | `nt3d/aabbtree` | Dynamic bounding-volume tree | `math` |
 | `nt3dcollide` | `nt3d/collide` | Ray casts and kinematic capsule movement against a static triangle mesh; no state between calls | `math` |
 | `nt3dgeo` | `nt3d/geo` | Positions on the Earth: WGS84 latitude, longitude and height, Earth-centered meters, local east-north-up frames, and 3D Tiles bounding regions, in float64 | `math` |
-| `nt3dtiles3d` | `nt3d/tiles3d` | Reading OGC 3D Tiles 1.1: tilesets, implicit tiling and subtrees, metadata, b3dm, and fetching by URI | `math`, `geo` |
+| `nt3dmetadata` | `nt3d/tiles3d/metadata` | Reading 3D Metadata, which 3D Tiles and glTF share: schemas and binary property tables | `math` |
+| `nt3dtiles3d` | `nt3d/tiles3d` | Reading OGC 3D Tiles 1.1: tilesets, implicit tiling and subtrees, b3dm, and fetching by URI. Its metadata types are `nt3dmetadata`'s | `math`, `geo`, `tiles3d/metadata` |
 | `nt3dtiles3dscene` | `nt3d/tiles3d/scene` | Joins 3D Tiles to the engine: streams a tileset into a scene, choosing, loading, placing and evicting tiles | the engine, `tiles3d`, `geo`, `mesh/gltf` |
 | `nt3dcollidescene` | `nt3d/collide/scene` | Joins collision to the engine: a collision mesh from a `Geometry` | the engine, `collide` |
 | `nt3dcam` | `nt3d/cam` and below | Declarative camera paths, in float64 | `math` |
 | **`nt3d`** | `nt3d` | Scene, frame, the three renderers, picking | `math`, `sh`, `clod` |
 | `nt3dcamscene` | `nt3d/cam/scene` | Joins camera paths to a scene: states to cameras, targets by node name, geodetic/ENU path helpers, a path drawn into a frame | the engine, `cam`, `geo` |
-| `nt3dmesh` | `nt3d/mesh` | Reading and writing mesh files | the engine, `clod`, `sh`, `tiles3d` (whose metadata tables glTF features are read into) |
+| `nt3dmesh` | `nt3d/mesh` | Reading and writing mesh files | the engine, `clod`, `sh`, `tiles3d/metadata` (whose tables glTF features are read into). A test holds that no mesh package links `net/http` |
 | `nt3dgltf`, `nt3dspz`, `nt3dsog` | `nt3d/mesh/…` | Formats that register themselves with `nt3dmesh`. `gltf` builds on `spz`, for splat primitives compressed with it, so importing `gltf` registers `.spz` too | `mesh` |
 | `formats` | `nt3d/mesh/formats` | Imported for its effect: registers every optional mesh format, and the image formats their textures use | `mesh/gltf`, `mesh/spz`, `mesh/sog` |
 | `nt3dwater`, `nt3dfur` | `nt3d/water`, `nt3d/fur` | Geometry builders for particular effects | the engine |

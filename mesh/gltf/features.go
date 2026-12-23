@@ -16,8 +16,9 @@ import (
 
 	"github.com/qmuntal/gltf"
 
+	nt3dtext "nimbleterminal.dev/nt3d/internal/text"
 	nt3dmesh "nimbleterminal.dev/nt3d/mesh"
-	nt3dtiles3d "nimbleterminal.dev/nt3d/tiles3d"
+	nt3dmetadata "nimbleterminal.dev/nt3d/tiles3d/metadata"
 )
 
 const (
@@ -27,8 +28,8 @@ const (
 )
 
 type docStructuralMeta struct {
-	schema     *nt3dtiles3d.Schema
-	tables     []*nt3dtiles3d.PropertyTable
+	schema     *nt3dmetadata.Schema
+	tables     []*nt3dmetadata.PropertyTable
 	textures   []compiledPropTexture
 	attributes []compiledPropAttribute
 }
@@ -44,7 +45,7 @@ type compiledTexProp struct {
 	sampler  featureTexSampler
 	mapping  textureMapping
 	channels []int
-	dec      *nt3dtiles3d.PropertyDecoder
+	dec      *nt3dmetadata.PropertyDecoder
 }
 
 type compiledPropAttribute struct {
@@ -56,7 +57,7 @@ type compiledPropAttribute struct {
 type compiledAttrProp struct {
 	name      string
 	attribute string
-	dec       *nt3dtiles3d.PropertyDecoder
+	dec       *nt3dmetadata.PropertyDecoder
 }
 
 type featureTexSampler struct {
@@ -191,13 +192,13 @@ func (d *gltfDecoder) decodeStructuralMetadata() error {
 		return fmt.Errorf("%w: %s exceeds %d tables", nt3dmesh.ErrTooComplex, extStructuralMetadata, maxMetadataTables)
 	}
 
-	var schema *nt3dtiles3d.Schema
-	tilesOpts := &nt3dtiles3d.Options{MaxBytes: d.o.ByteLimit()}
+	var schema *nt3dmetadata.Schema
+	tilesOpts := &nt3dmetadata.Options{MaxBytes: d.o.ByteLimit()}
 	switch {
 	case hasInline:
-		schema, err = nt3dtiles3d.ParseSchema(raw.Schema, tilesOpts)
+		schema, err = nt3dmetadata.ParseSchema(raw.Schema, tilesOpts)
 		if err != nil {
-			if errors.Is(err, nt3dtiles3d.ErrTooLarge) {
+			if errors.Is(err, nt3dmetadata.ErrTooLarge) {
 				return fmt.Errorf("%w: %v", nt3dmesh.ErrTooLarge, err)
 			}
 			return fmt.Errorf("nt3dmesh: %s: %w", extStructuralMetadata, err)
@@ -207,9 +208,9 @@ func (d *gltfDecoder) decodeStructuralMetadata() error {
 		if err != nil {
 			return err
 		}
-		schema, err = nt3dtiles3d.ParseSchema(schemaBytes, tilesOpts)
+		schema, err = nt3dmetadata.ParseSchema(schemaBytes, tilesOpts)
 		if err != nil {
-			if errors.Is(err, nt3dtiles3d.ErrTooLarge) {
+			if errors.Is(err, nt3dmetadata.ErrTooLarge) {
 				return fmt.Errorf("%w: %v", nt3dmesh.ErrTooLarge, err)
 			}
 			return fmt.Errorf("nt3dmesh: %s: %w", extStructuralMetadata, err)
@@ -227,7 +228,7 @@ func (d *gltfDecoder) decodeStructuralMetadata() error {
 		if rt.Count == nil || *rt.Count < 0 {
 			return fmt.Errorf("nt3dmesh: %s propertyTables[%d] requires nonnegative count", extStructuralMetadata, ti)
 		}
-		cols := make(map[string]nt3dtiles3d.PropertyTableColumn, len(rt.Properties))
+		cols := make(map[string]nt3dmetadata.PropertyTableColumn, len(rt.Properties))
 		for propName, rp := range rt.Properties {
 			if rp.Values == nil {
 				return fmt.Errorf("nt3dmesh: %s propertyTables[%d].%s requires values bufferView", extStructuralMetadata, ti, propName)
@@ -247,7 +248,7 @@ func (d *gltfDecoder) decodeStructuralMetadata() error {
 					return err
 				}
 			}
-			cols[propName] = nt3dtiles3d.PropertyTableColumn{
+			cols[propName] = nt3dmetadata.PropertyTableColumn{
 				Values:           vals,
 				ArrayOffsets:     arrOffs,
 				StringOffsets:    strOffs,
@@ -259,14 +260,14 @@ func (d *gltfDecoder) decodeStructuralMetadata() error {
 				Min:              rp.Min,
 			}
 		}
-		tbl, err := schema.DecodePropertyTable(nt3dtiles3d.PropertyTableSpec{
+		tbl, err := schema.DecodePropertyTable(nt3dmetadata.PropertyTableSpec{
 			Name:       rt.Name,
 			Class:      rt.Class,
 			Count:      *rt.Count,
 			Properties: cols,
 		}, tilesOpts)
 		if err != nil {
-			if errors.Is(err, nt3dtiles3d.ErrTooLarge) {
+			if errors.Is(err, nt3dmetadata.ErrTooLarge) {
 				return fmt.Errorf("%w: %v", nt3dmesh.ErrTooLarge, err)
 			}
 			return fmt.Errorf("nt3dmesh: %s propertyTables[%d]: %w", extStructuralMetadata, ti, err)
@@ -402,7 +403,7 @@ func (d *gltfDecoder) readSchemaURI(rawURI string) ([]byte, error) {
 	}
 	data, err := d.files.ReadFile(name)
 	if err != nil {
-		return nil, fmt.Errorf("nt3dmesh: schemaUri %q: %w", nt3dtiles3d.Redact(name), err)
+		return nil, fmt.Errorf("nt3dmesh: schemaUri %q: %w", nt3dtext.Redact(name), err)
 	}
 	return data, nil
 }
@@ -474,7 +475,7 @@ type evalPropTexItem struct {
 	sampler  featureTexSampler
 	uv       [][2]float32
 	channels []int
-	dec      *nt3dtiles3d.PropertyDecoder
+	dec      *nt3dmetadata.PropertyDecoder
 }
 
 type evalPropAttr struct {
@@ -486,7 +487,7 @@ type evalPropAttrItem struct {
 	name   string
 	values [][]float64 // [vertexIdx][componentIdx] raw values
 	norm   bool
-	dec    *nt3dtiles3d.PropertyDecoder
+	dec    *nt3dmetadata.PropertyDecoder
 }
 
 func (d *gltfDecoder) compilePrimitiveFeatures(name string, p *gltf.Primitive, positions [][3]float32, world mat4) (*nt3dmesh.PrimitiveFeatureSource, error) {
@@ -767,7 +768,7 @@ func (d *gltfDecoder) compilePrimitiveFeatures(name string, p *gltf.Primitive, p
 					props[item.name] = val
 				}
 			}
-			out.PropertyTextures = append(out.PropertyTextures, &nt3dtiles3d.Entity{Class: et.class, Properties: props})
+			out.PropertyTextures = append(out.PropertyTextures, &nt3dmetadata.Entity{Class: et.class, Properties: props})
 		}
 
 		for _, ea := range evalAttrs {
@@ -799,7 +800,7 @@ func (d *gltfDecoder) compilePrimitiveFeatures(name string, p *gltf.Primitive, p
 					props[item.name] = val
 				}
 			}
-			out.PropertyAttributes = append(out.PropertyAttributes, &nt3dtiles3d.Entity{Class: ea.class, Properties: props})
+			out.PropertyAttributes = append(out.PropertyAttributes, &nt3dmetadata.Entity{Class: ea.class, Properties: props})
 		}
 
 		return out
@@ -1090,8 +1091,8 @@ func (d *gltfDecoder) finishStructuralMetadata() {
 	if d.docMeta == nil && !anyObj && !anyAsset {
 		return
 	}
-	var schema *nt3dtiles3d.Schema
-	var tables []*nt3dtiles3d.PropertyTable
+	var schema *nt3dmetadata.Schema
+	var tables []*nt3dmetadata.PropertyTable
 	if d.docMeta != nil {
 		schema = d.docMeta.schema
 		tables = d.docMeta.tables

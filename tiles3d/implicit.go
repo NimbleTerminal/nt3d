@@ -8,6 +8,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	nt3dtext "nimbleterminal.dev/nt3d/internal/text"
 )
 
 // Scheme is how an implicit tree divides a tile.
@@ -69,7 +71,7 @@ func (r *rawImplicit) implicit(root *Tile) (*Implicit, error) {
 	case "OCTREE":
 		out.Scheme = Octree
 	default:
-		return nil, fmt.Errorf("nt3dtiles3d: unknown subdivision scheme %q", printable(r.Scheme, 16))
+		return nil, fmt.Errorf("nt3dtiles3d: unknown subdivision scheme %q", nt3dtext.Printable(r.Scheme, 16))
 	}
 	if out.AvailableLevels == 0 && r.MaximumLevel != nil {
 		out.AvailableLevels = *r.MaximumLevel + 1

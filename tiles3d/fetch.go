@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"path"
 	"strings"
+
+	nt3dtext "nimbleterminal.dev/nt3d/internal/text"
 )
 
 // Fetcher returns the bytes a URI names: a tileset, a subtree, or a tile's
@@ -82,7 +84,7 @@ func FS(fsys fs.FS) Fetcher {
 		}
 		name := path.Clean(strings.TrimPrefix(uri, "/"))
 		if !fs.ValidPath(name) {
-			return nil, fmt.Errorf("nt3dtiles3d: %q is not a path in the file system", printable(uri, 128))
+			return nil, fmt.Errorf("nt3dtiles3d: %q is not a path in the file system", nt3dtext.Printable(uri, 128))
 		}
 		return fs.ReadFile(fsys, name)
 	})
@@ -111,7 +113,7 @@ func (h *HTTP) Fetch(ctx context.Context, uri string) ([]byte, error) {
 		return nil, fmt.Errorf("nt3dtiles3d: %w", withoutQuery(err))
 	}
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-		return nil, fmt.Errorf("nt3dtiles3d: cannot fetch a %q uri over HTTP", printable(req.URL.Scheme, 16))
+		return nil, fmt.Errorf("nt3dtiles3d: cannot fetch a %q uri over HTTP", nt3dtext.Printable(req.URL.Scheme, 16))
 	}
 	if h != nil && h.Prepare != nil {
 		h.Prepare(req)
@@ -148,7 +150,7 @@ func (h *HTTP) Fetch(ctx context.Context, uri string) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, &StatusError{Code: resp.StatusCode, Status: printable(resp.Status, 64), URI: printable(Redact(resp.Request.URL.String()), 256)}
+		return nil, &StatusError{Code: resp.StatusCode, Status: nt3dtext.Printable(resp.Status, 64), URI: nt3dtext.Printable(Redact(resp.Request.URL.String()), 256)}
 	}
 	limit := int64(256 << 20)
 	if h != nil && h.MaxBytes > 0 {
@@ -179,17 +181,7 @@ func (e *StatusError) Error() string { return "nt3dtiles3d: " + e.URI + ": " + e
 // its query and fragment, where keys and tokens travel, and with a password
 // in it masked. A URI that cannot be read as one is cut at its first '?' or
 // '#'.
-func Redact(uri string) string {
-	u, err := url.Parse(uri)
-	if err != nil {
-		if i := strings.IndexAny(uri, "?#"); i >= 0 {
-			uri = uri[:i]
-		}
-		return uri
-	}
-	u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = "", false, "", ""
-	return u.Redacted()
-}
+func Redact(uri string) string { return nt3dtext.Redact(uri) }
 
 // withoutQuery returns err with the URL it quotes redacted: the standard
 // library's URL errors carry the whole URL, query included. What failed is
@@ -199,7 +191,7 @@ func withoutQuery(err error) error {
 	if !errors.As(err, &quoted) {
 		return err
 	}
-	return fmt.Errorf("%s %s: %w", strings.ToLower(quoted.Op), printable(Redact(quoted.URL), 256), quoted.Err)
+	return fmt.Errorf("%s %s: %w", strings.ToLower(quoted.Op), nt3dtext.Printable(Redact(quoted.URL), 256), quoted.Err)
 }
 
 // Bearer returns a Prepare for HTTP that sends token as a bearer token, and

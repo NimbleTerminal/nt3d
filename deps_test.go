@@ -86,17 +86,32 @@ func TestGeoImportsOnlyMath(t *testing.T) {
 }
 
 // Reading a tileset is parsing and arithmetic. Package tiles3d depends only on
-// nt3d/math, nt3d/geo, and the standard library, so a tool that checks
-// tilesets or a server that writes them links no renderer.
+// nt3d/math, nt3d/geo, the metadata package under it, and the standard library,
+// so a tool that checks tilesets or a server that writes them links no renderer.
 func TestTiles3DImportsOnlyMathAndGeo(t *testing.T) {
 	out, err := exec.Command("go", "list", "-deps", "./tiles3d").Output()
 	if err != nil {
 		t.Skipf("go list is unavailable: %v", err)
 	}
-	allowed := map[string]bool{"nimbleterminal.dev/nt3d/tiles3d": true, "nimbleterminal.dev/nt3d/geo": true, "nimbleterminal.dev/nt3d/math": true}
+	allowed := map[string]bool{"nimbleterminal.dev/nt3d/tiles3d": true, "nimbleterminal.dev/nt3d/tiles3d/metadata": true, "nimbleterminal.dev/nt3d/internal/text": true, "nimbleterminal.dev/nt3d/geo": true, "nimbleterminal.dev/nt3d/math": true}
 	for _, dep := range strings.Fields(string(out)) {
 		if outsideStandardLibrary(dep) && !allowed[dep] {
 			t.Errorf("package nt3d/tiles3d imports %s", dep)
+		}
+	}
+}
+
+// Reading a mesh is parsing bytes the program already has. The mesh packages
+// link no HTTP client, which would be a quarter of a small WebAssembly program
+// that only reads meshes.
+func TestMeshLinksNoHTTP(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "./mesh/...").Output()
+	if err != nil {
+		t.Skipf("go list is unavailable: %v", err)
+	}
+	for _, dep := range strings.Fields(string(out)) {
+		if dep == "net/http" || dep == "net" || dep == "crypto/tls" {
+			t.Errorf("a package of nt3d/mesh links %s", dep)
 		}
 	}
 }

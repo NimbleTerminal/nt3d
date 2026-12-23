@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-package nt3dtiles3d
+package nt3dmetadata
 
 import (
 	"encoding/binary"

@@ -173,9 +173,6 @@ move to Done with their commit; git history has the details.
   square root of a dot product), there is no clamp, an `AABB` has no
   corners or `Contains` (the eight-corner loop is written about a dozen
   times), and ray against triangle is in `pick.go` and again in `collide`.
-- [ ] **`nt3d/mesh` links the tileset fetcher**, and so `net/http`, because
-  the metadata schema and property tables that glTF features are read into
-  live in `nt3d/tiles3d`. A leaf package for them would serve both.
 - [ ] **The occlusion pass**: `applyFrameOcclusion` is one function of 730
   lines; its shadow fit repeats `shadow.go`'s and must match it exactly; and
   nothing in `docs/performance/` records what its tuning bought.
@@ -215,6 +212,10 @@ move to Done with their commit; git history has the details.
 
 ## Done
 
+- **`nt3d/mesh` without the tileset fetcher** (Unreleased): the metadata
+  schema and property tables glTF and 3D Tiles share are in
+  `nt3d/tiles3d/metadata`, so a program that only reads meshes no longer
+  links `net/http` (1.26 MB of compressed WebAssembly, from 1.71).
 - **The write mask workarounds** (Unreleased): `gogpu/wgpu`'s browser layer
   now passes on a color target's `writeMask` of none, and depth-only pipelines
   may have a fragment stage, so holdouts and cutout shadows are drawn by

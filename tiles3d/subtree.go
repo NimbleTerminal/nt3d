@@ -69,7 +69,7 @@ var subtreeMagic = []byte("subt")
 // which is given the URI as written, relative to the subtree file; with a
 // nil external such a file is an error.
 func ParseSubtree(data []byte, i *Implicit, root Coord, external func(uri string) ([]byte, error), o *Options) (*Subtree, error) {
-	if int64(len(data)) > o.maxBytes() {
+	if int64(len(data)) > o.ByteLimit() {
 		return nil, fmt.Errorf("%w: subtree of %d bytes", ErrTooLarge, len(data))
 	}
 	if !i.Valid(root) || root.Level%i.SubtreeLevels != 0 {
@@ -99,7 +99,7 @@ func ParseSubtree(data []byte, i *Implicit, root Coord, external func(uri string
 	// buffers it never uses costs nothing.
 	buffers := make([][]byte, len(raw.Buffers))
 	loaded := make([]bool, len(raw.Buffers))
-	budget := o.maxBytes() - int64(len(data))
+	budget := o.ByteLimit() - int64(len(data))
 	view := func(index int, bits int64) ([]byte, error) {
 		if index < 0 || index >= len(raw.BufferViews) {
 			return nil, fmt.Errorf("nt3dtiles3d: subtree names buffer view %d of %d", index, len(raw.BufferViews))

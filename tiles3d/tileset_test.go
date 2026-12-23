@@ -132,6 +132,15 @@ func TestParseTilesetRefusesWhatIsWrong(t *testing.T) {
 	}
 }
 
+// A tileset whose schema is null has none, as one that does not mention it.
+func TestParseTilesetTakesANullSchemaForNone(t *testing.T) {
+	ts, err := ParseTileset([]byte(`{"asset":{"version":"1.1"},"schema":null,"geometricError":1,
+		"root":{"boundingVolume":{"sphere":[0,0,0,1]},"geometricError":0}}`), nil)
+	if err != nil || ts.Schema != nil {
+		t.Fatalf("tileset %+v, error %v; want no schema and no error", ts, err)
+	}
+}
+
 // A volume becomes a box in Earth-centered meters: a box goes through the
 // tile's transform, a region is already on the Earth and ignores it, and a
 // sphere becomes the cube around it, scaled as the transform scales.

@@ -8,7 +8,7 @@ import (
 
 	"nimbleterminal.dev/nt3d"
 	nt3dmath "nimbleterminal.dev/nt3d/math"
-	nt3dtiles3d "nimbleterminal.dev/nt3d/tiles3d"
+	nt3dmetadata "nimbleterminal.dev/nt3d/tiles3d/metadata"
 )
 
 // FeatureSet describes one EXT_mesh_features feature-ID definition on a mesh,
@@ -22,11 +22,11 @@ type FeatureSet struct {
 
 // PickedFeature is a non-null feature resolved at a picked primitive.
 type PickedFeature struct {
-	Set           int                 // Index in the primitive's FeatureSet slice.
-	ID            int                 // Resolved feature ID in 0..FeatureCount-1.
-	Label         string              // FeatureSet.Label, when declared.
-	PropertyTable int                 // Index in StructuralMetadata.PropertyTables, or -1.
-	Entity        *nt3dtiles3d.Entity // Decoded row from PropertyTables[PropertyTable], or nil.
+	Set           int                  // Index in the primitive's FeatureSet slice.
+	ID            int                  // Resolved feature ID in 0..FeatureCount-1.
+	Label         string               // FeatureSet.Label, when declared.
+	PropertyTable int                  // Index in StructuralMetadata.PropertyTables, or -1.
+	Entity        *nt3dmetadata.Entity // Decoded row from PropertyTables[PropertyTable], or nil.
 }
 
 // PickedMetadata holds the per-feature IDs, property-table entities,
@@ -34,8 +34,8 @@ type PickedFeature struct {
 // picked location on a model.
 type PickedMetadata struct {
 	Features           []PickedFeature
-	PropertyTextures   []*nt3dtiles3d.Entity
-	PropertyAttributes []*nt3dtiles3d.Entity
+	PropertyTextures   []*nt3dmetadata.Entity
+	PropertyAttributes []*nt3dmetadata.Entity
 }
 
 // Empty reports whether m holds no resolved features or structural entities.
@@ -78,15 +78,15 @@ type PieceFeatureBinding struct {
 // per-asset-node feature bindings decoded from glTF EXT_mesh_features and
 // EXT_structural_metadata.
 type StructuralMetadata struct {
-	Schema         *nt3dtiles3d.Schema
-	PropertyTables []*nt3dtiles3d.PropertyTable
+	Schema         *nt3dmetadata.Schema
+	PropertyTables []*nt3dmetadata.PropertyTable
 
 	objects    []*PieceFeatureBinding // Parallel to Model.Objects (when !AssetOnly).
 	assetNodes []*PieceFeatureBinding // Parallel to Model.Asset.Nodes.
 }
 
 // NewStructuralMetadata constructs a StructuralMetadata value for format decoders.
-func NewStructuralMetadata(schema *nt3dtiles3d.Schema, tables []*nt3dtiles3d.PropertyTable, objects, assetNodes []*PieceFeatureBinding) *StructuralMetadata {
+func NewStructuralMetadata(schema *nt3dmetadata.Schema, tables []*nt3dmetadata.PropertyTable, objects, assetNodes []*PieceFeatureBinding) *StructuralMetadata {
 	return &StructuralMetadata{
 		Schema:         schema,
 		PropertyTables: tables,

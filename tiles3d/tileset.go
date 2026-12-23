@@ -19,7 +19,8 @@
 // [Options], a document over a limit is an error that wraps [ErrTooLarge],
 // and text meant for display is cut to printable characters.
 //
-// The package imports nt3d/math, nt3d/geo, and the standard library.
+// The package imports nt3d/math, nt3d/geo, nt3d/tiles3d/metadata, and the
+// standard library.
 package nt3dtiles3d
 
 import (
@@ -30,38 +31,19 @@ import (
 	"strings"
 
 	"nimbleterminal.dev/nt3d/geo"
+	nt3dtext "nimbleterminal.dev/nt3d/internal/text"
 	"nimbleterminal.dev/nt3d/math"
+	nt3dmetadata "nimbleterminal.dev/nt3d/tiles3d/metadata"
 )
 
-// ErrTooLarge is wrapped by the error of a document that is over a limit of
-// Options: more bytes, more tiles, or deeper nesting than allowed.
-var ErrTooLarge = errors.New("nt3dtiles3d: document is over a limit")
-
-// Options limits what a parse accepts. A zero field means its default.
-type Options struct {
-	// MaxBytes is the most bytes a document may have: 64 MiB by default.
-	MaxBytes int64
-	// MaxTiles is the most tiles an explicit tree may hold: 1,000,000 by default.
-	MaxTiles int
-	// MaxDepth is the most levels an explicit tree may nest: 256 by default.
-	MaxDepth int
-}
-
-func (o *Options) maxBytes() int64 {
-	if o == nil || o.MaxBytes <= 0 {
-		return 64 << 20
-	}
-	return o.MaxBytes
-}
-
-func (o *Options) maxTiles() int {
+func maxTiles(o *Options) int {
 	if o == nil || o.MaxTiles <= 0 {
 		return 1_000_000
 	}
 	return o.MaxTiles
 }
 
-func (o *Options) maxDepth() int {
+func maxDepth(o *Options) int {
 	if o == nil || o.MaxDepth <= 0 {
 		return 256
 	}
@@ -228,15 +210,15 @@ type rawTileset struct {
 		Copyright      string          `json:"copyright"`
 		Extras         json.RawMessage `json:"extras"`
 	} `json:"asset"`
-	GeometricError     *float64     `json:"geometricError"`
-	Root               *rawTile     `json:"root"`
-	Schema             *rawSchema   `json:"schema"`
-	SchemaURI          string       `json:"schemaUri"`
-	Metadata           *rawEntity   `json:"metadata"`
-	Groups             []rawEntity  `json:"groups"`
-	ExtensionsUsed     []string     `json:"extensionsUsed"`
-	ExtensionsRequired []string     `json:"extensionsRequired"`
-	Extensions         rawExtension `json:"extensions"`
+	GeometricError     *float64         `json:"geometricError"`
+	Root               *rawTile         `json:"root"`
+	Schema             *json.RawMessage `json:"schema"`
+	SchemaURI          string           `json:"schemaUri"`
+	Metadata           *rawEntity       `json:"metadata"`
+	Groups             []rawEntity      `json:"groups"`
+	ExtensionsUsed     []string         `json:"extensionsUsed"`
+	ExtensionsRequired []string         `json:"extensionsRequired"`
+	Extensions         rawExtension     `json:"extensions"`
 }
 
 type rawExtension map[string]json.RawMessage
@@ -270,7 +252,7 @@ type rawContent struct {
 // numbers, and an affine transform. A document that needs an extension this
 // package does not read is refused.
 func ParseTileset(data []byte, o *Options) (*Tileset, error) {
-	if int64(len(data)) > o.maxBytes() {
+	if int64(len(data)) > o.ByteLimit() {
 		return nil, fmt.Errorf("%w: tileset of %d bytes", ErrTooLarge, len(data))
 	}
 	var raw rawTileset
@@ -281,11 +263,11 @@ func ParseTileset(data []byte, o *Options) (*Tileset, error) {
 		return nil, errors.New("nt3dtiles3d: tileset has no asset")
 	}
 	if raw.Asset.Version != "1.0" && raw.Asset.Version != "1.1" {
-		return nil, fmt.Errorf("nt3dtiles3d: unsupported 3D Tiles version %q", printable(raw.Asset.Version, 16))
+		return nil, fmt.Errorf("nt3dtiles3d: unsupported 3D Tiles version %q", nt3dtext.Printable(raw.Asset.Version, 16))
 	}
 	for _, name := range raw.ExtensionsRequired {
 		if !supportedExtensions[name] {
-			return nil, fmt.Errorf("nt3dtiles3d: tileset requires unsupported extension %q", printable(name, 64))
+			return nil, fmt.Errorf("nt3dtiles3d: tileset requires unsupported extension %q", nt3dtext.Printable(name, 64))
 		}
 	}
 	if raw.Root == nil {
@@ -297,8 +279,8 @@ func ParseTileset(data []byte, o *Options) (*Tileset, error) {
 	t := &Tileset{
 		Asset: Asset{
 			Version:        raw.Asset.Version,
-			TilesetVersion: printable(raw.Asset.TilesetVersion, 64),
-			Copyright:      printable(raw.Asset.Copyright, maxCopyrightLength),
+			TilesetVersion: nt3dtext.Printable(raw.Asset.TilesetVersion, 64),
+			Copyright:      nt3dtext.Printable(raw.Asset.Copyright, maxCopyrightLength),
 			Attribution:    attribution(raw.Asset.Extras),
 			Extras:         append(json.RawMessage(nil), raw.Asset.Extras...),
 		},
@@ -309,7 +291,7 @@ func ParseTileset(data []byte, o *Options) (*Tileset, error) {
 	}
 	var err error
 	if raw.Schema != nil {
-		if t.Schema, err = raw.Schema.schema(); err != nil {
+		if t.Schema, err = nt3dmetadata.ParseSchema(*raw.Schema, o); err != nil {
 			return nil, err
 		}
 	}
@@ -325,11 +307,11 @@ func ParseTileset(data []byte, o *Options) (*Tileset, error) {
 }
 
 func (r *rawTile) tile(o *Options, depth int, count *int, groups int) (*Tile, error) {
-	if depth >= o.maxDepth() {
-		return nil, fmt.Errorf("%w: tiles nest deeper than %d", ErrTooLarge, o.maxDepth())
+	if depth >= maxDepth(o) {
+		return nil, fmt.Errorf("%w: tiles nest deeper than %d", ErrTooLarge, maxDepth(o))
 	}
-	if *count++; *count > o.maxTiles() {
-		return nil, fmt.Errorf("%w: more than %d tiles", ErrTooLarge, o.maxTiles())
+	if *count++; *count > maxTiles(o) {
+		return nil, fmt.Errorf("%w: more than %d tiles", ErrTooLarge, maxTiles(o))
 	}
 	t := &Tile{Transform: nt3dmath.IdentityD()}
 	if r.Transform != nil {
@@ -359,7 +341,7 @@ func (r *rawTile) tile(o *Options, depth int, count *int, groups int) (*Tile, er
 	case "ADD":
 		t.Refine = RefineAdd
 	default:
-		return nil, fmt.Errorf("nt3dtiles3d: unknown refine %q", printable(r.Refine, 16))
+		return nil, fmt.Errorf("nt3dtiles3d: unknown refine %q", nt3dtext.Printable(r.Refine, 16))
 	}
 	contents := r.Contents
 	if r.Content != nil {
@@ -456,7 +438,7 @@ const (
 func SplitCredits(s string) []string {
 	var out []string
 	for part := range strings.SplitSeq(s, ";") {
-		part = printable(part, maxCreditLength)
+		part = nt3dtext.Printable(part, maxCreditLength)
 		if part == "" || slices.Contains(out, part) {
 			continue
 		}
@@ -485,36 +467,11 @@ func attribution(extras json.RawMessage) []string {
 	}
 	var out []string
 	for _, s := range many {
-		if s = printable(s, maxCreditLength); s != "" && len(out) < maxCredits {
+		if s = nt3dtext.Printable(s, maxCreditLength); s != "" && len(out) < maxCredits {
 			out = append(out, s)
 		}
 	}
 	return out
-}
-
-// printable returns s as text safe to show: one line of printable
-// characters, of at most limit bytes, with what was cut marked.
-func printable(s string, limit int) string {
-	var b strings.Builder
-	space := false
-	for _, r := range s {
-		if r == '�' || r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == ' ' || r == ' ' || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
-			r = ' '
-		}
-		if r == ' ' {
-			space = b.Len() > 0
-			continue
-		}
-		if space {
-			b.WriteByte(' ')
-			space = false
-		}
-		if b.Len()+len(string(r)) > limit {
-			return b.String() + "…"
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }
 
 func printableList(in []string) []string {
@@ -523,7 +480,7 @@ func printableList(in []string) []string {
 		if len(out) == 256 {
 			break
 		}
-		out = append(out, printable(s, 64))
+		out = append(out, nt3dtext.Printable(s, 64))
 	}
 	return out
 }

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-package nt3dtiles3d
+package nt3dmetadata
 
 import (
 	"bytes"
@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/bits"
 
+	nt3dtext "nimbleterminal.dev/nt3d/internal/text"
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
 
@@ -299,38 +300,38 @@ func (s *Schema) PreparePropertyDecoder(classID, propName string, overrideOffset
 	}
 	class, ok := s.Classes[classID]
 	if !ok {
-		return nil, fmt.Errorf("nt3dtiles3d: unknown metadata class %q", printable(classID, 64))
+		return nil, fmt.Errorf("nt3dtiles3d: unknown metadata class %q", nt3dtext.Printable(classID, 64))
 	}
 	prop, ok := class.Properties[propName]
 	if !ok {
-		return nil, fmt.Errorf("nt3dtiles3d: class %q has no property %q", printable(classID, 64), printable(propName, 64))
+		return nil, fmt.Errorf("nt3dtiles3d: class %q has no property %q", nt3dtext.Printable(classID, 64), nt3dtext.Printable(propName, 64))
 	}
 	return s.compileDecoder(propName, prop, overrideOffset, overrideScale)
 }
 
 func (s *Schema) compileDecoder(propName string, prop Property, overrideOffset, overrideScale any) (*PropertyDecoder, error) {
 	if prop.Array && prop.Count > maxTableRows {
-		return nil, fmt.Errorf("%w: property %q array count %d exceeds %d", ErrTooLarge, printable(propName, 64), prop.Count, maxTableRows)
+		return nil, fmt.Errorf("%w: property %q array count %d exceeds %d", ErrTooLarge, nt3dtext.Printable(propName, 64), prop.Count, maxTableRows)
 	}
 	d := &PropertyDecoder{prop: prop, dims: typeDims(prop.Type)}
 	switch prop.Type {
 	case "STRING", "BOOLEAN":
 		if prop.Normalized {
-			return nil, fmt.Errorf("nt3dtiles3d: property %q of type %s cannot be normalized", printable(propName, 64), prop.Type)
+			return nil, fmt.Errorf("nt3dtiles3d: property %q of type %s cannot be normalized", nt3dtext.Printable(propName, 64), prop.Type)
 		}
 		if overrideOffset != nil || overrideScale != nil || prop.Offset != nil || prop.Scale != nil {
-			return nil, fmt.Errorf("nt3dtiles3d: property %q of type %s cannot set offset or scale", printable(propName, 64), prop.Type)
+			return nil, fmt.Errorf("nt3dtiles3d: property %q of type %s cannot set offset or scale", nt3dtext.Printable(propName, 64), prop.Type)
 		}
 	case "ENUM":
 		if prop.Normalized {
-			return nil, fmt.Errorf("nt3dtiles3d: enum property %q cannot be normalized", printable(propName, 64))
+			return nil, fmt.Errorf("nt3dtiles3d: enum property %q cannot be normalized", nt3dtext.Printable(propName, 64))
 		}
 		if overrideOffset != nil || overrideScale != nil || prop.Offset != nil || prop.Scale != nil {
-			return nil, fmt.Errorf("nt3dtiles3d: enum property %q cannot set offset or scale", printable(propName, 64))
+			return nil, fmt.Errorf("nt3dtiles3d: enum property %q cannot set offset or scale", nt3dtext.Printable(propName, 64))
 		}
 		enum, ok := s.Enums[prop.EnumType]
 		if !ok {
-			return nil, fmt.Errorf("nt3dtiles3d: property %q references missing enum %q", printable(propName, 64), printable(prop.EnumType, 64))
+			return nil, fmt.Errorf("nt3dtiles3d: property %q references missing enum %q", nt3dtext.Printable(propName, 64), nt3dtext.Printable(prop.EnumType, 64))
 		}
 		vt := enum.ValueType
 		if vt == "" {
@@ -338,7 +339,7 @@ func (s *Schema) compileDecoder(propName string, prop Property, overrideOffset, 
 		}
 		ci, ok := compInfos[vt]
 		if !ok || !ci.intOnly {
-			return nil, fmt.Errorf("nt3dtiles3d: enum %q has invalid valueType %q", printable(prop.EnumType, 64), printable(vt, 16))
+			return nil, fmt.Errorf("nt3dtiles3d: enum %q has invalid valueType %q", nt3dtext.Printable(prop.EnumType, 64), nt3dtext.Printable(vt, 16))
 		}
 		d.comp = ci
 		d.enumByVal = make(map[int64]string, len(enum.Values))
@@ -348,10 +349,10 @@ func (s *Schema) compileDecoder(propName string, prop Property, overrideOffset, 
 	default:
 		ci, ok := compInfos[prop.ComponentType]
 		if !ok {
-			return nil, fmt.Errorf("nt3dtiles3d: property %q has invalid componentType %q", printable(propName, 64), printable(prop.ComponentType, 16))
+			return nil, fmt.Errorf("nt3dtiles3d: property %q has invalid componentType %q", nt3dtext.Printable(propName, 64), nt3dtext.Printable(prop.ComponentType, 16))
 		}
 		if prop.Normalized && !ci.integer {
-			return nil, fmt.Errorf("nt3dtiles3d: property %q with componentType %s cannot be normalized", printable(propName, 64), prop.ComponentType)
+			return nil, fmt.Errorf("nt3dtiles3d: property %q with componentType %s cannot be normalized", nt3dtext.Printable(propName, 64), prop.ComponentType)
 		}
 		d.comp = ci
 		effOff := prop.Offset
@@ -364,28 +365,28 @@ func (s *Schema) compileDecoder(propName string, prop Property, overrideOffset, 
 		}
 		if effOff != nil || effScale != nil {
 			if !ci.isFloat && !prop.Normalized {
-				return nil, fmt.Errorf("nt3dtiles3d: unnormalized integer property %q cannot set offset or scale", printable(propName, 64))
+				return nil, fmt.Errorf("nt3dtiles3d: unnormalized integer property %q cannot set offset or scale", nt3dtext.Printable(propName, 64))
 			}
 			if prop.Array && prop.Count == 0 {
-				return nil, fmt.Errorf("nt3dtiles3d: variable-length array property %q cannot set offset or scale", printable(propName, 64))
+				return nil, fmt.Errorf("nt3dtiles3d: variable-length array property %q cannot set offset or scale", nt3dtext.Printable(propName, 64))
 			}
 			totalDims := d.dims
 			if prop.Array {
 				if d.dims > 0 && prop.Count > maxTableRows/d.dims {
-					return nil, fmt.Errorf("%w: property %q offset/scale of %d elements exceeds %d", ErrTooLarge, printable(propName, 64), prop.Count*d.dims, maxTableRows)
+					return nil, fmt.Errorf("%w: property %q offset/scale of %d elements exceeds %d", ErrTooLarge, nt3dtext.Printable(propName, 64), prop.Count*d.dims, maxTableRows)
 				}
 				totalDims *= prop.Count
 			}
 			offs, err := parseTransformNumbers(effOff, prop.Array, prop.Count, d.dims, 0)
 			if err != nil {
-				return nil, fmt.Errorf("nt3dtiles3d: property %q offset: %w", printable(propName, 64), err)
+				return nil, fmt.Errorf("nt3dtiles3d: property %q offset: %w", nt3dtext.Printable(propName, 64), err)
 			}
 			scales, err := parseTransformNumbers(effScale, prop.Array, prop.Count, d.dims, 1)
 			if err != nil {
-				return nil, fmt.Errorf("nt3dtiles3d: property %q scale: %w", printable(propName, 64), err)
+				return nil, fmt.Errorf("nt3dtiles3d: property %q scale: %w", nt3dtext.Printable(propName, 64), err)
 			}
 			if len(offs) != totalDims || len(scales) != totalDims {
-				return nil, fmt.Errorf("nt3dtiles3d: property %q offset/scale dimension mismatch", printable(propName, 64))
+				return nil, fmt.Errorf("nt3dtiles3d: property %q offset/scale dimension mismatch", nt3dtext.Printable(propName, 64))
 			}
 			d.hasXform = true
 			d.offsets = offs
@@ -396,7 +397,7 @@ func (s *Schema) compileDecoder(propName string, prop Property, overrideOffset, 
 	if prop.Default != nil {
 		dv, err := d.convertDefault(prop.Default)
 		if err != nil {
-			return nil, fmt.Errorf("nt3dtiles3d: property %q default: %w", printable(propName, 64), err)
+			return nil, fmt.Errorf("nt3dtiles3d: property %q default: %w", nt3dtext.Printable(propName, 64), err)
 		}
 		d.hasDefault = true
 		d.defaultVal = dv
@@ -723,21 +724,21 @@ func (s *Schema) DecodePropertyTable(spec PropertyTableSpec, o *Options) (*Prope
 	}
 	class, ok := s.Classes[spec.Class]
 	if !ok {
-		return nil, fmt.Errorf("nt3dtiles3d: property table references unknown class %q", printable(spec.Class, 64))
+		return nil, fmt.Errorf("nt3dtiles3d: property table references unknown class %q", nt3dtext.Printable(spec.Class, 64))
 	}
 
 	var budget int64 = int64(spec.Count) * 8
 	for propName, col := range spec.Properties {
 		if _, exists := class.Properties[propName]; !exists {
-			return nil, fmt.Errorf("nt3dtiles3d: property table %q includes unknown property %q for class %q", printable(spec.Name, 64), printable(propName, 64), printable(spec.Class, 64))
+			return nil, fmt.Errorf("nt3dtiles3d: property table %q includes unknown property %q for class %q", nt3dtext.Printable(spec.Name, 64), nt3dtext.Printable(propName, 64), nt3dtext.Printable(spec.Class, 64))
 		}
 		budget += int64(len(col.Values)) + int64(len(col.ArrayOffsets)) + int64(len(col.StringOffsets))
-		if budget > o.maxBytes() {
-			return nil, fmt.Errorf("%w: property table %q uses %d bytes", ErrTooLarge, printable(spec.Name, 64), budget)
+		if budget > o.ByteLimit() {
+			return nil, fmt.Errorf("%w: property table %q uses %d bytes", ErrTooLarge, nt3dtext.Printable(spec.Name, 64), budget)
 		}
 	}
-	if budget > o.maxBytes() {
-		return nil, fmt.Errorf("%w: property table %q uses %d bytes", ErrTooLarge, printable(spec.Name, 64), budget)
+	if budget > o.ByteLimit() {
+		return nil, fmt.Errorf("%w: property table %q uses %d bytes", ErrTooLarge, nt3dtext.Printable(spec.Name, 64), budget)
 	}
 
 	columns := make(map[string]*tableColumn, len(class.Properties))
@@ -750,7 +751,7 @@ func (s *Schema) DecodePropertyTable(spec PropertyTableSpec, o *Options) (*Prope
 		}
 		if !present {
 			if prop.Required && !dec.hasDefault {
-				return nil, fmt.Errorf("nt3dtiles3d: property table %q omits required property %q", printable(spec.Name, 64), printable(propName, 64))
+				return nil, fmt.Errorf("nt3dtiles3d: property table %q omits required property %q", nt3dtext.Printable(spec.Name, 64), nt3dtext.Printable(propName, 64))
 			}
 			if dec.hasDefault {
 				columns[propName] = &tableColumn{dec: dec, constant: true, constVal: dec.defaultVal}
@@ -766,22 +767,22 @@ func (s *Schema) DecodePropertyTable(spec PropertyTableSpec, o *Options) (*Prope
 		var totalElems uint64
 		if prop.Array && prop.Count == 0 {
 			if colSpec.ArrayOffsets == nil {
-				return nil, fmt.Errorf("nt3dtiles3d: variable-length array property %q requires arrayOffsets", printable(propName, 64))
+				return nil, fmt.Errorf("nt3dtiles3d: variable-length array property %q requires arrayOffsets", nt3dtext.Printable(propName, 64))
 			}
-			offs, err := decodeOffsetTable(colSpec.ArrayOffsets, colSpec.ArrayOffsetType, spec.Count, o.maxBytes())
+			offs, err := decodeOffsetTable(colSpec.ArrayOffsets, colSpec.ArrayOffsetType, spec.Count, o.ByteLimit())
 			if err != nil {
-				return nil, fmt.Errorf("nt3dtiles3d: property %q arrayOffsets: %w", printable(propName, 64), err)
+				return nil, fmt.Errorf("nt3dtiles3d: property %q arrayOffsets: %w", nt3dtext.Printable(propName, 64), err)
 			}
 			tc.arrOffsets = offs
 			totalElems = offs[spec.Count]
 		} else {
 			if colSpec.ArrayOffsets != nil || colSpec.ArrayOffsetType != "" {
-				return nil, fmt.Errorf("nt3dtiles3d: fixed-size property %q must not specify arrayOffsets", printable(propName, 64))
+				return nil, fmt.Errorf("nt3dtiles3d: fixed-size property %q must not specify arrayOffsets", nt3dtext.Printable(propName, 64))
 			}
 			if prop.Array {
 				n, ok := uMul(uint64(spec.Count), uint64(prop.Count))
 				if !ok {
-					return nil, fmt.Errorf("%w: property %q of %d rows by %d elements overflows", ErrTooLarge, printable(propName, 64), spec.Count, prop.Count)
+					return nil, fmt.Errorf("%w: property %q of %d rows by %d elements overflows", ErrTooLarge, nt3dtext.Printable(propName, 64), spec.Count, prop.Count)
 				}
 				totalElems = n
 			} else {
@@ -792,62 +793,62 @@ func (s *Schema) DecodePropertyTable(spec PropertyTableSpec, o *Options) (*Prope
 		switch prop.Type {
 		case "STRING":
 			if colSpec.StringOffsets == nil {
-				return nil, fmt.Errorf("nt3dtiles3d: string property %q requires stringOffsets", printable(propName, 64))
+				return nil, fmt.Errorf("nt3dtiles3d: string property %q requires stringOffsets", nt3dtext.Printable(propName, 64))
 			}
 			if totalElems > maxTableRows {
-				return nil, fmt.Errorf("%w: string property %q has %d strings", ErrTooLarge, printable(propName, 64), totalElems)
+				return nil, fmt.Errorf("%w: string property %q has %d strings", ErrTooLarge, nt3dtext.Printable(propName, 64), totalElems)
 			}
-			strOffs, err := decodeOffsetTable(colSpec.StringOffsets, colSpec.StringOffsetType, int(totalElems), o.maxBytes())
+			strOffs, err := decodeOffsetTable(colSpec.StringOffsets, colSpec.StringOffsetType, int(totalElems), o.ByteLimit())
 			if err != nil {
-				return nil, fmt.Errorf("nt3dtiles3d: property %q stringOffsets: %w", printable(propName, 64), err)
+				return nil, fmt.Errorf("nt3dtiles3d: property %q stringOffsets: %w", nt3dtext.Printable(propName, 64), err)
 			}
 			if strOffs[totalElems] > uint64(len(tc.values)) {
-				return nil, fmt.Errorf("nt3dtiles3d: property %q stringOffsets end at %d past %d-byte values buffer", printable(propName, 64), strOffs[totalElems], len(tc.values))
+				return nil, fmt.Errorf("nt3dtiles3d: property %q stringOffsets end at %d past %d-byte values buffer", nt3dtext.Printable(propName, 64), strOffs[totalElems], len(tc.values))
 			}
 			tc.strOffsets = strOffs
 		case "BOOLEAN":
 			if colSpec.StringOffsets != nil || colSpec.StringOffsetType != "" {
-				return nil, fmt.Errorf("nt3dtiles3d: boolean property %q must not specify stringOffsets", printable(propName, 64))
+				return nil, fmt.Errorf("nt3dtiles3d: boolean property %q must not specify stringOffsets", nt3dtext.Printable(propName, 64))
 			}
 			if totalElems > uint64(math.MaxInt) {
-				return nil, fmt.Errorf("%w: boolean property %q has %d elements", ErrTooLarge, printable(propName, 64), totalElems)
+				return nil, fmt.Errorf("%w: boolean property %q has %d elements", ErrTooLarge, nt3dtext.Printable(propName, 64), totalElems)
 			}
 			needBytes := totalElems/8 + min(1, totalElems&7)
 			if uint64(len(tc.values)) < needBytes {
-				return nil, fmt.Errorf("nt3dtiles3d: boolean property %q values has %d bytes, need %d", printable(propName, 64), len(tc.values), needBytes)
+				return nil, fmt.Errorf("nt3dtiles3d: boolean property %q values has %d bytes, need %d", nt3dtext.Printable(propName, 64), len(tc.values), needBytes)
 			}
 		case "ENUM":
 			if colSpec.StringOffsets != nil || colSpec.StringOffsetType != "" {
-				return nil, fmt.Errorf("nt3dtiles3d: enum property %q must not specify stringOffsets", printable(propName, 64))
+				return nil, fmt.Errorf("nt3dtiles3d: enum property %q must not specify stringOffsets", nt3dtext.Printable(propName, 64))
 			}
 			needBytes, ok := uMul(totalElems, uint64(dec.comp.size))
 			if !ok {
-				return nil, fmt.Errorf("%w: enum property %q byte size overflows", ErrTooLarge, printable(propName, 64))
+				return nil, fmt.Errorf("%w: enum property %q byte size overflows", ErrTooLarge, nt3dtext.Printable(propName, 64))
 			}
 			if uint64(len(tc.values)) < needBytes {
-				return nil, fmt.Errorf("nt3dtiles3d: enum property %q values has %d bytes, need %d", printable(propName, 64), len(tc.values), needBytes)
+				return nil, fmt.Errorf("nt3dtiles3d: enum property %q values has %d bytes, need %d", nt3dtext.Printable(propName, 64), len(tc.values), needBytes)
 			}
 			for idx := uint64(0); idx < totalElems; idx++ {
 				off := int(idx) * dec.comp.size
 				ev, ok := dec.readEnumInt(tc.values[off : off+dec.comp.size])
 				if !ok {
-					return nil, fmt.Errorf("nt3dtiles3d: enum property %q value overflows int64", printable(propName, 64))
+					return nil, fmt.Errorf("nt3dtiles3d: enum property %q value overflows int64", nt3dtext.Printable(propName, 64))
 				}
 				if _, exists := dec.enumByVal[ev]; !exists {
-					return nil, fmt.Errorf("nt3dtiles3d: enum property %q contains unknown enum value %d", printable(propName, 64), ev)
+					return nil, fmt.Errorf("nt3dtiles3d: enum property %q contains unknown enum value %d", nt3dtext.Printable(propName, 64), ev)
 				}
 			}
 		default:
 			if colSpec.StringOffsets != nil || colSpec.StringOffsetType != "" {
-				return nil, fmt.Errorf("nt3dtiles3d: numeric property %q must not specify stringOffsets", printable(propName, 64))
+				return nil, fmt.Errorf("nt3dtiles3d: numeric property %q must not specify stringOffsets", nt3dtext.Printable(propName, 64))
 			}
 			elemBytes := uint64(dec.dims * dec.comp.size)
 			needBytes, ok := uMul(totalElems, elemBytes)
 			if !ok {
-				return nil, fmt.Errorf("%w: property %q byte size overflows", ErrTooLarge, printable(propName, 64))
+				return nil, fmt.Errorf("%w: property %q byte size overflows", ErrTooLarge, nt3dtext.Printable(propName, 64))
 			}
 			if uint64(len(tc.values)) < needBytes {
-				return nil, fmt.Errorf("nt3dtiles3d: numeric property %q values has %d bytes, need %d", printable(propName, 64), len(tc.values), needBytes)
+				return nil, fmt.Errorf("nt3dtiles3d: numeric property %q values has %d bytes, need %d", nt3dtext.Printable(propName, 64), len(tc.values), needBytes)
 			}
 		}
 
@@ -856,7 +857,7 @@ func (s *Schema) DecodePropertyTable(spec PropertyTableSpec, o *Options) (*Prope
 	}
 
 	return &PropertyTable{
-		name:    printable(spec.Name, 256),
+		name:    nt3dtext.Printable(spec.Name, 256),
 		class:   spec.Class,
 		count:   spec.Count,
 		order:   order,
@@ -870,7 +871,7 @@ func decodeOffsetTable(buf []byte, offsetType string, count int, maxBytes int64)
 	}
 	ci, ok := compInfos[offsetType]
 	if !ok || !ci.offValid {
-		return nil, fmt.Errorf("invalid offset type %q", printable(offsetType, 16))
+		return nil, fmt.Errorf("invalid offset type %q", nt3dtext.Printable(offsetType, 16))
 	}
 	need := int64(count+1) * int64(ci.size)
 	if need > maxBytes {
@@ -1397,7 +1398,7 @@ func (d *PropertyDecoder) convertSingleStringDefault(v any) (string, error) {
 			}
 		}
 		if !found {
-			return "", fmt.Errorf("default %q is not a declared enum name", printable(s, 64))
+			return "", fmt.Errorf("default %q is not a declared enum name", nt3dtext.Printable(s, 64))
 		}
 	}
 	return s, nil
