@@ -8,7 +8,6 @@ import (
 	"image/color"
 	"math"
 	"testing"
-	"time"
 
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
@@ -775,9 +774,12 @@ func TestOcclusionCityStreetExactParityAndSavings(t *testing.T) {
 	}
 }
 
-// High wide views (1,700 m up) where nothing occludes render identically and
-// early-out within a tiny CPU budget (< 2.5 ms even under -race; ~5-30 us normally).
-func TestOcclusionHighWideViewBudget(t *testing.T) {
+// A high wide view (1,700 m up), where nothing hides anything, draws the same
+// picture with Occlude on, and draws few occluders to find that out: what the
+// pass costs there is mostly what it draws. How long it takes is measured by
+// BenchmarkOcclusionCityHighViewOn, not here, where a busy machine or the race
+// detector would decide.
+func TestOcclusionHighWideViewDrawsFewOccluders(t *testing.T) {
 	city := buildSyntheticCity(t, syntheticCityOptions{
 		gridBlocks:    6,
 		subdivWall:    3,
@@ -788,53 +790,9 @@ func TestOcclusionHighWideViewBudget(t *testing.T) {
 	fOff, err := city.scene.StillFrameInto(nil, city.highCam, w, h, FrameOptions{
 		SkipHidden: true,
 		SkipCulled: true,
-		Occlude:    false,
 	})
 	check(t, err)
-
 	var scratch OcclusionScratch
-	var draws []Draw
-	fWarm, err := city.scene.FrameInto(draws, city.highCam, w, h, FrameOptions{
-		SkipHidden:       true,
-		SkipCulled:       true,
-		Occlude:          true,
-		OcclusionScratch: &scratch,
-	})
-	check(t, err)
-	draws = fWarm.Draws
-
-	// Measure incremental cost of Occlude: true vs Occlude: false over 30 iterations.
-	const iters = 30
-	t0 := time.Now()
-	for range iters {
-		f, err := city.scene.FrameInto(draws[:0], city.highCam, w, h, FrameOptions{
-			SkipHidden: true,
-			SkipCulled: true,
-			Occlude:    false,
-		})
-		check(t, err)
-		draws = f.Draws
-	}
-	basePerFrame := time.Since(t0) / iters
-
-	t1 := time.Now()
-	for range iters {
-		f, err := city.scene.FrameInto(draws[:0], city.highCam, w, h, FrameOptions{
-			SkipHidden:       true,
-			SkipCulled:       true,
-			Occlude:          true,
-			OcclusionScratch: &scratch,
-		})
-		check(t, err)
-		draws = f.Draws
-	}
-	occPerFrame := time.Since(t1) / iters
-	overhead := occPerFrame - basePerFrame
-	if overhead > 2500*time.Microsecond {
-		t.Fatalf("1,700 m high-view occlusion overhead = %v (occ=%v, base=%v), exceeds 2.5 ms budget",
-			overhead, occPerFrame, basePerFrame)
-	}
-
 	fOn, err := city.scene.StillFrameInto(nil, city.highCam, w, h, FrameOptions{
 		SkipHidden:       true,
 		SkipCulled:       true,
@@ -842,8 +800,12 @@ func TestOcclusionHighWideViewBudget(t *testing.T) {
 		OcclusionScratch: &scratch,
 	})
 	check(t, err)
+
+	if n := len(scratch.coarseCands) + len(scratch.autoCands); n > 8 {
+		t.Errorf("%d occluders chosen from 1,700 m up over %d draws, want 8 at most", n, len(fOn.Draws))
+	}
 	if !sameImage(softwareRender(fOff), softwareRender(fOn)) {
-		t.Fatal("1,700 m high-view image differed with Occlude enabled")
+		t.Error("the picture differs with Occlude on")
 	}
 }
 
