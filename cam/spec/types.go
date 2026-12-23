@@ -88,10 +88,11 @@ type TimingSegmentSpec struct {
 }
 
 // TimingSpec accepts either a bare list of segments (`timing: [...]`) or an
-// object `{start, segments}` in JSON.
+// object `{start, segments}` in JSON. Without segments the path goes from Start
+// to its end at constant speed.
 type TimingSpec struct {
 	Start    float64             `json:"start,omitempty"`
-	Segments []TimingSegmentSpec `json:"segments"`
+	Segments []TimingSegmentSpec `json:"segments,omitempty"`
 }
 
 // ScalarKey is a `{t, v, ease}` scalar keyframe in spec units (degrees for

@@ -167,7 +167,6 @@
         },
         {
           "type": "object",
-          "required": ["segments"],
           "additionalProperties": false,
           "properties": {
             "start": { "type": "number", "minimum": 0, "maximum": 1, "default": 0 },

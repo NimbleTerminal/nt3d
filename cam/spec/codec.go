@@ -104,45 +104,31 @@ func (e *EaseSpec) UnmarshalJSON(b []byte) error {
 	return fmt.Errorf("nt3dcamspec: invalid ease spec %s", string(b))
 }
 
-// MarshalJSON encodes TimingSpec as a bare segment list when Start == 0, or as
-// `{start, segments}` when Start > 0.
+// MarshalJSON encodes TimingSpec as a bare segment list when it has nothing
+// else, and as `{start, segments}` with what there is of the two otherwise.
 func (t TimingSpec) MarshalJSON() ([]byte, error) {
-	if t.Start == 0 {
+	if t.Start == 0 && len(t.Segments) > 0 {
 		return json.Marshal(t.Segments)
 	}
-	type alias struct {
-		Start    float64             `json:"start"`
-		Segments []TimingSegmentSpec `json:"segments"`
-	}
-	return json.Marshal(alias{Start: t.Start, Segments: t.Segments})
+	type object TimingSpec // Without these methods.
+	return json.Marshal(object(t))
 }
 
 // UnmarshalJSON decodes TimingSpec from either a segment array or `{start, segments}`.
 func (t *TimingSpec) UnmarshalJSON(b []byte) error {
-	trimmed := bytes.TrimSpace(b)
-	if len(trimmed) > 0 && trimmed[0] == '[' {
-		var segs []TimingSegmentSpec
-		if err := strictJSONUnmarshal(trimmed, &segs); err != nil {
-			return err
-		}
-		if len(segs) == 0 {
-			return fmt.Errorf("nt3dcamspec: timing segment list must not be empty")
-		}
-		*t = TimingSpec{Segments: segs}
-		return nil
+	type object TimingSpec
+	var o object
+	var into any = &o
+	if trimmed := bytes.TrimSpace(b); len(trimmed) > 0 && trimmed[0] == '[' {
+		into = &o.Segments
 	}
-	type rawTiming struct {
-		Start    float64             `json:"start"`
-		Segments []TimingSegmentSpec `json:"segments"`
-	}
-	var rt rawTiming
-	if err := strictJSONUnmarshal(trimmed, &rt); err != nil {
+	if err := strictJSONUnmarshal(b, into); err != nil {
 		return err
 	}
-	if len(rt.Segments) == 0 {
-		return fmt.Errorf("nt3dcamspec: timing.segments must not be empty")
+	if o.Segments != nil && len(o.Segments) == 0 {
+		return fmt.Errorf("nt3dcamspec: timing segment list must not be empty")
 	}
-	*t = TimingSpec{Start: rt.Start, Segments: rt.Segments}
+	*t = TimingSpec(o)
 	return nil
 }
 

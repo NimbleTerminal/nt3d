@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	nt3dcam "nimbleterminal.dev/nt3d/cam"
@@ -44,6 +45,7 @@ func TestParserAndSchemaTakeTheSameDocuments(t *testing.T) {
 		"focal_length and sensor_height": doc(line + `,"lens":{"focal_length":[{"t":0,"v":35}],"sensor_height":20}`),
 		"a tangent look reversing":       doc(line + `,"look":[{"mode":"tangent","reverse_with_motion":true}]`),
 		"a target with a fallback":       doc(line + `,"look":[{"mode":"target","target":"node:a","fallback":[1,2,3]}]`),
+		"a start for the usual timing":   doc(line + `,"timing":{"start":0.25}`),
 		"no markers and no roll":         doc(line + `,"markers":[],"roll":[]`),
 	} {
 		if _, err := Parse([]byte(spec)); err != nil {
@@ -127,6 +129,35 @@ func TestAPathsDocumentLeavesOutWhatItsLookIgnores(t *testing.T) {
 	}
 	if _, err := Parse(doc); err != nil {
 		t.Errorf("Parse refused a path's own document: %v\n%s", err, doc)
+	}
+}
+
+// A path that starts part of the way along, and has no timing segments, comes
+// back from its document as it was.
+func TestATimingStartAloneRoundTrips(t *testing.T) {
+	for _, dur := range []time.Duration{0, 4 * time.Second} {
+		p, err := nt3dcam.NewPath(nt3dcam.PathConfig{
+			Duration: dur,
+			Timing:   nt3dcam.TimingTrack{Start: 0.25},
+			Position: nt3dcam.PositionTrack{Points: []nt3dcam.Vec3d{{}, {X: 8}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := MarshalJSON(FromPath(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := Compile(doc)
+		if err != nil {
+			t.Errorf("a path of %v: Compile refused its own document: %v\n%s", dur, err, doc)
+			continue
+		}
+		for _, ts := range []time.Duration{0, dur / 2, dur} {
+			if got, want := back.Position(ts), p.Position(ts); got != want {
+				t.Errorf("a path of %v is at %v after %v, and was at %v", dur, got, ts, want)
+			}
+		}
 	}
 }
 

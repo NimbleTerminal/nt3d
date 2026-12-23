@@ -90,7 +90,7 @@ A spec is a **JSON** document, either wrapped in a top-level `camera_path` objec
 | `loop` | `"none"`, `"loop"`, `"pingpong"` | `"none"` |
 | `position.interp` | `"catmull-rom-centripetal"`, `"bezier"`, `"bspline"`, `"linear"` | `"catmull-rom-centripetal"` |
 | `position.closed` | `true` for a closed loop | `false` |
-| `timing` | `{"start", "segments"}`, or the list of segments alone; `start` is the initial arc-length $s \in [0, 1]$ | constant speed; `start` is `0` |
+| `timing` | `{"start", "segments"}`, either of which may be left out, or the list of segments alone; `start` is the initial arc-length $s \in [0, 1]$ | constant speed from `start`, which is `0`, to the end |
 
 The fragments below leave out JSON's quotes where a field's name or value is only being named.
 
@@ -120,7 +120,7 @@ At load time, the curve builds a monotonic arc-length lookup table $(u_k, L_k)$ 
 
 ### 4.3 Timing Track (`timing`)
 Maps $t_{\text{eff}} \to s \in [0, 1]$:
-- **Default** (when `timing` is omitted): linear constant speed from $s = 0$ at $t = 0$ to $s = 1$ at $t = D$ (`[{to: 1.0, over: duration, ease: linear}]`).
+- **Default** (when `timing` or its `segments` are omitted): linear constant speed from $s = \text{start}$ (default `0`) at $t = 0$ to $s = 1$ at $t = D$ (`[{to: 1.0, over: duration, ease: linear}]`).
 - **`timing` as a list of segments** `[{to, over, ease}, ...]` (or `{start, segments}`):
   - Segment $k$ spans $[T_k, T_k + \text{over}_k]$ where $T_0 = 0$ and $T_{k+1} = T_k + \text{over}_k$, interpolating from $s_k$ ($s_0 = \text{start}$, default `0`) to $s_{k+1} = \text{to}_k \in [0, 1]$ using `ease`.
   - For $t_{\text{eff}}$ after the last segment's end time, $s$ holds the final segment's `to`.
