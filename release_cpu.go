@@ -135,6 +135,7 @@ type cpuGeometryStore struct {
 	owner         atomic.Pointer[gpuShared]
 	shared        *atomic.Pointer[sceneGeometry] // The SharedGeometry's own, until released.
 	sharedCleanup *sharedCleanupState
+	meshCut       *meshCut
 	bytes         int64
 	retained      int64 // Of bytes, what a release leaves: see dropSlices.
 
@@ -185,6 +186,7 @@ func newCPUGeometryStore(sg *sceneGeometry) *cpuGeometryStore {
 		maxLayer = maxVertexLayer(g.Layer)
 	}
 	store := &cpuGeometryStore{
+		meshCut:       sg.meshCut,
 		bytes:         bytes,
 		retained:      retainedCPUBytes(sg),
 		nVertices:     len(g.Vertices),
@@ -306,6 +308,7 @@ func (store *cpuGeometryStore) release(shared *gpuShared) {
 	if store == nil || shared == nil || store.keepCPU.Load() || store.bytes == 0 || store.released.Load() {
 		return
 	}
+	store.meshCut.clusters() // While there are slices to cut, which it then lets go.
 	store.mu.Lock()
 	if store.released.Load() || store.keepCPU.Load() {
 		store.mu.Unlock()

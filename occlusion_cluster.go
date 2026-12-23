@@ -4,12 +4,51 @@ package nt3d
 
 import (
 	"math"
+	"sync"
+	"sync/atomic"
 
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 )
 
 // A mesh cut into clusters of neighboring triangles, each one something the
 // occlusion pass can hide on its own or draw as an occluder.
+
+// occlusionAsked is whether any frame has yet asked for occlusion. A mesh set
+// after one has is cut at once, so that one streamed in does not hold up the
+// frame that first shows it.
+var occlusionAsked atomic.Bool
+
+// meshCut cuts a mesh into clusters, once, when they are first wanted: most
+// programs never ask for occlusion, and the cutting takes about as long, and
+// what it makes about as much memory, as the rest of setting the mesh. Copies
+// of a geometry share its cut, as they share its slices, and frames of several
+// scenes and a renderer releasing the slices may want it at the same time.
+type meshCut struct {
+	once sync.Once
+	mesh Geometry // The slices to cut, let go of once they are.
+	set  *meshClusterSet
+}
+
+func newMeshCut(g *Geometry) *meshCut {
+	c := &meshCut{mesh: Geometry{Vertices: g.Vertices, Indices: g.Indices, Occluders: g.Occluders}}
+	if occlusionAsked.Load() {
+		c.clusters()
+	}
+	return c
+}
+
+// clusters is nil for a mesh that has none, and for a posed one, which has no
+// cut.
+func (c *meshCut) clusters() *meshClusterSet {
+	if c == nil {
+		return nil
+	}
+	c.once.Do(func() {
+		c.set = buildMeshClusters(&c.mesh)
+		c.mesh = Geometry{}
+	})
+	return c.set
+}
 
 // buildMeshClusters partitions g.Indices in place (without reordering caller
 // indices or perturbing Hit.Primitive triangle numbers) into contiguous

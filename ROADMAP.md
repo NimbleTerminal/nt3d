@@ -177,10 +177,8 @@ move to Done with their commit; git history has the details.
   the metadata schema and property tables that glTF features are read into
   live in `nt3d/tiles3d`. A leaf package for them would serve both.
 - [ ] **The occlusion pass**: `applyFrameOcclusion` is one function of 730
-  lines; `buildMeshClusters` runs for every mesh a scene is given whether
-  or not a frame ever asks for `Occlude`; its shadow fit repeats
-  `shadow.go`'s and must match it exactly; and nothing in
-  `docs/performance/` records what its tuning bought.
+  lines; its shadow fit repeats `shadow.go`'s and must match it exactly; and
+  nothing in `docs/performance/` records what its tuning bought.
 - [ ] **The inset rules an iPhone draws by are Swift's**
   (`host/ios/HostApp.swift`), while `mergeOcclusionRect` and
   `mergeIOSOcclusionInsets` in `host` are called only by their tests and

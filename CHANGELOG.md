@@ -51,6 +51,7 @@ A malformed document is an error that names the place. The parser filled in, cut
 
 - WebGPU: a light's shadow map no longer comes with a color texture of its size (4 MiB for a directional or spot light's 2048×2048 map), and cutout and clipped meshes cast their shadows in the same pass as the rest, where they added a second pass to every face of the map. Holdouts and cutout shadows are drawn by depth-only shaders. The pictures are the same.
 - `nt3dcamspec.Compile` builds the path once, where it built it three times to check it.
+- Occlusion: a mesh is cut into clusters when `FrameOptions.Occlude` is first asked for, not whenever it is set. A program that never asks sets a mesh of 200,000 triangles in half the time and holds about 4 MB less for it. In one that does, the first frame with `Occlude` cuts the meshes already set that it has in view, and those set later are cut as they are set, as before. `GPUSession.SetReleaseCPU` still has every mesh cut, before its vertices go.
 
 ## v0.16.2 (2026-12-22)
 

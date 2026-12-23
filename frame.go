@@ -242,6 +242,10 @@ type FrameOptions struct {
 	// behind nearer opaque occluders (Geometry.Occluders, opaque boxes, and near
 	// opaque mesh clusters) from camera's viewpoint, while preserving off-camera
 	// shadow casters that can shadow visible receivers. Off by default.
+	//
+	// Meshes are cut into clusters for this when it is first asked for: those
+	// already set, by the first frame with Occlude that has them in view, and
+	// those set later, as they are set.
 	Occlude bool
 	// OcclusionScratch optionally supplies reusable CPU hierarchical depth
 	// buffers and scratch slices for Occlude so steady-state frame construction

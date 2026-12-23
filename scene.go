@@ -619,7 +619,7 @@ func prepareStoredGeometry(in Geometry) (*sceneGeometry, error) {
 	generateTangentsOnUpload(&g.Geometry)
 	g.meshCert = newMeshCertificate(&g.Geometry, hasDuplicatePositions(g.Vertices))
 	g.occluders = compileOccluders(g.Occluders)
-	g.meshClusters = buildMeshClusters(&g.Geometry)
+	g.meshCut = newMeshCut(&g.Geometry)
 	newCPUGeometryStore(g)
 	return g, nil
 }
@@ -653,7 +653,7 @@ func NewSharedGeometry(in Geometry) (*SharedGeometry, error) {
 	generateTangentsOnUpload(&g.Geometry)
 	g.meshCert = newMeshCertificate(&g.Geometry, hasDuplicatePositions(g.Vertices))
 	g.occluders = compileOccluders(g.Occluders)
-	g.meshClusters = buildMeshClusters(&g.Geometry)
+	g.meshCut = newMeshCut(&g.Geometry)
 	id := nextRevision.Add(1)
 	cleanup := &sharedCleanupState{id: id}
 	sg := &SharedGeometry{id: id, cleanup: cleanup}

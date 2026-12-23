@@ -87,7 +87,7 @@ type geometryState struct {
 	maxPointRadius    float32
 	certifiedWorld    nt3dmath.Mat4
 	hasCertifiedWorld bool
-	meshClusters      *meshClusterSet
+	meshCut           *meshCut
 	occluders         []storedOccluder
 	visSpans          []triSpan
 	visTriangles      int

@@ -174,7 +174,7 @@ func (s *Scene) UpdateNodeVertices(id NodeID, first int, vertices []Vertex, boun
 	g.Bounds = padGeometryBounds(bounds, len(g.Vertices) > 0, g.Displacement.MaxDisplacement())
 	g.meshUpdate = &meshUpdate{revision: s.stateRevision}
 	g.meshCert = newMeshCertificate(&g.Geometry, old.splitOutlines(&old.Geometry))
-	g.meshClusters = buildMeshClusters(&g.Geometry)
+	g.meshCut = newMeshCut(&g.Geometry)
 	newCPUGeometryStore(&g)
 	n.geometry, n.pickIndex = &g, nil
 	return nil
@@ -229,7 +229,7 @@ func (s *Scene) SetNodeVerticesWithTangents(id NodeID, vertices []Vertex, tangen
 	g.Bounds = padGeometryBounds(bounds, len(g.Vertices) > 0, g.Displacement.MaxDisplacement())
 	g.meshUpdate = &meshUpdate{revision: s.stateRevision}
 	g.meshCert = newMeshCertificate(&g.Geometry, old.splitOutlines(&old.Geometry))
-	g.meshClusters = buildMeshClusters(&g.Geometry)
+	g.meshCut = newMeshCut(&g.Geometry)
 	newCPUGeometryStore(&g)
 	n.geometry, n.pickIndex = &g, nil
 	return nil

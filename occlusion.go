@@ -204,8 +204,8 @@ func drawCanOcclude(d *Draw) bool {
 }
 
 // drawCanAutoClusterOcclude reports whether a draw's own clusters may hide
-// what is behind them. The scene cuts them when a mesh is set. A deformed mesh
-// has none: they would be cut again each time its shape changed.
+// what is behind them. A deformed mesh has none: they would be cut again each
+// time its shape changed.
 func drawCanAutoClusterOcclude(d *Draw) bool {
 	if !drawCanOcclude(d) {
 		return false
@@ -214,7 +214,7 @@ func drawCanAutoClusterOcclude(d *Draw) bool {
 	if g.Displacement != nil || d.state.posed != nil || d.indexCount() < 3 {
 		return false
 	}
-	cset := d.state.meshClusters
+	cset := d.state.meshCut.clusters()
 	return cset != nil && len(cset.positions) > 0 && len(cset.triVerts) >= 3
 }
 
@@ -243,6 +243,7 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 	if len(f.Draws) < 2 || f.Width < 1 || f.Height < 1 {
 		return
 	}
+	occlusionAsked.Store(true)
 	sc := opts.OcclusionScratch
 	if sc == nil {
 		sc = &OcclusionScratch{}
@@ -340,7 +341,7 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 			if len(d.state.occluders) > 0 || !drawCanAutoClusterOcclude(d) {
 				continue
 			}
-			cset := d.state.meshClusters
+			cset := d.state.meshCut.clusters()
 			clip := sc.drawInfo[i].clip
 			coeffs := computeClipAreaCoeffs(&clip)
 			nearZ := float32(0)
@@ -420,7 +421,7 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 			i := dr.drawIdx
 			d := &f.Draws[i]
 			clip := sc.drawInfo[i].clip
-			cset := d.state.meshClusters
+			cset := d.state.meshCut.clusters()
 			nClusters := len(cset.clusters)
 			if len(cset.superClusters) == 0 {
 				continue
@@ -561,7 +562,7 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 				}
 				committed = sc.rasterConvexBox(clip, bb, flipSign)
 			case occKindCluster:
-				cset := d.state.meshClusters
+				cset := d.state.meshCut.clusters()
 				cl := &cset.clusters[cand.occIdx]
 				if lastMipCells > 0 && !cand.straddles {
 					if hidden, _ := sc.queryBoxHiZ(&clip, cl.bounds.Min, cl.bounds.Max, 0, 0); hidden {
@@ -687,7 +688,7 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 			anyDrawOccluded = true
 			stats.occludedDraws++
 			stats.occludedTriangles += d.triangles()
-			if cset := d.state.meshClusters; cset != nil {
+			if cset := d.state.meshCut.clusters(); cset != nil {
 				stats.occludedClusters += len(cset.clusters)
 			} else {
 				stats.occludedClusters++
@@ -700,7 +701,7 @@ func applyFrameOcclusion(f *Frame, opts FrameOptions) {
 
 		// Sub-node cluster test for unposed indexed meshes with >= 2 clusters,
 		// skipping multi-instance SharedGeometry so hardware instancing stays 1 draw call.
-		cset := d.state.meshClusters
+		cset := d.state.meshCut.clusters()
 		if cset == nil || len(cset.clusters) < 2 || d.state.posed != nil || (d.Shared != 0 && sc.sharedCount[d.Shared] > 1) {
 			continue
 		}
