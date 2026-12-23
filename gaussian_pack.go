@@ -73,15 +73,6 @@ func packGaussianAxes(axes [3]nt3dmath.Vec3) [12]uint16 {
 	return h
 }
 
-// unpackGaussianAxes is the Go mirror of the axis decode in vs_gaussian.
-func unpackGaussianAxes(h [12]uint16) [3]nt3dmath.Vec3 {
-	var axes [3]nt3dmath.Vec3
-	for k := range axes {
-		axes[k] = nt3dmath.Vec3{X: float16value(h[3*k]), Y: float16value(h[3*k+1]), Z: float16value(h[3*k+2])}
-	}
-	return axes
-}
-
 // packSHDC quantizes a degree-0 spherical harmonic coefficient to the byte
 // SPZ stores: round(255·clamp(0.5 + 0.15·dc, 0, 1)). It is the encoding
 // behind the DC term gaussianSHColor reads.
@@ -89,20 +80,8 @@ func packSHDC(dc float32) uint8 {
 	return uint8(math.Round(255 * max(0, min(1, 0.5+0.15*float64(dc)))))
 }
 
-// unpackSHDC is the SPZ decode of a DC byte, (b/255 − 0.5)/0.15, as in
-// mesh/spz unpack and gaussianSHColor.
-func unpackSHDC(b uint8) float32 {
-	return (float32(b)/255 - 0.5) / 0.15
-}
-
 // packSHBand quantizes a degree 1 to 3 spherical harmonic coefficient to the
 // byte SPZ stores: clamp(round(128·v + 128), 0, 255).
 func packSHBand(v float32) uint8 {
 	return uint8(max(0, min(255, math.Round(float64(v)*128+128))))
-}
-
-// unpackSHBand is the SPZ decode of a higher-band byte, (b − 128)/128, as in
-// mesh/spz unpack and gaussianSHColor.
-func unpackSHBand(b uint8) float32 {
-	return (float32(b) - 128) / 128
 }

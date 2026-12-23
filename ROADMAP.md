@@ -177,9 +177,7 @@ move to Done with their commit; git history has the details.
   lines; its shadow fit repeats `shadow.go`'s and must match it exactly; and
   nothing in `docs/performance/` records what its tuning bought.
 - [ ] **The inset rules an iPhone draws by are Swift's**
-  (`host/ios/HostApp.swift`), while `mergeOcclusionRect` and
-  `mergeIOSOcclusionInsets` in `host` are called only by their tests and
-  no longer say what the Swift does.
+  (`effectiveInsets` in `host/ios/HostApp.swift`), and no test holds them.
 - [ ] **The list of demos is kept by hand in about ten places** (the
   Taskfile's two lists and their expansions, `demoNames` and the two setup
   switches in `examples/demos/internal/demo`, `cmd/*`, `web/*`, the README,

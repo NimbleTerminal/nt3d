@@ -757,13 +757,3 @@ func (b *gpuBricks) coarseBytes(v *Volume) int64 {
 func (b *gpuBricks) wantedLately(index int) bool {
 	return b.clock-b.stamp[index] <= brickReadFrames
 }
-
-// absent is which bricks the device does not hold: what a software caster
-// leaves out to draw the picture the device draws.
-func (b *gpuBricks) absent() []bool {
-	out := make([]bool, len(b.brickSlot))
-	for i, s := range b.brickSlot {
-		out[i] = s < 0
-	}
-	return out
-}

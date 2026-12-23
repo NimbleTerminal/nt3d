@@ -269,3 +269,24 @@ func cameraLookingAt(eye, target nt3dmath.Vec3d, near, far float64) nt3d.Camera 
 		Pose:       pose,
 	}
 }
+
+// buildMercatorPatchGeometry builds a single Mercator patch Geometry (used
+// directly by manifold topology tests and patch cache initialization).
+func buildMercatorPatchGeometry(enu nt3dgeo.ENU, c Coord, coarseMask uint8, overviewUV bool) nt3d.Geometry {
+	verts, bounds := buildMercatorPatchVertices(enu, c, 0)
+	uv := canonicalMercatorUV
+	if overviewUV {
+		uv = buildMercatorOverviewUV(c, overviewMapping{uOffset: 0, uScale: 1})
+	}
+	return nt3d.Geometry{
+		Vertices: verts,
+		UV:       uv,
+		Indices:  stitchedIndexTables[coarseMask&0x0F],
+		Bounds:   bounds,
+	}
+}
+
+// buildPolarCapGeometry is a cap whose overview picture is not shifted.
+func buildPolarCapGeometry(enu nt3dgeo.ENU, north bool, leaves []quadLeaf) nt3d.Geometry {
+	return buildPolarCapGeometryMapped(enu, north, leaves, overviewMapping{uOffset: 0, uScale: 1}, 0)
+}

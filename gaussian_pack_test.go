@@ -125,3 +125,24 @@ func TestSHByteRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// unpackGaussianAxes is the Go mirror of the axis decode in vs_gaussian.
+func unpackGaussianAxes(h [12]uint16) [3]nt3dmath.Vec3 {
+	var axes [3]nt3dmath.Vec3
+	for k := range axes {
+		axes[k] = nt3dmath.Vec3{X: float16value(h[3*k]), Y: float16value(h[3*k+1]), Z: float16value(h[3*k+2])}
+	}
+	return axes
+}
+
+// unpackSHDC is the SPZ decode of a DC byte, (b/255 − 0.5)/0.15, as in
+// mesh/spz unpack and gaussianSHColor.
+func unpackSHDC(b uint8) float32 {
+	return (float32(b)/255 - 0.5) / 0.15
+}
+
+// unpackSHBand is the SPZ decode of a higher-band byte, (b − 128)/128, as in
+// mesh/spz unpack and gaussianSHColor.
+func unpackSHBand(b uint8) float32 {
+	return (float32(b) - 128) / 128
+}

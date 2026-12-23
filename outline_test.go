@@ -164,7 +164,7 @@ func TestOutlineWorldUnitsAndSplitNormals(t *testing.T) {
 	// averaged contour normals and a continuous silhouette.
 	cube, err := BuildCuboid(Cuboid{Size: nt3dmath.Vec3{X: 1, Y: 1, Z: 1}, Color: white, Material: &Material{Shading: ShadeUnlit}})
 	check(t, err)
-	codes := outlineNormals(cube.Vertices)
+	codes := outlineNormalsWithLayers(cube.Vertices, nil)
 	if len(codes) != len(cube.Vertices) {
 		t.Fatalf("expected split-normal codes for box, got %d", len(codes))
 	}
@@ -180,7 +180,7 @@ func TestOutlineWorldUnitsAndSplitNormals(t *testing.T) {
 	}
 	// Smooth sphere has no split normals at shared positions.
 	sphere := outlineFrame(t).Draws[0].Geometry
-	if outlineNormals(sphere.Vertices) != nil {
+	if outlineNormalsWithLayers(sphere.Vertices, nil) != nil {
 		t.Fatal("smooth sphere reported split outline normals")
 	}
 }

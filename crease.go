@@ -29,27 +29,15 @@ type creaseVertex struct {
 	layer       uint16
 }
 
-// creaseEdges returns the edges of an indexed triangle mesh that get a crease
-// line, as local-space endpoint pairs: boundary edges, with one face; edges
-// whose two faces turn by more than degrees; and edges with three or more
-// faces. It is nil when degrees is not positive or no edge qualifies.
+// creaseSegmentsWithLayers returns the edges of an indexed triangle mesh that
+// get a crease line, as local-space endpoint pairs: boundary edges, with one
+// face; edges whose two faces turn by more than degrees; and edges with three
+// or more faces. It is nil when degrees is not positive or no edge qualifies.
 //
-// Edges join vertices by position, as outlineNormals does, so a mesh whose
+// Edges join vertices by position, as outlineNormalsWithLayers does, so a mesh whose
 // faces have their own vertices still shares its edges; a face's direction is
 // its geometric normal, not its vertices'; triangles without area are
 // skipped. Edges come in the order the indices first name them.
-func creaseEdges(vertices []Vertex, indices []uint32, degrees float32) []nt3dmath.Vec3 {
-	segments := creaseSegmentsWithLayers(vertices, indices, nil, nil, degrees)
-	if len(segments) == 0 {
-		return nil
-	}
-	out := make([]nt3dmath.Vec3, len(segments))
-	for i, s := range segments {
-		out[i] = s.pos
-	}
-	return out
-}
-
 func creaseSegmentsWithLayers(vertices []Vertex, indices []uint32, uvs []UV, layers []uint16, degrees float32) []creaseVertex {
 	if !(degrees > 0) || len(indices) < 3 {
 		return nil

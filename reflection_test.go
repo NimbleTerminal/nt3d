@@ -120,3 +120,10 @@ func probeBox(half float32) nt3dmath.AABB {
 	b.Include(nt3dmath.Vec3{X: half, Y: half, Z: half})
 	return b
 }
+
+// reflectEnvironment adds what a surface with nothing around it reflects of an
+// environment.
+func reflectEnvironment(rgb *[3]float32, environment *Environment, f0, strength float32, n, view nt3dmath.Vec3, linear bool) {
+	f := Frame{Environment: environment, EnvironmentStrength: strength, Linear: linear}
+	reflectSceneEnvironment(rgb, &f, nt3dmath.Vec3{}, f0, n, view, 1)
+}

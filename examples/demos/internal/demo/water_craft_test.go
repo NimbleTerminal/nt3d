@@ -103,3 +103,8 @@ func TestWaterCraftForcesAndPlaning(t *testing.T) {
 		t.Fatal("drop did not settle", c)
 	}
 }
+
+// advance is advanceEffects without wake or spray.
+func (c *waterCraft) advance(surface *nt3dwater.WaveSurface, until float64) error {
+	return c.advanceEffects(surface, until, nil)
+}

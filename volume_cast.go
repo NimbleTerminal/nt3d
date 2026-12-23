@@ -256,16 +256,11 @@ func (c *volumeCaster) unproject(nx, ny, z float32) (nt3dmath.Vec3, bool) {
 	return nt3dmath.Vec3{X: x / w, Y: y / w, Z: zz / w}, true
 }
 
-// cast returns what the volume adds to the pixel whose center is (px, py),
-// as a color premultiplied by its coverage: depth is the depth buffer's
-// value there, 1 or more where nothing opaque is.
-func (c *volumeCaster) cast(px, py, depth float32) (out [4]float32) {
-	var m brickMemo
-	return c.castWith(&m, px, py, depth)
-}
-
-// castWith is cast for a caller that casts many rays: m remembers the brick
-// the last one read, and holds the error of a read that failed.
+// castWith returns what the volume adds to the pixel whose center is (px, py),
+// as a color premultiplied by its coverage: depth is the depth buffer's value
+// there, 1 or more where nothing opaque is. m remembers the brick the last ray
+// read, for a caller that casts many, and holds the error of a read that
+// failed.
 func (c *volumeCaster) castWith(m *brickMemo, px, py, depth float32) (out [4]float32) {
 	out = c.march(m, px, py, depth)
 	if c.edgeCount > 0 {

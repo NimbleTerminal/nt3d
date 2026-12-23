@@ -10,7 +10,6 @@ type sessionGPUTimer struct{}
 
 func deviceSupportsGPUTiming(_ *wgpu.Device) bool { return false }
 
-func (t *sessionGPUTimer) active() bool                                   { return false }
 func (t *sessionGPUTimer) enable(_ *wgpu.Device) error                    { return nil }
 func (t *sessionGPUTimer) close()                                         {}
 func (t *sessionGPUTimer) retake()                                        {}

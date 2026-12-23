@@ -66,7 +66,7 @@ func TestTileSelectionRefinesNearCameraAndBalancesNeighbors(t *testing.T) {
 	// 1. High orbit (12,000 km up): coarse patches only.
 	orbitEye := enu.Point(nt3dgeo.Geodetic{Lat: focus.Lat, Lon: focus.Lon, Height: 12_000_000})
 	orbitCam := lookDownCamera(orbitEye, 1_000_000, 25_000_000)
-	orbitLeaves := selectQuadtree(enu, orbitCam, 1280, 720, 14, 1.5)
+	orbitLeaves, _ := selectQuadtreeWithBorder(enu, orbitCam, 1280, 720, 14, 1.5)
 	if len(orbitLeaves) == 0 {
 		t.Fatal("expected non-empty quadtree leaves from orbit")
 	}
@@ -85,7 +85,7 @@ func TestTileSelectionRefinesNearCameraAndBalancesNeighbors(t *testing.T) {
 	// sagitta is sub-meter, while staying balanced across all neighbor edges.
 	lowEye := nt3dmath.Vec3d{X: 0, Y: 0, Z: 1_200}
 	lowCam := lookDownCamera(lowEye, 100, 250_000)
-	lowLeaves := selectQuadtree(enu, lowCam, 1280, 720, 14, 1.5)
+	lowLeaves, _ := selectQuadtreeWithBorder(enu, lowCam, 1280, 720, 14, 1.5)
 	maxLowZ := 0
 	for _, leaf := range lowLeaves {
 		if leaf.Coord.Z > maxLowZ {
@@ -102,7 +102,7 @@ func TestTileSelectionRefinesNearCameraAndBalancesNeighbors(t *testing.T) {
 	dlFocus := nt3dgeo.Geodetic{Lat: 15.0, Lon: 179.95}
 	dlENU := nt3dgeo.ENU{Origin: dlFocus}
 	dlCam := lookDownCamera(nt3dmath.Vec3d{Z: 20_000}, 2_000, 1_000_000)
-	dlLeaves := selectQuadtree(dlENU, dlCam, 1280, 720, 12, 1.5)
+	dlLeaves, _ := selectQuadtreeWithBorder(dlENU, dlCam, 1280, 720, 12, 1.5)
 	assertBalancedQuadtree(t, dlLeaves)
 }
 
@@ -156,7 +156,7 @@ func TestFallbackChoosesFinestResidentTileThenOverview(t *testing.T) {
 		}
 	}
 
-	surfBound, lightsBound := g.resolvedForPatch(target6)
+	surfBound, lightsBound := g.cache.resolve(SurfaceLayer, target6), g.cache.resolve(LightsLayer, target6)
 	if !surfBound.hasTile || surfBound.coord != anc4 {
 		t.Fatalf("surface resolved = %+v, want tile %+v", surfBound, anc4)
 	}

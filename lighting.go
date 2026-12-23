@@ -246,11 +246,10 @@ func (l *rigLight) toward(p nt3dmath.Vec3) (nt3dmath.Vec3, float32) {
 	return dir, fade
 }
 
-// light multiplies a surface color, per channel, by the light reaching
-// the surface at world point p with unit world normal n: ambient, from
-// ground to sky as n turns up, plus each light's diffuse light. It works
-// in place, as it runs for every lit pixel.
-func (r *lightRig) light(rgb *[3]float32, n, p nt3dmath.Vec3) { r.lightNormal(rgb, n, p, n) }
+// lightNormal multiplies a surface color, per channel, by the light reaching
+// the surface at world point p with unit world normal n: ambient, from ground
+// to sky as n turns up, plus each light's diffuse light. It works in place, as
+// it runs for every lit pixel.
 func (r *lightRig) lightNormal(rgb *[3]float32, n, p, geometric nt3dmath.Vec3) {
 	c := r.indirectDiffuse(n, 1-r.screenOcclusion).radiance
 	c0, c1, c2 := c[0], c[1], c[2]
@@ -279,14 +278,11 @@ func (r *lightRig) lightNormal(rgb *[3]float32, n, p, geometric nt3dmath.Vec3) {
 	rgb[2] *= c2
 }
 
-// highlight is the Blinn-Phong specular light, per channel, at world point
-// p with unit world normal n, seen from unit direction view: for each light
-// falling on the surface's side, Specular times the cosine between the
+// highlightNormal is the Blinn-Phong specular light, per channel, at world
+// point p with unit world normal n, seen from unit direction view: for each
+// light falling on the surface's side, Specular times the cosine between the
 // normal and the half vector raised to Shininess, tinted by the light and
 // faded as its diffuse light is. Callers check the material shines.
-func (r *lightRig) highlight(m *Material, n, p, view nt3dmath.Vec3) [3]float32 {
-	return r.highlightNormal(m, n, p, view, n)
-}
 func (r *lightRig) highlightNormal(m *Material, n, p, view, geometric nt3dmath.Vec3) [3]float32 {
 	var c [3]float32
 	for i := range r.lights {

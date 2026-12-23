@@ -5,8 +5,6 @@ package nt3d
 import (
 	"fmt"
 	"math"
-
-	"nimbleterminal.dev/nt3d/math"
 )
 
 // PointStyle is how a geometry's points are drawn. The zero value is hard
@@ -164,26 +162,6 @@ func (s *pointSorter) buffers(n int) {
 		return b[:n]
 	}
 	s.keys, s.order, s.spareKeys, s.spareOrder = grow(s.keys), grow(s.order), grow(s.spareKeys), grow(s.spareOrder)
-}
-
-// sort returns the indices of points, farthest from the viewer first by
-// clip z under m, which grows away from the viewer in both projections;
-// equal depths keep their order. The slice is the sorter's until its next
-// sort.
-func (s *pointSorter) sort(points []Point, m *nt3dmath.Mat4) []uint32 {
-	s.buffers(len(points))
-	for i, p := range points {
-		z := m[2]*p.Position.X + m[6]*p.Position.Y + m[10]*p.Position.Z + m[14]
-		// Float bits ordered as unsigned integers, then reversed: farthest first.
-		b := math.Float32bits(z)
-		if b&(1<<31) != 0 {
-			b = ^b
-		} else {
-			b |= 1 << 31
-		}
-		s.keys[i] = ^b
-	}
-	return s.radix()
 }
 
 // sortKeys returns the indices of keys in ascending order of key; equal

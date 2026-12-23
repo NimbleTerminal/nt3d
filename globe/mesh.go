@@ -261,30 +261,11 @@ func buildMercatorOverviewUV(c Coord, ovMap overviewMapping) []nt3d.UV {
 	return uv
 }
 
-// buildMercatorPatchGeometry builds a single Mercator patch Geometry (used
-// directly by manifold topology tests and patch cache initialization).
-func buildMercatorPatchGeometry(enu nt3dgeo.ENU, c Coord, coarseMask uint8, overviewUV bool) nt3d.Geometry {
-	verts, bounds := buildMercatorPatchVertices(enu, c, 0)
-	uv := canonicalMercatorUV
-	if overviewUV {
-		uv = buildMercatorOverviewUV(c, overviewMapping{uOffset: 0, uScale: 1})
-	}
-	return nt3d.Geometry{
-		Vertices: verts,
-		UV:       uv,
-		Indices:  stitchedIndexTables[coarseMask&0x0F],
-		Bounds:   bounds,
-	}
-}
-
-// buildPolarCapGeometry builds the North (north=true) or South (north=false)
-// polar cap mesh covering [+-MaxMercatorLat, +-90 deg], matching the exact
-// canonical boundary subdivisions of the active top/bottom row of Mercator
-// leaves so the seam along +-MaxMercatorLat is bit-for-bit watertight.
-func buildPolarCapGeometry(enu nt3dgeo.ENU, north bool, leaves []quadLeaf) nt3d.Geometry {
-	return buildPolarCapGeometryMapped(enu, north, leaves, overviewMapping{uOffset: 0, uScale: 1}, 0)
-}
-
+// buildPolarCapGeometryMapped builds the North (north=true) or South
+// (north=false) polar cap mesh covering [+-MaxMercatorLat, +-90 deg], matching
+// the exact canonical boundary subdivisions of the active top/bottom row of
+// Mercator leaves so the seam along +-MaxMercatorLat is bit-for-bit
+// watertight.
 func buildPolarCapGeometryMapped(enu nt3dgeo.ENU, north bool, leaves []quadLeaf, ovMap overviewMapping, radialBiasM float64) nt3d.Geometry {
 	// Collect canonical gx steps along the +-MaxMercatorLat ring from leaves touching it.
 	var borderLeaves []Coord
@@ -440,15 +421,11 @@ func buildPolarCapGeometryMapped(enu nt3dgeo.ENU, north bool, leaves []quadLeaf,
 	}
 }
 
-// selectQuadtree chooses a balanced Web Mercator quadtree for the current camera
-// and viewport, enforcing <= 1 zoom difference across every shared edge. It
-// returns both the visible in-frustum leaves and all top/bottom border leaves of
-// the balanced tree so polar caps always stitch cleanly around the full circle.
-func selectQuadtree(enu nt3dgeo.ENU, cam nt3d.Camera, width, height, maxRasterZoom int, maxSSE float64) []quadLeaf {
-	visible, _ := selectQuadtreeWithBorder(enu, cam, width, height, maxRasterZoom, maxSSE)
-	return visible
-}
-
+// selectQuadtreeWithBorder chooses a balanced Web Mercator quadtree for the
+// current camera and viewport, enforcing <= 1 zoom difference across every
+// shared edge. It returns both the visible in-frustum leaves and all
+// top/bottom border leaves of the balanced tree so polar caps always stitch
+// cleanly around the full circle.
 func selectQuadtreeWithBorder(enu nt3dgeo.ENU, cam nt3d.Camera, width, height, maxRasterZoom int, maxSSE float64) (visible []quadLeaf, allBorder []quadLeaf) {
 	if width <= 0 {
 		width = 1

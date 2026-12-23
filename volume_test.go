@@ -1003,3 +1003,9 @@ func TestVolumeSection(t *testing.T) {
 		}
 	}
 }
+
+// cast is castWith for one ray.
+func (c *volumeCaster) cast(px, py, depth float32) (out [4]float32) {
+	var m brickMemo
+	return c.castWith(&m, px, py, depth)
+}

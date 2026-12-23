@@ -96,13 +96,9 @@ func unpackOutlineNormal(code uint32) nt3dmath.Vec3 {
 	return nt3dmath.Vec3{X: d(0), Y: d(6), Z: d(12)}.Normalize()
 }
 
-// outlineNormals returns per-vertex packed smooth contour normals (non-zero
-// where vertices at the same position have different normals), or nil when
-// every shared position already has a single normal.
-func outlineNormals(vertices []Vertex) []uint32 {
-	return outlineNormalsWithLayers(vertices, nil)
-}
-
+// outlineNormalsWithLayers returns per-vertex packed smooth contour normals
+// (non-zero where vertices at the same position have different normals), or
+// nil when every shared position already has a single normal.
 func outlineNormalsWithLayers(vertices []Vertex, layers []uint16) []uint32 {
 	if len(vertices) < 2 {
 		return nil

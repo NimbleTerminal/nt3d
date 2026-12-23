@@ -613,3 +613,13 @@ func TestGPUVolumeBricksAreStagedAndReplanned(t *testing.T) {
 		t.Errorf("closing the session left the atlas held: %d references", after.refs)
 	}
 }
+
+// absent is which bricks the device does not hold: what a software caster
+// leaves out to draw the picture the device draws.
+func (b *gpuBricks) absent() []bool {
+	out := make([]bool, len(b.brickSlot))
+	for i, s := range b.brickSlot {
+		out[i] = s < 0
+	}
+	return out
+}

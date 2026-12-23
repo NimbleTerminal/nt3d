@@ -217,13 +217,9 @@ func sheenBRDF(nh, nl, nv, invAlpha float32) float32 {
 	return piD / max(1e-4, 4*(nl+nv-nl*nv))
 }
 
-// pbrShade evaluates diffuse and specular PBR radiance in [0..1+] working-space
-// units so transmissive surfaces can refract behind diffuse before adding
-// Fresnel reflections and GGX specular highlights.
-func pbrShade(base [3]float32, rig *lightRig, f *Frame, m *Material, orm [3]float32, n, p, geometric, view nt3dmath.Vec3) (diffuseOut, specularOut [3]float32) {
-	return pbrShadeLayer(base, rig, f, m, orm, 1, 1, 1, n, p, geometric, view)
-}
-
+// pbrShadeLayer evaluates diffuse and specular PBR radiance in [0..1+]
+// working-space units so transmissive surfaces can refract behind diffuse
+// before adding Fresnel reflections and GGX specular highlights.
 func pbrShadeLayer(base [3]float32, rig *lightRig, f *Frame, m *Material, orm [3]float32, occMul, roughMul, metalMul float32, n, p, geometric, view nt3dmath.Vec3) (diffuseOut, specularOut [3]float32) {
 	roughness := max(minPBRRoughness, min(1, m.PBR.Roughness*roughMul*orm[1]))
 	metallic := max(0, min(1, m.PBR.Metallic*metalMul*orm[2]))

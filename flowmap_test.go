@@ -46,7 +46,7 @@ func TestFlowPhaseContinuity(t *testing.T) {
 	m := &Material{Normal: NormalStyle{Map: normal, Repeat: true, Flow: FlowStyle{Map: f, Strength: .4}}}
 	sample := func(phase float32) [4]float32 {
 		m.Normal.Flow.Phase = phase
-		return flowNormalSample(m, UV{.3, .4}, UV{.31, .4}, UV{.3, .41}, UV{.5, .2}, 1)
+		return flowNormalSampleLayer(m, 0, UV{.3, .4}, UV{.31, .4}, UV{.3, .41}, UV{.5, .2}, 1)
 	}
 	for _, phase := range []float32{0, .5, 1, -1, 100} {
 		a, b := sample(phase-1e-5), sample(phase+1e-5)

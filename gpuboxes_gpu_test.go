@@ -192,12 +192,6 @@ func renderBoxes(t *testing.T, dev *wgpu.Device, f Frame, fill func(enc *wgpu.Co
 	return encodeExternal(t, dev, session, f, enc)
 }
 
-// cpuBoxes renders boxes given as Geometry.Boxes, the reference.
-func cpuBoxes(t *testing.T, dev *wgpu.Device, boxes []Box, n int) *image.NRGBA {
-	t.Helper()
-	return renderBoxes(t, dev, boxFrame(t, Geometry{Boxes: boxes}, n), nil)
-}
-
 func gpuBoxesOf(h hostBoxes, capacity uint32, n int) *GPUBoxes {
 	var b nt3dmath.AABB
 	b.Include(nt3dmath.Vec3{})

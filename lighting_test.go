@@ -273,3 +273,11 @@ func TestShaderMaxLights(t *testing.T) {
 		t.Fatal("shader's lights are not sized by maxLights")
 	}
 }
+
+// light is lightNormal for a surface whose shading normal is its own.
+func (r *lightRig) light(rgb *[3]float32, n, p nt3dmath.Vec3) { r.lightNormal(rgb, n, p, n) }
+
+// highlight is highlightNormal for a surface whose shading normal is its own.
+func (r *lightRig) highlight(m *Material, n, p, view nt3dmath.Vec3) [3]float32 {
+	return r.highlightNormal(m, n, p, view, n)
+}

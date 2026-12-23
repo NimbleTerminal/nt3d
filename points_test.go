@@ -6,7 +6,6 @@ import (
 	"image/color"
 	"math"
 	"math/rand/v2"
-	"slices"
 	"testing"
 
 	"nimbleterminal.dev/nt3d/math"
@@ -120,58 +119,6 @@ func TestSoftness(t *testing.T) {
 	}
 }
 
-// Points sort farthest first by clip z, equal depths in their given order.
-func TestPointSort(t *testing.T) {
-	m := nt3dmath.Identity() // Clip z is z.
-	var points []Point
-	for _, z := range []float32{.2, .9, -.5, .9, .4} {
-		points = append(points, Point{Position: nt3dmath.Vec3{Z: z}})
-	}
-	var s pointSorter
-	want := []uint32{1, 3, 4, 0, 2}
-	for range 2 { // A reused sorter sorts the same.
-		if got := s.sort(points, &m); !slices.Equal(got, want) {
-			t.Fatalf("order %v, want %v", got, want)
-		}
-	}
-	// Many points, under a camera: depths never increase along the order,
-	// and ties keep their indices increasing.
-	camera := DefaultCamera()
-	camera.Projection = Perspective
-	m = camera.Matrix(1)
-	r := rand.New(rand.NewPCG(1, 2))
-	points = points[:0]
-	for range 5000 {
-		v := float32(r.IntN(50)) / 10 // Coarse, so depths tie.
-		points = append(points, Point{Position: nt3dmath.Vec3{X: v - 2.5, Y: float32(r.IntN(3)), Z: 0}})
-	}
-	order := s.sort(points, &m)
-	depth := func(i uint32) float32 { _, _, z, _ := m.Transform(points[i].Position); return z }
-	for k := 1; k < len(order); k++ {
-		a, b := depth(order[k-1]), depth(order[k])
-		if b > a || b == a && order[k] < order[k-1] {
-			t.Fatalf("at %d: point %d (z %v) after %d (z %v)", k, order[k], b, order[k-1], a)
-		}
-	}
-}
-
-// Sorting 100,000 points takes under a millisecond (the spec's budget).
-func BenchmarkPointSort(b *testing.B) {
-	camera := DefaultCamera()
-	camera.Projection = Perspective
-	m := camera.Matrix(1)
-	r := rand.New(rand.NewPCG(1, 2))
-	points := make([]Point, 100_000)
-	for i := range points {
-		points[i].Position = nt3dmath.Vec3{X: r.Float32()*2 - 1, Y: r.Float32()*2 - 1, Z: r.Float32()*2 - 1}
-	}
-	var s pointSorter
-	b.ReportAllocs()
-	for b.Loop() {
-		s.sort(points, &m)
-	}
-}
-
 // A world-unit point can hang past its bounds by up to MaxPointPixels on
 // screen, so culling keeps one whose center is just out of view.
 func TestCullKeepsWorldUnitPoint(t *testing.T) {
@@ -209,3 +156,20 @@ func TestPickWorldUnitPoint(t *testing.T) {
 		t.Fatalf("past the radius: %+v", hit)
 	}
 }
+
+// Sorting the depths of 100,000 points takes under a millisecond (the spec's
+// budget).
+func BenchmarkSortKeys(b *testing.B) {
+	r := rand.New(rand.NewPCG(1, 2))
+	keys := make([]uint32, 100_000)
+	for i := range keys {
+		keys[i] = r.Uint32()
+	}
+	var s pointSorter
+	b.ReportAllocs()
+	for b.Loop() {
+		sortKeysSink = s.sortKeys(keys)
+	}
+}
+
+var sortKeysSink []uint32

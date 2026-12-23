@@ -115,36 +115,3 @@ func Fit(v Viewport) (Size, error) {
 	s.ScaleX, s.ScaleY = float64(s.Width)/v.Width, float64(s.Height)/v.Height
 	return s, nil
 }
-
-// mergeOcclusionRect incorporates an active display occlusion rectangle
-// (rx, ry, rw, rh) inside bounds (bx, by, bw, bh) into ins by attributing it
-// to the edge with minimum penetration depth, capped strictly below half that
-// axis's span so a full-height side strip never inflates top or bottom.
-func mergeOcclusionRect(ins Insets, bx, by, bw, bh, rx, ry, rw, rh float64) Insets {
-	if bw <= 0 || bh <= 0 || rw <= 0 || rh <= 0 {
-		return ins
-	}
-	x0 := math.Max(bx, rx)
-	y0 := math.Max(by, ry)
-	x1 := math.Min(bx+bw, rx+rw)
-	y1 := math.Min(by+bh, ry+rh)
-	if x1 <= x0 || y1 <= y0 {
-		return ins
-	}
-	dTop := y1 - by
-	dBottom := (by + bh) - y0
-	dLeft := x1 - bx
-	dRight := (bx + bw) - x0
-	best := math.Min(math.Min(dTop, dBottom), math.Min(dLeft, dRight))
-	switch {
-	case best == dTop && dTop < bh*0.5:
-		ins.Top = math.Max(ins.Top, dTop)
-	case best == dBottom && dBottom < bh*0.5:
-		ins.Bottom = math.Max(ins.Bottom, dBottom)
-	case best == dLeft && dLeft < bw*0.5:
-		ins.Left = math.Max(ins.Left, dLeft)
-	case best == dRight && dRight < bw*0.5:
-		ins.Right = math.Max(ins.Right, dRight)
-	}
-	return ins
-}

@@ -40,9 +40,6 @@ func SetBindingLimit(bytes int) int {
 // BindingLimit is the storage binding size, in bytes, in force.
 func BindingLimit() int { return int(bindingLimit.Load()) }
 
-// setBindingLimit stores a limit without clamping it; tests lower it.
-func setBindingLimit(bytes int) { bindingLimit.Store(int64(bytes)) }
-
 // PointLimit is the most points one geometry holds at the current limit:
 // MaxPoints by default, never more than MaxPointIndex.
 func PointLimit() int { return min(BindingLimit()/20, MaxPointIndex) }

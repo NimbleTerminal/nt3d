@@ -45,10 +45,6 @@ func craftSupport(s *nt3dwater.WaveSurface, x, y, heading, time float64) (height
 	return
 }
 
-func (c *waterCraft) advance(surface *nt3dwater.WaveSurface, until float64) error {
-	return c.advanceEffects(surface, until, nil)
-}
-
 func (c *waterCraft) advanceEffects(surface *nt3dwater.WaveSurface, until float64, effects *waterEffects) error {
 	const dt = 1.0 / 120
 	query := surface

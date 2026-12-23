@@ -688,3 +688,17 @@ func TestCreaseCacheBounded(t *testing.T) {
 		t.Fatalf("%d extractions flipping between the last two angles", n)
 	}
 }
+
+// creaseEdges is where creaseSegmentsWithLayers puts its segments, for a mesh
+// of one layer, or nil for none.
+func creaseEdges(vertices []Vertex, indices []uint32, degrees float32) []nt3dmath.Vec3 {
+	segments := creaseSegmentsWithLayers(vertices, indices, nil, nil, degrees)
+	if len(segments) == 0 {
+		return nil
+	}
+	out := make([]nt3dmath.Vec3, len(segments))
+	for i, s := range segments {
+		out[i] = s.pos
+	}
+	return out
+}

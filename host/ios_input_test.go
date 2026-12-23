@@ -157,36 +157,3 @@ func TestIOSTouchEventsProduceNoAllocations(t *testing.T) {
 		t.Fatalf("iOS touch + frame path allocated %v times", allocs)
 	}
 }
-
-// System chrome occlusion on iPadOS — status bar overlap at the top edge,
-// corner radius clearance, and active occlusion rects such as top window
-// controls or the bottom-right resize grabber — widens Top and Bottom without
-// inflating unobstructed Left and Right edges or counting a status bar above a
-// floating window.
-func TestIOSOcclusionInsetsClearStatusBarAndWindowGrabber(t *testing.T) {
-	got := mergeIOSOcclusionInsets(
-		1376, 1032,
-		Insets{Top: 10, Right: 0, Bottom: 20, Left: 0},
-		24,
-		18, 18,
-		[][4]float64{
-			{12, 6, 68, 20},      // top-left window controls (maxY = 26)
-			{1348, 1004, 28, 28}, // bottom-right resize grabber (minY = 1004 -> 28 from bottom)
-		},
-	)
-	want := Insets{Top: 26, Right: 0, Bottom: 28, Left: 0}
-	if got != want {
-		t.Fatalf("landscape iPad occlusion insets = %+v, want %+v", got, want)
-	}
-
-	floating := mergeIOSOcclusionInsets(
-		800, 600,
-		Insets{Top: 0, Right: 0, Bottom: 0, Left: 0},
-		-96,
-		26, 26,
-		nil,
-	)
-	if floating != (Insets{Top: 26, Bottom: 26}) {
-		t.Fatalf("floating window insets = %+v, want Top=26 Bottom=26", floating)
-	}
-}

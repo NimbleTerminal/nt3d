@@ -146,3 +146,7 @@ func TestTextureSampleLargeAndNonFiniteUVsStayFinite(t *testing.T) {
 		}
 	}
 }
+
+// sample uses the same texel-center convention as a bilinear clamp-to-edge
+// sampler, filtering straight alpha as the GPU does.
+func (t *Texture) sample(uv UV) color.NRGBA { return t.sampleWrap(uv, false) }

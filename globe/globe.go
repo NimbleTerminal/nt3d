@@ -916,9 +916,3 @@ func materialsEquivalent(a, b *nt3d.Material) bool {
 	}
 	return true
 }
-
-// resolvedForPatch exposes the current tile cache fallback resolution for
-// internal fallback tests.
-func (g *Globe) resolvedForPatch(patch Coord) (surf, lights resolvedLayer) {
-	return g.cache.resolve(SurfaceLayer, patch), g.cache.resolve(LightsLayer, patch)
-}

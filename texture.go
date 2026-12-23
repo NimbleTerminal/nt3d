@@ -994,10 +994,6 @@ func (t *Texture) valid() bool {
 }
 func textured(g Geometry) bool { return g.Material != nil && g.Material.Texture != nil }
 
-// sample uses the same texel-center convention as a bilinear clamp-to-edge
-// sampler, filtering straight alpha as the GPU does.
-func (t *Texture) sample(uv UV) color.NRGBA { return t.sampleWrap(uv, false) }
-
 // sampleWrap samples clamped, or repeating, as the GPU's sampleMap does:
 // wrapping the four texels it blends, so tiles meet without a seam.
 func (t *Texture) sampleWrap(uv UV, repeat bool) color.NRGBA {

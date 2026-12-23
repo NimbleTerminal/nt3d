@@ -83,10 +83,6 @@ func flowPhases(phase float32) (a, b, weight float32) {
 	b -= float32(math.Floor(float64(b)))
 	return a, b, abs(2*a - 1)
 }
-func flowNormalSample(m *Material, uv, dx, dy, flow UV, aniso int) [4]float32 {
-	return flowNormalSampleLayer(m, 0, uv, dx, dy, flow, aniso)
-}
-
 func flowNormalSampleLayer(m *Material, layer int, uv, dx, dy, flow UV, aniso int) [4]float32 {
 	if m.Normal.Flow.Map == nil || m.Normal.Flow.Strength == 0 || flow == (UV{}) {
 		return m.Normal.Map.sampleFootprintLayer(layer, uv, dx, dy, m.Normal.Repeat, aniso)
