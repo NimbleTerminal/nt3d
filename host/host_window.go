@@ -19,6 +19,8 @@ type platform struct {
 	window         *gogpu.App
 	started        time.Time
 	mouseX, mouseY float64 // Where the cursor last was, in points: a wheel step says nothing of it.
+	width, height  int     // The window's size at the last update, in points; zero before the first.
+	resizing       bool    // A frame since the last update was drawn while the user resized the window.
 	setUp          bool
 	hiddenBefore   bool
 	unreported     bool   // A frame was drawn whose submit the app has not been told of.
@@ -33,7 +35,9 @@ type platform struct {
 // something fails, which is also logged. Call it from the main goroutine.
 //
 // The mouse makes the gestures: a click is a tap, a held click a long
-// press, a press and move a drag, the wheel a pinch about the cursor.
+// press, a press and move a drag, the wheel a pinch about the cursor. A press
+// on the title bar or an edge is the window's and makes none, and resizing the
+// window or its losing focus ends a drag as canceled.
 //
 // A render scale or a pixel budget makes the target smaller than the
 // window's surface, as in a page: the app draws into a texture of the
@@ -96,6 +100,8 @@ func Run(app App, opt Options) error {
 			h.window.Quit()
 			return
 		}
+		width, height := h.window.Size()
+		h.windowSized(width, height, now())
 		h.setWindowHidden(h.pollWindowHidden(), now())
 		if h.hiddenBefore && !h.done {
 			// While hidden, draw skips acquiring a swapchain texture, so VSync
@@ -165,8 +171,45 @@ func (h *Host) windowCanDraw() bool {
 	return h.setUp && !h.done && !h.hiddenBefore
 }
 
+// windowResizing takes note that a frame is drawn while the user resizes the
+// window. It ends what the button is held for: on macOS the window library
+// passes on the press that began the resize, and the system keeps its release.
+func (h *Host) windowResizing(now time.Duration) {
+	if !h.resizing {
+		h.resizing = true
+		h.dispatch(h.recognizer.Reset(now, h.gestures[:0]))
+	}
+}
+
+// windowSized takes the window's size in points, once an update. A change ends
+// what the button is held for, as windowResizing does.
+func (h *Host) windowSized(width, height int, now time.Duration) {
+	h.resizing = false
+	if width <= 0 || height <= 0 || (width == h.width && height == h.height) {
+		return
+	}
+	first := h.width == 0
+	h.width, h.height = width, height
+	if !first {
+		h.dispatch(h.recognizer.Reset(now, h.gestures[:0]))
+	}
+}
+
+// windowsOwn reports whether a press is the window's and not the app's: on its
+// title bar or an edge outside its content, or one that began a resize and is
+// only now passed on, after frames were drawn during it and before the next
+// update. Its place is judged by the size at the last update, as the size now
+// may be what the press made it.
+func (h *Host) windowsOwn(p nt3dgesture.Pointer) bool {
+	if p.Phase != nt3dgesture.Down {
+		return false
+	}
+	return h.resizing || h.width > 0 &&
+		(p.X < 0 || p.Y < 0 || p.X > float64(h.width) || p.Y > float64(h.height))
+}
+
 func (h *Host) windowPointer(p nt3dgesture.Pointer) {
-	if !h.hiddenBefore {
+	if !h.hiddenBefore && !h.windowsOwn(p) {
 		h.pointer(p)
 	}
 }
@@ -223,6 +266,9 @@ func (h *Host) draw(dc *gogpu.Context) {
 	}
 	h.flushWindowSubmitted()
 	now := time.Since(h.started)
+	if h.window.InSizeMove() {
+		h.windowResizing(now)
+	}
 	h.setWindowHidden(h.pollWindowHidden(), now)
 	if !h.windowCanDraw() {
 		if h.done {

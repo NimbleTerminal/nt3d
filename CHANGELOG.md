@@ -23,6 +23,7 @@
 - `nt3d/cam`: a camera that looks along a curve out and straight back stays level when it turns about. Rounding chose how far it rolled, so nearly half of such paths came back tilted by more than 5 degrees.
 - `nt3d/cam`: a path whose easing takes the lens out of range is an error. A `cubic-bezier` that overshoots could make an aperture, focus distance or clip plane negative, or a field of view one that no camera has, for part of the way.
 - `nt3d/cam`: rotation keyframes with `squad` interpolation turn smoothly however unevenly they are spaced in time. The angular velocity jumped at a keyframe with neighbors at different distances, fourfold where one was four times as far. Evenly spaced keyframes give the same rotations as before.
+- `nt3d/host`: resizing a native window by its edge on macOS no longer leaves the left button held, so that the scene followed the mouse until the next click. A press on the title bar or an edge makes no gesture, and a drag under way ends as `Canceled` when the window is resized.
 - `nt3dcamspec`: a path with a timing `Start` and no segments, which goes on from there at constant speed, can be written as a document and read back. The document had an empty list of segments, which is refused; `"timing": {"start": 0.25}` is now one of its own.
 
 ### Breaking changes

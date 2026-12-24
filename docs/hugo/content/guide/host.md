@@ -87,6 +87,8 @@ Three things it decides that an app might otherwise have to:
 - After a long press, the same finger can drag, but its lift is not a tap.
 - During a pinch, a third finger takes no part until one of the first two lifts.
 
+In a native window a press on the title bar or an edge is the window's and makes no gesture, and a drag under way ends as `Canceled` when the window is resized or loses its focus.
+
 In a page the host stops the browser answering touches for itself: the page does not scroll, zoom or select, and each touch on the canvas is refused where it starts, which is what keeps Safari's magnifier and its back swipe away. The pointer events still arrive. A control laid over the canvas should set `touch-action: manipulation` in CSS, or two quick taps on it zoom the page.
 
 ## Keys

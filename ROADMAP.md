@@ -178,6 +178,12 @@ move to Done with their commit; git history has the details.
   nothing in `docs/performance/` records what its tuning bought.
 - [ ] **The inset rules an iPhone draws by are Swift's**
   (`effectiveInsets` in `host/ios/HostApp.swift`), and no test holds them.
+- [ ] **A native window's edge, pressed and dragged along on macOS, leaves the
+  left button held** until the next click, if the window's size never changes.
+  The host ends the press at the first frame drawn during a resize, and here
+  there is none. `gogpu/gogpu` v0.56.0 passes on a press on the window's frame
+  and never its release: `handleEvent` in its `platform_darwin.go` would have
+  to keep the one or send the other.
 - [ ] **The list of demos is kept by hand in about ten places** (the
   Taskfile's two lists and their expansions, `demoNames` and the two setup
   switches in `examples/demos/internal/demo`, `cmd/*`, `web/*`, the README,
