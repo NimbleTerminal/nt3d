@@ -473,14 +473,18 @@ tasks:
           {{.TINYGO_CHECK | indent 10 | trim}}
           mkdir -p bin/tinygo-ci
           trap 'rm -rf bin/tinygo-ci' EXIT
-          (cd examples/canvas && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/canvas.wasm .)
-          (cd examples/globe && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/globe.wasm .)
-          (cd examples/splats && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/splats.wasm .)
-          (cd examples/gpuboxes && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/gpuboxes.wasm .)
-          (cd examples/video && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/video.wasm .)
-          (cd examples/shaders && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/shaders.wasm .)
-          (cd examples/demos && tinygo build -target wasm -no-debug -gc=boehm -o ../../bin/tinygo-ci/shapes.wasm ./cmd/shapes)
+          # The largest first, and three at a time: one can take 4 GB.
+          printf '%s\n' 'demos ./cmd/shapes' 'shaders .' 'splats .' 'globe .' 'canvas .' 'gpuboxes .' 'video .' |
+            xargs -P 3 -L 1 sh -c 'cd "examples/$0" && tinygo build -target wasm -no-debug -gc=boehm -o "../../bin/tinygo-ci/$0.wasm" "$1" && echo "$0 builds"'
         fi
+
+  ci-tinygo:
+    desc: The TinyGo half of task ci, which CI runs as a job of its own; fails without tinygo, and says which browser tests ran
+    cmds:
+      - task: tinygo-version
+      - task: check-tinygo
+      - go -C examples/canvas test -mod=readonly -count=1 -v -run '^TestBrowserTinyGo' .
+      - go -C examples/globe test -mod=readonly -count=1 -v -run '^TestBrowserTinyGo' .
 
   check-ios:
     desc: Vet nt3d/host and compile and link examples/canvas with the Swift iOS shell when Xcode's iphoneos SDK is installed
